@@ -52,6 +52,22 @@ describe('same-device form drafts',()=>{
     expect(next.saved?.values).not.toHaveProperty('name')
   })
 
+  it('rejects a 41-character Office name without overwriting Ann and accepts a clear',()=>{
+    const officeKey = JSON.stringify([...JSON.parse(key),{v:1,section:-1,choices:[0],hash:'b'.repeat(64)}])
+    const officeSave = (name:string,revision=0)=>save({name},revision,{key:officeKey,scenarioId:'imported-template'})
+    const {state} = applyDraftOperation(undefined,officeSave('Ann'),start)
+    expect(read(state)).toEqual([{key:officeKey,scenarioId:'imported-template',revision:1,values:{name:'Ann'},savedAt:start}])
+    expect(()=>applyDraftOperation(state,officeSave('A'.repeat(41),1),start+1))
+      .toThrow('保存草稿失败：姓名不符合模板要求')
+    expect(state.revision).toBe(1)
+    expect(read(state)?.[0]).toMatchObject({revision:1,values:{name:'Ann'},savedAt:start})
+
+    const cleared = applyDraftOperation(state,officeSave('',1),start+2)
+    expect(cleared.state.revision).toBe(2)
+    expect(cleared.saved).toMatchObject({revision:2,values:{}})
+    expect(cleared.saved?.values).toEqual({})
+  })
+
   it('allows recovery immediately before day seven, then prunes exactly at the deadline',()=>{
     const {state} = applyDraftOperation(undefined,save({name:'到期值'}),start)
     expect(read(state,'batch-a',0,start+draftRetentionMs-1)).toHaveLength(1)

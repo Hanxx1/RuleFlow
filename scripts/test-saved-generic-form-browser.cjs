@@ -70,7 +70,8 @@ async function run() {
   const password = randomUUID()
   const registered = await api('/auth/register',{email,password})
   await api('/auth/verify',{token:registered.development_verification_token})
-  token = (await api('/auth/login',{email,password})).access_token
+  const login = await api('/auth/login',{email,password})
+  token = login.access_token
   const {id:batch} = await api('/import-batches',{title:'陌生申请表联调'})
   const sources = '/import-batches/'+batch+'/sources/files'
   const upload = (name,bytes,mime) => {
@@ -156,6 +157,46 @@ async function run() {
     await enable()
     assert.equal(await editor.locator('#name').inputValue(),'')
     await editor.getByText('照片需打印后粘贴。导出保留照片框。',{exact:true}).waitFor()
+    const draftPanel = page.getByRole('region',{name:'原件草稿'})
+    const saveDraft = draftPanel.getByRole('button',{name:'保存当前草稿'})
+    const savedDraft = draftPanel.getByText('已保存当前原件的草稿字段。',{exact:true})
+    const storedDraft = () => page.evaluate(owner=>new Promise((resolve,reject)=>{
+      const open = indexedDB.open('campusweave-form-drafts',1)
+      open.onerror = ()=>reject(open.error)
+      open.onsuccess = ()=>{
+        const db = open.result
+        const tx = db.transaction('accounts')
+        const read = tx.objectStore('accounts').get(owner)
+        tx.oncomplete = ()=>{db.close();resolve(read.result)}
+        tx.onabort = ()=>{db.close();reject(tx.error)}
+      }
+    }),login.user.id)
+    const name = editor.locator('#name')
+    await name.fill('Ann')
+    await saveDraft.click()
+    await savedDraft.waitFor()
+    const beforeInvalid = await storedDraft()
+    assert.equal(beforeInvalid.revision,1)
+    assert.equal(beforeInvalid.records.length,1)
+    assert.equal(beforeInvalid.records[0].scenarioId,'imported-template')
+    assert.equal(beforeInvalid.records[0].revision,1)
+    assert.deepEqual(beforeInvalid.records[0].values,{name:'Ann'})
+
+    await name.fill('A'.repeat(41))
+    await saveDraft.click()
+    await draftPanel.getByRole('alert').filter({hasText:'保存草稿失败：姓名不符合模板要求'}).waitFor()
+    assert.deepEqual(await storedDraft(),beforeInvalid)
+
+    await name.fill('')
+    await saveDraft.click()
+    await savedDraft.waitFor()
+    const afterClear = await storedDraft()
+    assert.equal(afterClear.revision,2)
+    assert.equal(afterClear.records.length,1)
+    assert.equal(afterClear.records[0].revision,2)
+    assert.deepEqual(afterClear.records[0].values,{})
+    console.log('PASS IndexedDB Office draft keeps Ann and revision 1 after a 41-character name, then commits an explicit clear')
+
     await editor.locator('#name').fill('沈言初')
     await editor.locator('#studentId').fill('00005834')
     const {['word/document.xml']:doc} = await exportFile(synthetic.name,'字段角色回归')
