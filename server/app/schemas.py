@@ -44,7 +44,12 @@ class CalendarBlockIn(BaseModel):
  ends_at:str
  evidence_ids:list[str]=Field(min_length=1,max_length=5)
 
-class SchedulePreviewIn(BaseModel):case_id:str|None=None;task_ids:list[str]=Field(default_factory=list);window_start:str|None=None;window_end:str|None=None;timezone:str='Asia/Shanghai';preferences:SchedulePreferencesIn=Field(default_factory=SchedulePreferencesIn);calendar_blocks:list[CalendarBlockIn]=Field(default_factory=list,max_length=2000);calendar_consent:bool=False;calendar_revision:int|None=Field(default=None,ge=0)
+class SchedulePreviewIn(BaseModel):case_id:str|None=None;task_ids:list[str]=Field(default_factory=list,min_length=1);window_start:str|None=None;window_end:str|None=None;timezone:str='Asia/Shanghai';preferences:SchedulePreferencesIn=Field(default_factory=SchedulePreferencesIn);calendar_blocks:list[CalendarBlockIn]=Field(default_factory=list,max_length=2000);calendar_consent:bool=False;calendar_revision:int|None=Field(default=None,ge=0)
+
+class ScheduleCandidatesIn(SchedulePreviewIn):
+    task_ids: list[str] = Field(min_length=1, max_length=32)
+    preferred_hour: int = Field(default=9, ge=0, le=23, strict=True)
+
 
 class DraftCommitIn(BaseModel):consent:bool=False;calendar_revision:int|None=Field(default=None,ge=0)
 

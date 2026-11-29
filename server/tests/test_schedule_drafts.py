@@ -54,3 +54,17 @@ def test_changed_confirmation_invalidates_draft():
     client.patch('/api/v1/cases/'+case_id, headers=head(a), json={'deadline':'2026-10-21'})
     assert client.post('/api/v1/schedule/drafts/'+result['draft_id']+'/commit', headers=head(a), json={'consent':True}).status_code == 409
     assert client.get('/api/v1/schedule', headers=head(a)).json()['data'] == []
+
+
+@pytest.mark.parametrize("endpoint", ["preview", "drafts"])
+def test_explicit_empty_selection_does_not_schedule_all_tasks(endpoint):
+    user, case_id = setup_case("empty-selection@example.com")
+    url = "/api/v1/schedule/" + endpoint
+    for scope in ({}, {"case_id": case_id}):
+        response = client.post(url, headers=head(user), json={**scope, "task_ids": []})
+        assert response.status_code == 422
+        assert response.json()["detail"][0]["loc"][-1] == "task_ids"
+    response = client.post(url, headers=head(user), json={"case_id": case_id})
+    assert response.status_code == 200
+    assert len(response.json()["data"]["suggestions"]) == 2
+    assert client.get("/api/v1/schedule", headers=head(user)).json()["data"] == []
