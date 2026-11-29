@@ -82,6 +82,28 @@ def test_exact_extract_recovers_verified_quote_when_model_adds_sentence_punctuat
         assistant.validate_result(request, result)
 
 
+@pytest.mark.parametrize(('source_text', 'value', 'quote', 'accepted'), [
+    pytest.param('Student ID: 20261234', '20261234', 'Student ID: 20261234', True, id='complete-id'),
+    pytest.param('Student ID: 20261234', '2026123', 'Student ID: 20261234', False, id='truncated-value'),
+    pytest.param('Student ID: 20261234', '2026123', '2026123', False, id='truncated-value-and-quote'),
+    pytest.param('Student ID: 20261234; Code: 2026123', '2026123', 'Student ID: 2026123', False,
+                 id='complete-token-outside-citation'),
+    pytest.param('Student ID: A-20261234-B', 'A-20261234', 'A-20261234', False, id='hyphenated-id-prefix'),
+])
+@pytest.mark.parametrize('strategy', ['direct', 'retrieve'])
+def test_exact_identifier_requires_complete_token_in_cited_source(source_text, value, quote, accepted, strategy):
+    payload = request_for(('学生信息登记', 'Student ID', source_text))
+    request = assistant.AssistRequest.model_validate(payload)
+    result = response_for(payload)
+    result['fields'][0].update(strategy=strategy, value=value, facts=[dict(source_id='a1', quote=quote)])
+
+    if accepted:
+        assert assistant.validate_result(request, result).fields[0].value == value
+    else:
+        with pytest.raises(AIInvalidOutput, match='完整标识符'):
+            assistant.validate_result(request, result)
+
+
 def test_derived_value_uses_only_the_verified_operands():
     payload = request_for()
     payload['sources'][2]['text'] = '从 2026-10-01 至 2026-10-03'
