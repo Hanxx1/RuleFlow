@@ -120,7 +120,13 @@ async function makePreview(){
   const request=generation;
   working.value=true;resetNotice();
   try{
-    if(cases.selected?.relevance==='FALSE')throw Error('本机资料与资格条件不符，请先核对');
+    const selected=new Set(selectedIds.value);
+    const tasks=availableTasks.value.filter(task=>selected.has(task.id));
+    if(tasks.length!==selected.size)throw Error('所选任务已变化，请重新选择');
+    for(const caseId of new Set(tasks.map(task=>task.case_id||props.caseId))){
+      const ownerCase=cases.selected?.id===caseId ? cases.selected : cases.items.find(item=>item.id===caseId);
+      if(ownerCase?.relevance==='FALSE')throw Error('本机资料与资格条件不符，请先核对');
+    }
     const start=new Date(),end=new Date(start);end.setDate(end.getDate()+14);
     const workspace=await loadWorkspace(account.user!.id);
     if(request!==generation)return;

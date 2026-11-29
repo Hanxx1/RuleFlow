@@ -5,7 +5,11 @@ import {api} from '../../core/http';
 
 vi.mock('../../core/http',()=>({api:vi.fn(),ApiError:Error}));
 vi.mock('../../stores/account',()=>({useAccountStore:()=>({signedIn:true,user:{id:'owner'}})}));
-vi.mock('../cases/store',()=>({useCasesStore:()=>({items:[]})}));
+const cases=vi.hoisted(()=>({
+  selected:{id:'first',relevance:'TRUE'},
+  items:[{id:'first',relevance:'TRUE'},{id:'second',relevance:'TRUE'}]
+}));
+vi.mock('../cases/store',()=>({useCasesStore:()=>cases}));
 vi.mock('../../services/clientWorkspace',()=>({loadWorkspace:async()=>({revision:3,courses:[]})}));
 
 it('selects across cases, compares returned candidates and confirms only the chosen draft',async()=>{
@@ -41,6 +45,24 @@ it('selects across cases, compares returned candidates and confirms only the cho
   await page.makePreview();
   expect(bodies.map(b=>b.task_ids)).toEqual([['a'],['a','b']]);
   expect(bodies[1].case_id).toBeUndefined();
+  cases.selected.relevance='FALSE';
+  page.selectedIds.value=['b'];
+  await page.makePreview();
+  expect(bodies[bodies.length-1].task_ids).toEqual(['b']);
+  for(const selected of [['a'],['a','b']]){
+    page.selectedIds.value=selected;
+    await page.makePreview();
+    expect(page.error.value).toContain('本机资料与资格条件不符');
+    expect(bodies).toHaveLength(3);
+  }
+  cases.selected.relevance='TRUE';
+  cases.items[1].relevance='FALSE';
+  page.selectedIds.value=['b'];
+  await page.makePreview();
+  expect(page.error.value).toContain('本机资料与资格条件不符');
+  expect(bodies).toHaveLength(3);
+  cases.items[1].relevance='TRUE';
+  await page.makePreview();
   expect(commits).toEqual([]);
   page.preview.value=page.candidates.value[1];
   vi.stubGlobal('window',{confirm:()=>true});
