@@ -155,6 +155,12 @@
 6. **运行证据** — `scripts/test-saved-notice-form-browser.cjs`、独立工作区 `.runtime/saved-form-evidence/rf031-browser.log`、`rf031-demo.log`，同目录下 `rf031-browser/` 中含恢复截图和实际导出。本地联调使用合成账户与合成资料。
 7. **未完成与限制** — 此续记包含页面内确认快照，关闭后长期恢复、跨标签页同步、备份和历史导出索引待验。当前范围限于已保存通知。无 Android 真机或 APK。
 
+### 续记 · PR #55 陌生 Office 草稿写入（2026-11-29）
+
+- B 组同步 PR #49 的草稿写入校验。陌生 Office 表单复用同一 IndexedDB 写入事务，在生成新版本前校验获准留存的字段。
+- Edge 在真实 IndexedDB 中核对了三个步骤。保存合成姓名 Ann 后为版本 1，提交 41 字符姓名时页面提示失败且原记录保持一致，主动清空后生成版本 2。
+- 前端单测 321 项和 Web 生产构建通过。Android 真机未验，本轮无 APK。
+
 ## RF-029｜陌生原表核对与写回
 
 1. **任务信息** — B，`feat/RF-029-saved-template-mapping`，接续 `1630319`。按实施方案 3A 完成本机导入和已保存通知两条链路的原表定位、确认及写回。
