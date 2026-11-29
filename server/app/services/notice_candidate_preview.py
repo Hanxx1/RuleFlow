@@ -24,6 +24,21 @@ from .notice_candidate_validation import (
 
 
 @dataclass(frozen=True)
+class ContentCandidate:
+    """Allowlisted callback metadata; never retain the validation candidate.
+
+    Verified quotes are supplied separately as ContentSource objects. In
+    particular, serialization must not expose full source text or references
+    back to the coordinator's trusted validation state.
+    """
+
+    candidate_id: str
+    kind: str
+    title: str
+    course_id: str | None
+
+
+@dataclass(frozen=True)
 class CheckedCandidate:
     candidate: CandidatePreview
     content: CandidateContentPreview
@@ -46,7 +61,7 @@ def coordinate_candidate_preview(
     read_snapshot: Callable[[], dict],
     source_ids: tuple[str, ...],
     generate_candidates: Callable[[dict], object],
-    generate_content: Callable[[CandidatePreview, tuple[ContentSource, ...]], object],
+    generate_content: Callable[[ContentCandidate, tuple[ContentSource, ...]], object],
 ) -> tuple[CheckedCandidate, ...]:
     """Validate ordinary Case previews all-or-error and recheck before return.
 
@@ -75,7 +90,11 @@ def coordinate_candidate_preview(
     candidates = validate_candidate_output(payload, selected)
     result = []
     for candidate in candidates:
-        content = _generate(generate_content, candidate, candidate_content_sources(candidate))
+        # Construct a separate allowlisted value, rather than hiding fields on
+        # CandidatePreview: repr=False does not exclude them from asdict().
+        item = ContentCandidate(candidate.candidate_id, candidate.kind,
+                                candidate.title, candidate.course_id)
+        content = _generate(generate_content, item, candidate_content_sources(candidate))
         result.append(CheckedCandidate(candidate, validate_candidate_content(candidate, content)))
     if _fingerprint(read_snapshot()) != fingerprint:
         raise CandidateValidationError('CANDIDATE_SOURCE_STALE')
