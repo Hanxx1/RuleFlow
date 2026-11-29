@@ -1,5 +1,18 @@
 # 有绪 CampusWeave｜成员 C 开发工作记录
 
+### RF-014 续：生成适配、脱敏引用映射和本次调用上限（2026-11-29）
+
+1. **任务信息** — C；用户要求开始下一阶段，先推进不依赖迁移的生成适配。单次禁用不可达代理fetch成功，main为 `73755e0`；新建 `feat/RF-014-model-preview-adapter`／`RuleFlow-RF014-generation`。前置 `c3135d4` 尚未合main，以等价cherry-pick `0a96b98`纳入本分支，记录自动合并且保留主线课程修复；该提交仅复用此前已授权提交的内容。本轮新适配与文档尚未提交／推送，无新PR，RF-014整卡未完成。
+2. **技术实现** — 新增 `server/app/services/notice_candidate_generation.py`，`generate_candidate_preview`将局部别名、脱敏输入、事项划分JSON、服务端来源回填、逐项内容生成和既有校验／最终来源重核串联。新增 `server/tests/test_notice_candidate_generation.py` 38项测试；新增 [接入范围说明](../RF014_MODEL_PREVIEW_ADAPTER.md)。未改公共 `ai.py`、Provider、路由／OpenAPI、数据库、共享存储、UI或Android；无新依赖。completion为注入回调，未实现实际联网传输。
+3. **设计与关键决策** — consent严格为True后才读来源；模型仅取局部别名和Privacy Guard处理后文字，不取正式资源身份、hash、文件名或路径。引用须同时符合脱敏输入与原始授权行，不能将遮盖占位升级为原文。第二阶段只取本候选短引，标题不作为指令／依据转发。system＋user总长度80000字符、响应120000字符、来源块400；默认最多6次completion，先校验整批内容调用计划，超限不静默截断、不返回部分结果。此次数仅本次函数调用约束，不是RF-009/010持久预算／计费或底层HTTP次数保证。课程上下文能力保持待接，资格UNKNOWN。
+4. **遇到的问题及解决** — 首轮超长JSON测试参数自动成为用例ID，触发Windows临时目录路径setup错误（192 passed、2 errors）；改用简短参数ID，保留原120001字符输入和断言，复跑193项通过。补真实快照链后，合成账户 `example.invalid` 被既有邮箱校验拒绝，193 passed、1 failed；按既有测试改用 `example.com`，未修改产品邮箱规则。最初走读误用不存在的ImportBatchView路径，随后用rg定位到实际ImportSourcesView，没有修改无关页面。
+5. **测试与验证** — Windows／本机权限，复用 `../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8`：`-m pytest --rootdir=. --basetemp=C:/Windows/Temp/rf014-generation-20261129-final-b server/tests/test_notice_candidate_generation.py server/tests/test_notice_candidate_preview.py server/tests/test_notice_candidate_validation.py server/tests/test_notice_candidate_content.py server/tests/test_notice_source_snapshot.py server/tests/test_ai.py -q -p no:cacheprovider --tb=short`：**194 passed、5项既有弃用警告、6.18秒**（新增38项）。含隔离API上传合成TXT、认证reader／跨owner拒绝、模型回调期间无读事务、生成前后数据库dump完全一致。`scripts/check-api-contract.py`通过，指纹仍为 `d11b23bb0e1bfaffecffe4304651c93ef86c9b6cc756d8690ffc15f39c28d7cf`；`node scripts/check-demo.mjs` 8份副本一致。未运行完整后端、前端、真实模型或Android／真机测试，静态文档检查另补记。
+   静态检查补记：`scripts/check-docs.py` 277个本地Markdown链接／图片目标通过（未检查外链）；`scripts/check-paths.py`通过；`git diff --check`及三个新增文件的`git diff --no-index --check`无空白错误，仅既有CRLF转换提示。已复核新增模块、测试及方案内容，无公共接口或共享迁移改动。
+6. **运行证据** — 当前会话命令回执及新增38项合成测试；隔离临时目录在仓库外，不提交。无密钥、真实校园文件、用户资料、新适配commit或APK；原始Codex会话分享链接／导出待保留。
+7. **未完成与限制** — 公共Provider、预览HTTP和页面仍未接入，具体拟改范围、URL／DTO、开发开关、错误与测试计划已整理为可评审说明，待用户协调公共范围，不等待每位成员单独回复。正则脱敏不保证完整匿名化；课程能力识别依赖模型标记，不能证明语义正确。实际传输需控制底层重试／总时限、token与响应字节；本模块不做持久调用回执／预算、候选存储或确认。真实模型集成环境按用户统一安排后对接，不据合成测试认定识别效果。
+
+提交授权补记：用户随后明确要求“提交并推送”。本次仅提交生成适配模块、38项测试、接入范围说明及本人记录四个文件，推送 `feat/RF-014-model-preview-adapter`；分支包含此前协调切片的等价提交 `0a96b98`，评审时须先合协调切片或明确合并范围。上方未提交状态保留为开发阶段快照，最终提交和远端状态以Git回执为准。生产代码未再调整，沿用194项相关回归和已有静态／契约检查结果；提供PR DES，不创建或合并PR，本次提交授权不代表公共接口方案已获团队确认。
+
 ### RF-014 续：内部生成协调与来源重核（2026-11-29）
 
 1. **任务信息** — 成员 C（本次用户明确确认）；用户要求共享迁移／公共接口由其协调，独立核心能力继续推进。基于本地 main `e2cd59d` 新建独立工作区 `RuleFlow-RF014-coordination`、分支 `feat/RF-014-preview-coordination`；本轮 fetch 因 127.0.0.1 代理不可达失败，未验证最新远端。本轮为内部协调切片，未提交、推送或创建 PR，RF-014 整卡未完成。
