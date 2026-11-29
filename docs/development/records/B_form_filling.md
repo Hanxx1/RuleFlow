@@ -82,6 +82,12 @@
 6. **运行证据** — `scripts/test-device-draft-browser.cjs <补办原件.docx> <输出目录>`、`scripts/test-saved-notice-form-browser.cjs`、`scripts/test-official-notice-form-browser.cjs`。本机工作树的 `.runtime/rf012-retention/` 保存日志、合成数据和对照导出，未将原件或测试数据提交。重要 Codex 会话归档待补。
 7. **未完成与限制** — 同设备指同一应用存储或浏览器配置。到期后即无法恢复，关闭应用期间的过期数据在草稿库下次访问时移除。陌生模板的临时映射保持页面内编辑。Android WebView、真机、跨设备恢复未验证，本轮无 APK。
 
+### 续记 · PR #49 主线同步与写入校验（2026-11-29）
+
+- B 组将 PR #49 同步至主线 73755e0。换版后，旧画像值只供对照，用户可逐项带入旧手填值，也可重新核对当前画像。
+- 本机草稿保存前校验获准留存字段的长度和模板选项。非法输入时页面提示保存失败，IndexedDB 中的原值、版本和保存时间保持不变。用户主动清空字段时正常提交，并生成新版本。
+- `npm.cmd --prefix mobile test` 316 项通过，含 11 项草稿测试。`npm.cmd --prefix mobile run build` 通过。Edge 已保存通知回归直接读取 IndexedDB，验证换版只保存选定手填值、超长姓名拒绝写入及主动清空。设备草稿回归通过，11 个离线演示通过。Android 真机与 APK 未验。
+
 ## RF-025｜从已确认的本机画像补录
 
 1. **任务信息** — B，`feat/RF-025-form-profile-prefill`，接续 `3786225`。已保存通知的画像读取、逐项带入和导出前复核切片完成。本轮未新增正式画像字段。
@@ -148,6 +154,12 @@
 5. **测试与验证** — `npm.cmd --prefix mobile test` 245 项通过（新增 4 项），`npm.cmd --prefix mobile run build` 通过。Edge 验证同账号刷新恢复手改理由及来源、失效引用拦截、改版只供对照、独立标签页隔离、过期保存与重读、编辑使确认失效，以及真实 DOCX/XLSX 写回。11 个离线演示通过。
 6. **运行证据** — `scripts/test-saved-notice-form-browser.cjs`、独立工作区 `.runtime/saved-form-evidence/rf031-browser.log`、`rf031-demo.log`，同目录下 `rf031-browser/` 中含恢复截图和实际导出。本地联调使用合成账户与合成资料。
 7. **未完成与限制** — 此续记包含页面内确认快照，关闭后长期恢复、跨标签页同步、备份和历史导出索引待验。当前范围限于已保存通知。无 Android 真机或 APK。
+
+### 续记 · PR #55 陌生 Office 草稿写入（2026-11-29）
+
+- B 组同步 PR #49 的草稿写入校验。陌生 Office 表单复用同一 IndexedDB 写入事务，在生成新版本前校验获准留存的字段。
+- Edge 在真实 IndexedDB 中核对了三个步骤。保存合成姓名 Ann 后为版本 1，提交 41 字符姓名时页面提示失败且原记录保持一致，主动清空后生成版本 2。
+- 前端单测 321 项和 Web 生产构建通过。Android 真机未验，本轮无 APK。
 
 ## RF-029｜陌生原表核对与写回
 
