@@ -82,6 +82,8 @@
 6. **运行证据** — `node scripts/test-device-draft-prototype.cjs <校方原表> <输出目录>`。工作区 `.runtime/saved-form-evidence/rf012-device-prototype/` 中保存 `browser.log`、`vitest.log`、`production-baseline.log`。样例账户与填写数据均为合成。
 7. **未完成与限制** — A/B 仍需确认关页保留期限、主动退出是否清同设备全部标签的数据、草稿是否纳入备份。原型读取入口由调用方传入 owner，登录会话与本机草稿读取的绑定仍需在正式接入后验收。清理标记用于模拟清理。未进行 Android 真机验证，无 APK。
 
+- PR #48 评审基线已同步至主线 73755e0。差异为本记录、B 实施方案和原型脚本。脚本语法与 Git 差异检查通过，本轮未重跑依赖隔离登录服务与校方原表的 Edge 端到端原型。
+
 ## RF-025｜从已确认的本机画像补录
 
 1. **任务信息** — B，`feat/RF-025-form-profile-prefill`，接续 `3786225`。已保存通知的画像读取、逐项带入和导出前复核切片完成。本轮未新增正式画像字段。
