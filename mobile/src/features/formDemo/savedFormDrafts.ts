@@ -1,10 +1,18 @@
-import {scenarioFields,scenarios,type FormValues,type Scenario} from './scenarios'
+import {scenarioFields,scenarios,type Field,type FormValues,type Scenario} from './scenarios'
 import {validPositions,type StoredPositions} from './genericDraftMapping'
 import {draftIdentity} from './savedDraftSession'
 
 export const draftRetentionDays = 7
 export const draftRetentionMs = draftRetentionDays * 24 * 60 * 60 * 1000
-const allowedFields = new Set(['name','studentId','college','major','className','gender'])
+const genericDraftFields: Field[] = [
+  {id:'name',label:'姓名'},
+  {id:'studentId',label:'学号'},
+  {id:'college',label:'院系'},
+  {id:'major',label:'专业'},
+  {id:'className',label:'班级'},
+  {id:'gender',label:'性别'},
+]
+const allowedFields = new Set(genericDraftFields.map(field=>field.id))
 const storeName = 'accounts'
 const channelName = 'campusweave-form-draft-logout'
 
@@ -43,12 +51,32 @@ export function recoverableFields(scenario:Scenario) {
     (scenario.id==='imported-template' ? field.export!==false : field.reusable))
 }
 
-export function allowedValues(scenario:Scenario,values:FormValues) {
+function isValidDraftValue(field:Field,value:unknown): value is string {
+  if (typeof value!=='string') return false
+  const length = [...value].length
+  return length<=(field.max ?? 40) && length>=(field.min ?? 0) &&
+    (!field.choices || field.choices.includes(value))
+}
+
+export function allowedValues(scenario:Scenario,values:FormValues): FormValues {
   return Object.fromEntries(recoverableFields(scenario).flatMap(field=>{
     const value = values[field.id]
-    return typeof value==='string' && value.trim() && [...value].length<=(field.max ?? 40) &&
-      (!field.choices || field.choices.includes(value)) ? [[field.id,value]] : []
+    return isValidDraftValue(field,value) && value.trim() ? [[field.id,value]] : []
   }))
+}
+
+export function validateDraftValues(scenario:Scenario | undefined,values:FormValues): FormValues {
+  const validated: FormValues = {}
+  const fields = scenario ? recoverableFields(scenario) : genericDraftFields
+  for (const field of fields) {
+    const value = values[field.id]
+    if (value===undefined || (typeof value==='string' && !value.trim())) continue
+    if (!isValidDraftValue(field,value)) {
+      throw Error('保存草稿失败：'+field.label+'不符合模板要求。请更正或清空后再保存。')
+    }
+    validated[field.id] = value
+  }
+  return validated
 }
 
 export function applyDraftOperation(previous:DraftState | undefined,operation:DraftOperation,now:number) {
@@ -75,9 +103,9 @@ export function applyDraftOperation(previous:DraftState | undefined,operation:Dr
   }
   const matching = batchRecords.find(draft=>draft.key===operation.key)
   if ((matching?.revision ?? 0)!==operation.revision) throw new DraftRevisionConflict()
+  const values = validateDraftValues(scenario,operation.values)
   const saved = {key:operation.key,scenarioId:operation.scenarioId,revision:state.revision+1,
-    values:scenario ? allowedValues(scenario,operation.values) : Object.fromEntries(Object.entries(operation.values)
-      .filter(([id,value])=>allowedFields.has(id) && typeof value==='string' && value.trim() && [...value].length<=40)),savedAt:now}
+    values,savedAt:now}
   return {state:{...state,revision:saved.revision,records:[...state.records.filter(draft=>draft!==matching),saved]},
     saved, drafts:[...batchRecords.filter(draft=>draft!==matching),saved]}
 }

@@ -82,6 +82,12 @@
 6. **运行证据** — `scripts/test-device-draft-browser.cjs <补办原件.docx> <输出目录>`、`scripts/test-saved-notice-form-browser.cjs`、`scripts/test-official-notice-form-browser.cjs`。本机工作树的 `.runtime/rf012-retention/` 保存日志、合成数据和对照导出，未将原件或测试数据提交。重要 Codex 会话归档待补。
 7. **未完成与限制** — 同设备指同一应用存储或浏览器配置。到期后即无法恢复，关闭应用期间的过期数据在草稿库下次访问时移除。陌生模板的临时映射保持页面内编辑。Android WebView、真机、跨设备恢复未验证，本轮无 APK。
 
+### 续记 · PR #49 主线同步与写入校验（2026-11-29）
+
+- B 组将 PR #49 同步至主线 73755e0。换版后，旧画像值只供对照，用户可逐项带入旧手填值，也可重新核对当前画像。
+- 本机草稿保存前校验获准留存字段的长度和模板选项。非法输入时页面提示保存失败，IndexedDB 中的原值、版本和保存时间保持不变。用户主动清空字段时正常提交，并生成新版本。
+- `npm.cmd --prefix mobile test` 316 项通过，含 11 项草稿测试。`npm.cmd --prefix mobile run build` 通过。Edge 已保存通知回归直接读取 IndexedDB，验证换版只保存选定手填值、超长姓名拒绝写入及主动清空。设备草稿回归通过，11 个离线演示通过。Android 真机与 APK 未验。
+
 ## RF-025｜从已确认的本机画像补录
 
 1. **任务信息** — B，`feat/RF-025-form-profile-prefill`，接续 `3786225`。已保存通知的画像读取、逐项带入和导出前复核切片完成。本轮未新增正式画像字段。

@@ -30,9 +30,26 @@ describe('same-device form drafts',()=>{
     expect(recoverableFields(unapproved)).toEqual([])
   })
 
-  it('round-trips leading zero values and excludes incompatible choices and lengths',()=>{
-    const result = applyDraftOperation(undefined,save({name:'字'.repeat(13),gender:'未提供',studentId:'00001'}),start)
+  it('round-trips leading zeros and rejects invalid template choices',()=>{
+    const result = applyDraftOperation(undefined,save({studentId:'00001'}),start)
     expect(result.saved?.values).toEqual({studentId:'00001'})
+    expect(()=>applyDraftOperation(result.state,save({gender:'未提供'},1),start+1))
+      .toThrow('保存草稿失败：性别不符合模板要求')
+  })
+
+  it('rejects an overlong name without changing the saved value or revision',()=>{
+    const {state} = applyDraftOperation(undefined,save({name:'原记录'}),start)
+    expect(()=>applyDraftOperation(state,save({name:'字'.repeat(13)},1),start+1))
+      .toThrow('保存草稿失败：姓名不符合模板要求')
+    expect(state.revision).toBe(1)
+    expect(read(state)?.[0]).toMatchObject({revision:1,values:{name:'原记录'},savedAt:start})
+  })
+
+  it('commits an explicit name clear and preserves the other manual fields',()=>{
+    const {state} = applyDraftOperation(undefined,save({name:'原记录',studentId:'00004123'}),start)
+    const next = applyDraftOperation(state,save({name:'',studentId:'00004123'},1),start+1)
+    expect(next.saved).toMatchObject({revision:2,values:{studentId:'00004123'}})
+    expect(next.saved?.values).not.toHaveProperty('name')
   })
 
   it('allows recovery immediately before day seven, then prunes exactly at the deadline',()=>{
