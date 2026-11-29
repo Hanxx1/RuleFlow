@@ -91,8 +91,9 @@ def test_exact_extract_recovers_verified_quote_when_model_adds_sentence_punctuat
     pytest.param('Student ID: A-20261234-B', 'A-20261234', 'A-20261234', False, id='hyphenated-id-prefix'),
 ])
 @pytest.mark.parametrize('strategy', ['direct', 'retrieve'])
-def test_exact_identifier_requires_complete_token_in_cited_source(source_text, value, quote, accepted, strategy):
-    payload = request_for(('学生信息登记', 'Student ID', source_text))
+@pytest.mark.parametrize('label', ['Student ID', '学号必填', '学号（8位）'])
+def test_exact_identifier_requires_complete_token_in_cited_source(source_text, value, quote, accepted, strategy, label):
+    payload = request_for(('学生信息登记', label, source_text))
     request = assistant.AssistRequest.model_validate(payload)
     result = response_for(payload)
     result['fields'][0].update(strategy=strategy, value=value, facts=[dict(source_id='a1', quote=quote)])

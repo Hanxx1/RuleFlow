@@ -135,7 +135,8 @@ unknown/歧义/他人填写/锁定/无可写位置/适用性未确定时 value �
 
 def is_exact_identifier(field: InputField) -> bool:
     label = normalize('NFKC', field.label).casefold()
-    label = re.sub(r'\((?:必填|选填|非必填|required|optional)\)', '', label)
+    label = re.sub(r'\((?:\d+\s*位|必填|选填|非必填|required|optional)\)', '', label)
+    label = re.sub(r'(?:必填|选填|非必填|required|optional)$', '', label)
     return any(re.sub(r'[\W_]+', '', key) in EXACT_IDENTIFIER_FIELDS for key in (field.id.casefold(), label))
 
 
