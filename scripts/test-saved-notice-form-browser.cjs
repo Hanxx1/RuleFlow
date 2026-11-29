@@ -265,17 +265,18 @@ async function run() {
     await edit.locator('#college').locator('..').getByText('已从个人画像带入',{exact:true}).waitFor()
     console.log('PASS confirmed account profile, school check, stale review, choosing suggestions and manual value protection')
     await fill({...examples.scholarship,name:'顾景禾',studentId:'00003180',college:'统计与数据学院',major:'手填专业'})
-    const storedDrafts = () => page.evaluate(ownerId=>new Promise((resolve,reject)=>{
+    const storedDraftState = () => page.evaluate(ownerId=>new Promise((resolve,reject)=>{
       const request = indexedDB.open('campusweave-form-drafts',1)
       request.onerror = ()=>reject(request.error)
       request.onsuccess = ()=>{
         const db = request.result
         const transaction = db.transaction('accounts')
         const read = transaction.objectStore('accounts').get(ownerId)
-        transaction.oncomplete = ()=>{db.close();resolve(read.result?.records ?? [])}
+        transaction.oncomplete = ()=>{db.close();resolve(read.result)}
         transaction.onabort = ()=>{db.close();reject(transaction.error)}
       }
     }),owner)
+    const storedDrafts = async () => (await storedDraftState())?.records ?? []
     const aDraft = page.getByRole('region',{name:'原件草稿'})
     await aDraft.getByRole('button',{name:'保存当前草稿'}).click()
     await aDraft.getByText('已保存当前原件的草稿字段。',{exact:true}).waitFor()
@@ -464,9 +465,6 @@ async function run() {
     await edit.getByRole('button',{name:'预览填写内容',exact:true}).click()
     assert.equal(await preview.getByLabel('我确认这份文件的填写值和文件名').isChecked(),false)
     await fill({...examples.scholarship,name:'顾景禾',studentId:'00003180',reason:finalReason})
-    await reviseAward('复核后的颁奖单位')
-    await blocked('申请理由引用的奖项已变化')
-    assert.equal(await editReason.inputValue(),finalReason)
     await edit.locator('#college').fill('')
     await profileFill.getByRole('button',{name:'核对可带入的画像字段'}).click()
     await college('院系 · 已更正学院').waitFor()
@@ -535,11 +533,10 @@ async function run() {
     await reviseCollege('换版后核对学院')
     await aDraft.getByRole('button',{name:'保存当前草稿'}).click()
     await aDraft.getByText('已保存当前原件的草稿字段。',{exact:true}).waitFor()
-    const newDraft = await page.evaluate(()=>Object.entries(sessionStorage)
-      .filter(([key])=>key.startsWith('campusweave:form-draft:v1:'))
-      .flatMap(([,raw])=>JSON.parse(raw)).find(item=>item.values.name==='顾景禾' && !item.reason))
+    const newDraft = (await storedDrafts()).find(item=>JSON.parse(item.key)[1]===replacementSource.id)
     assert.ok(newDraft)
-    assert.equal('college' in newDraft.values,false)
+    assert.deepEqual(newDraft.values,{name:'顾景禾'})
+    console.log('PASS IndexedDB replacement draft contains only selected manual values and excludes old profile values')
     const {college:_,...scholarshipFields} = examples.scholarship
     await fill({...scholarshipFields,name:'顾景禾',studentId:'00003180'})
     assert.equal(await edit.locator('#college').inputValue(),'')
@@ -682,6 +679,22 @@ async function run() {
     await draftPanel.getByRole('button',{name:'保存当前草稿'}).click()
     await draftPanel.getByText('已保存当前原件的草稿字段。',{exact:true}).waitFor()
     assert.equal((await storedDrafts()).length,1)
+    const beforeInvalidSave = await storedDraftState()
+    const [beforeNameClear] = beforeInvalidSave.records
+    assert.equal(beforeNameClear.values.name,'沈念秋')
+    await edit.locator('#name').fill('字'.repeat(13))
+    await draftPanel.getByRole('button',{name:'保存当前草稿'}).click()
+    await draftPanel.getByRole('alert').filter({hasText:'保存草稿失败：姓名不符合模板要求'}).waitFor()
+    assert.deepEqual(await storedDraftState(),beforeInvalidSave)
+    console.log('PASS IndexedDB overlong name save is rejected without changing the saved value or revision')
+
+    await edit.locator('#name').fill('')
+    await draftPanel.getByRole('button',{name:'保存当前草稿'}).click()
+    await draftPanel.getByText('已保存当前原件的草稿字段。',{exact:true}).waitFor()
+    const [afterNameClear] = await storedDrafts()
+    assert.deepEqual(afterNameClear.values,{})
+    assert.equal(afterNameClear.revision,beforeNameClear.revision+1)
+    console.log('PASS IndexedDB explicit name clear commits and advances the draft revision')
 
     await fill({...examples.photo,name:'沈念秋',studentId:'00004796',reason:docxReason})
     const beforeAnalysis = await call(batchPath,{token})

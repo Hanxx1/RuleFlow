@@ -41,12 +41,20 @@ export function recoverableFields(scenario:Scenario) {
   return scenarioFields(scenario).filter(field=>allowedFields.has(field.id) && field.reusable && !field.sensitive)
 }
 
-function allowedValues(scenario:Scenario,values:FormValues) {
-  return Object.fromEntries(recoverableFields(scenario).flatMap(field=>{
+export function validateDraftValues(scenario:Scenario,values:FormValues): FormValues {
+  const validated: FormValues = {}
+  for (const field of recoverableFields(scenario)) {
     const value = values[field.id]
-    return typeof value==='string' && value.trim() && [...value].length<=(field.max ?? 40) &&
-      (!field.choices || field.choices.includes(value)) ? [[field.id,value]] : []
-  }))
+    if (value===undefined) continue
+    if (typeof value==='string' && !value.trim()) continue
+    const length = typeof value==='string' ? [...value].length : 0
+    if (typeof value!=='string' || length>(field.max ?? 40) || length<(field.min ?? 0) ||
+        (field.choices && !field.choices.includes(value))) {
+      throw Error('保存草稿失败：'+field.label+'不符合模板要求。请更正或清空后再保存。')
+    }
+    validated[field.id] = value
+  }
+  return validated
 }
 
 export function applyDraftOperation(previous:DraftState | undefined,operation:DraftOperation,now:number) {
@@ -71,8 +79,9 @@ export function applyDraftOperation(previous:DraftState | undefined,operation:Dr
   }
   const matching = batchRecords.find(draft=>draft.key===operation.key)
   if ((matching?.revision ?? 0)!==operation.revision) throw new DraftRevisionConflict()
+  const values = validateDraftValues(scenario,operation.values)
   const saved = {key:operation.key,scenarioId:scenario.id,revision:state.revision+1,
-    values:allowedValues(scenario,operation.values),savedAt:now}
+    values,savedAt:now}
   return {state:{...state,revision:saved.revision,records:[...state.records.filter(draft=>draft!==matching),saved]},
     saved, drafts:[...batchRecords.filter(draft=>draft!==matching),saved]}
 }
