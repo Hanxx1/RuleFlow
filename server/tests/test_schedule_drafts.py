@@ -7,7 +7,7 @@ def historical_schedule_clock(monkeypatch):
     freeze_schedule_clock(monkeypatch, '2026-10-20T07:59:00+08:00')
 
 
-from helpers import client, account, head
+from helpers import client, account, head, confirm_import
 
 
 def setup_case(email):
@@ -54,3 +54,24 @@ def test_changed_confirmation_invalidates_draft():
     client.patch('/api/v1/cases/'+case_id, headers=head(a), json={'deadline':'2026-10-21'})
     assert client.post('/api/v1/schedule/drafts/'+result['draft_id']+'/commit', headers=head(a), json={'consent':True}).status_code == 409
     assert client.get('/api/v1/schedule', headers=head(a)).json()['data'] == []
+
+
+@pytest.mark.parametrize("endpoint", ["preview", "drafts", "candidates"])
+def test_empty_and_omitted_task_selection_contract(endpoint):
+    user, case_id = setup_case("empty-selection@example.com")
+    url = "/api/v1/schedule/" + endpoint
+    other_case = client.post("/api/v1/imports/text", headers=head(user),
+                             json={"text":"请填写申请表。","consent":True}).json()["data"]["case_id"]
+    confirm_import(user, other_case)
+    for scope in ({}, {"case_id": case_id}):
+        for selection in ({}, {"task_ids": []}):
+            response = client.post(url, headers=head(user), json={**scope, **selection})
+            if endpoint == "candidates":
+                assert response.status_code == 422
+                assert response.json()["detail"][0]["loc"][-1] == "task_ids"
+            else:
+                assert response.status_code == 200
+                items = response.json()["data"]["suggestions"]
+                assert len(items) == (2 if scope else 3)
+                assert {item["case_id"] for item in items} == ({case_id} if scope else {case_id, other_case})
+    assert client.get("/api/v1/schedule", headers=head(user)).json()["data"] == []
