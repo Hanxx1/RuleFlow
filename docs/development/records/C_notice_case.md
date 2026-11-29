@@ -76,6 +76,48 @@ Windows，复用 `../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8`，从�
 6. **运行证据** — 本轮回归和命令输出，以及 [PR #52](https://github.com/Hanxx1/RuleFlow/pull/52)。
 7. **未完成与限制** — 待评审人复核，校验仍限内部预览，未联调真实模型或正式办理流程。
 
+
+### 续记：RF-014 内部预览调用层（2026-11-29）
+
+#### 1. 任务信息
+
+负责人 C；用户要求开始开发，并在公共接入范围询问中明确选择“尚未确认，先做模块内部实现”。状态：内部调用层与相关回归完成，正式 Provider/API/页面接入未实施，RF-014 整卡未完成。分支 `feat/RF-014-preview-service`，独立工作区 `RuleFlow-RF014-preview-service`，基线为本轮实际 fetch 后 `origin/main` / `73755e0`；未提交、推送、创建 PR 或合并。
+
+#### 2. 技术实现
+
+新增 `server/app/services/notice_candidate_service.py`：`preview_notice_candidates` 绑定认证宿主的 owner/batch/revision、校验读取前同意及参数、在短连接作用域读取来源、生成前释放作用域、传递剩余限时、拒绝晚到结果，并显式投影为冻结的 `NoticeCandidateReview`；`review_data()` 返回独立副本。新增 `server/tests/test_notice_candidate_service.py` 共33项实际测试及 [调用层说明](../RF014_PREVIEW_SERVICE.md)。
+
+从远端 `feat/RF-014-model-preview-adapter` / `795e11b` 复用生成及协调两个模块和对应两个测试文件；这四个前置文件尚未在本次main，按Git行尾规范化后与远端内容一致，不重复记为本轮新实现。无公共 `ai.py`、路由、main、OpenAPI基线、数据库迁移、前端、Android或其他成员记录改动。
+
+#### 3. 设计与关键决策
+
+依用户确认仅做模块内部实现，不把通用开工指令当作公共协议签认。复用既有快照/Privacy Guard/候选生成与内容校验，避免新建来源或执行机制；连接作用域由可信宿主提供，不导入全局数据库配置，不替调用方提交/回滚外层事务。对外暴露前需A协调公共接入与前置合入。内部临时引用不能当正式EvidenceRef，UNKNOWN和待核对原因保留，结果标记persisted:false。
+
+总时限是协作式：传递较小的剩余/单次时间，拒绝超时返回，但不能中断同步回调、取消远端费用或替代transport/预算策略。来源重核仅保证本次返回前的快照，不能授权未来确认写入。
+
+#### 4. 遇到的问题及解决
+
+沙箱fetch先后因本机代理不可用与getaddrinfo线程失败而失败，单次禁用代理并以正常用户执行后成功；未修改全局代理或Git配置。沙箱首次pytest持续无输出，已中止，不计通过；正常用户权限下同一合成测试成功。初次以字节比较复用文件失败，检查为Git检出CRLF与blob LF差异；规范化行尾后四文件内容相同，未修改前置逻辑来消除差异。
+
+#### 5. 测试与验证
+
+Windows，复用 `../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8`，从本分支工作区执行：
+
+- 首轮 `-m pytest --rootdir=. --basetemp=.runtime/pytest-service-user server/tests/test_notice_candidate_service.py -q -p no:cacheprovider --tb=short`：30 passed，5项既有弃用警告，2.39秒；随后补充极大限时输入、未选来源隔离与后续候选失败三项。
+- 最终 `-m pytest --rootdir=. --basetemp=.runtime/pytest-service-related`，测试文件为 `server/tests/` 下的 `test_notice_candidate_service.py`、`test_notice_candidate_generation.py`、`test_notice_candidate_preview.py`、`test_notice_candidate_validation.py`、`test_notice_candidate_content.py`、`test_ai.py`、`test_date_candidates.py`、`test_action_candidates.py`、`test_notice_source_snapshot.py`、`test_form_context.py`、`test_notice_migration_baseline.py`；参数 `-q -p no:cacheprovider --tb=short --disable-warnings`：**264 passed，5项既有弃用警告，11.64秒**，含本轮33项。隔离SQLite/合成TXT/注入模型，未调用真实模型；验证数据库dump不变、认证owner/stale拒绝、连接作用域释放、外层事务保留、时限和安全错误、空结果仍重核、后续失败不返回部分结果。
+- `scripts/check-api-contract.py`：通过，OpenAPI保持 `d11b23bb0e1bfaffecffe4304651c93ef86c9b6cc756d8690ffc15f39c28d7cf`；`python scripts/check-docs.py`：278个本地目标通过；`python scripts/check-paths.py`、`git diff --check`及新增文件空白检查通过。
+- 未运行完整后端、前端测试/构建、真实模型、Office或Android/真机验收；没有跳过失败或删除断言以声称通过。
+
+#### 6. 运行证据
+
+本轮分支工作区实际新增文件、33项合成测试、上述命令输出及远端前置 `795e11b`；原 `RuleFlow` 和上一文档任务工作区未修改。未记录真实通知/个人资料、密钥或模型原始输出；原始Codex会话分享链接或导出待用户保留，无APK产物。
+
+#### 7. 未完成与限制
+
+公共Provider、正式预览HTTP、导入页、候选持久化与确认执行尚未接入；A尚未确认公共范围，后续仍按用户协调结果实施。真实模型效果、持久计费/去重/预算、课程上下文、B/D执行器及设备联调未验证。当前内部JSON不是正式DTO，预览id不能用来创建Case/Task。前置协调/生成分支由A安排评审合入；本轮仅本地可评审代码，未获提交推送或合并授权。
+
+提交授权补记（2026-11-29）：用户明确要求“提交并推送”，授权本轮内部调用层、定向测试、说明及本记录，并包含已复用的生成/协调四个前置文件，共8个文件。上文未提交/未获授权描述为开发阶段快照；实际commit及推送结果以Git回执为准。本次提供PR DES，不创建PR或合并，不扩大公共接入范围。提交前复核仅记录变更，无生产逻辑或测试变更，不重复运行已通过的264项回归。
+
 ## RF-013 与 CM-004｜正文入口核查和课程资料交接（2026-11-27）
 
 ### 1. 任务信息
