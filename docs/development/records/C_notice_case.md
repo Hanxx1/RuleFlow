@@ -1,5 +1,30 @@
 # 有绪 CampusWeave｜成员 C 开发工作记录
 
+### RF-014 续：内部生成协调与来源重核（2026-11-29）
+
+1. **任务信息** — 成员 C（本次用户明确确认）；用户要求共享迁移／公共接口由其协调，独立核心能力继续推进。基于本地 main `e2cd59d` 新建独立工作区 `RuleFlow-RF014-coordination`、分支 `feat/RF-014-preview-coordination`；本轮 fetch 因 127.0.0.1 代理不可达失败，未验证最新远端。本轮为内部协调切片，未提交、推送或创建 PR，RF-014 整卡未完成。
+2. **技术实现** — 新增 `server/app/services/notice_candidate_preview.py`，`coordinate_candidate_preview` 将所选授权快照、候选生成回调、既有结构／引用校验、逐候选内容生成及校验串联，返回冻结结果元组。新增 `server/tests/test_notice_candidate_preview.py` 26 项测试。未修改公共 Provider、路由、DTO、数据库、共享存储、前端或 Android，无新依赖；内部回调不是实际模型适配器。
+3. **设计与关键决策** — 快照 reader 必须绑定认证 owner／批次／预期 revision 并在生成前释放读事务；生成只收到所选来源的独立副本，校验使用未交给回调的快照。最终重读完整批次快照，比对正文、行、hash、Document 版本、父关系及原件状态，不只比较批次 revision；任一内容失败或来源变化不返回部分结果。空结果亦重核；无自动重试，资格保持 UNKNOWN，课程候选暂不开放。新模块不授予远程发送权限，Privacy Guard、同意、预算和真实 Provider 接入留公共增量。
+4. **遇到的问题及解决** — 首轮沙箱 pytest 持续无输出，已中断，未计通过；改用本机权限及仓库外隔离临时目录运行成功。沙箱 CIM 进程查询不可用，未更改系统设置，使用原测试会话中断。fetch 失败后保留明确本地基线，不声称远端已同步。
+5. **测试与验证** — Windows，复用 `../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8`，本机权限执行 `-m pytest --rootdir=. --basetemp=C:/Windows/Temp/rf014-coordination-20261129-a server/tests/test_notice_candidate_preview.py server/tests/test_notice_candidate_validation.py server/tests/test_notice_candidate_content.py server/tests/test_notice_source_snapshot.py server/tests/test_ai.py -q -p no:cacheprovider --tb=short`：**156 passed，5 项既有弃用警告，6.32 秒**，其中新增 26 项。含真实 API 上传合成 TXT、绑定认证 reader、跨 owner 拒绝、回调时无读事务及协调前后数据库 dump 一致。`scripts/check-api-contract.py` 通过，指纹仍为 `d11b23bb0e1bfaffecffe4304651c93ef86c9b6cc756d8690ffc15f39c28d7cf`。未运行完整后端、前端、真实模型或真机验收。
+   静态检查补记：`scripts/check-docs.py` 274 个本地 Markdown 链接／图片目标通过，未检查外链。`git diff --check` 及两个新增文件的 `git diff --no-index --check` 无空白错误，仅既有 CRLF 提示；已阅读新增模块及测试差异。
+6. **运行证据** — 本工作区新增模块和测试，以及当前 Codex 会话命令回执；全部输入为合成数据，无真实资料、密钥或 APK。原始 Codex 会话分享链接／导出待保留，无新 commit／PR。
+7. **未完成与限制** — 未接正式入口、实际模型或页面，不能称正式多事项识别已可用；未实现调用预算／回执、候选持久化、确认事务、课程混合执行。来源 reader 的授权由调用方保障，最终重核不提供执行许可，后续确认仍需独立重核。共享迁移和公共接口由用户协调；真实模型 API 集成测试环境由用户统一准备，未将其作为本轮独立开发前置。
+
+提交授权补记：用户随后明确要求“提交并推送”。本轮仅提交内部协调模块、新增26项测试及本人记录三个文件，沿 `feat/RF-014-preview-coordination` 推送；上方未提交状态保留为开发阶段快照，最终提交与远端状态以 Git 回执为准。生产代码未再调整，沿用156项相关回归及契约检查结果；同时提供 PR DES，不创建或合并 PR。
+
+#### #58 复核修复：内容回调参数隔离（2026-11-29）
+
+1. **任务信息** — C，RF-014，在现有独立工作区及 `feat/RF-014-preview-coordination` 分支处理用户对 `c3135d4` / #58 的复核反馈。开工工作区干净；`git fetch origin` 因本机 127.0.0.1 代理不可达失败，未核实最新远端。本次修复保留本地，未提交、推送或合并。
+2. **技术实现** — `server/app/services/notice_candidate_preview.py` 新增冻结的 `ContentCandidate`，仅含 candidate_id、kind、title、course_id；内容回调第一个参数改为此独立对象，第二个参数继续为已核验的 `ContentSource` 短引。完整 `CandidatePreview` 留在协调器内用于内容及日期边界校验，返回模型未变。`server/tests/test_notice_candidate_preview.py` 新增文档行、legacy_text 两项参数化回归，对全部回调参数作 asdict/JSON 序列化，检查短引外合成标记不存在，并检查内部完整原文仍保留。
+3. **设计与关键决策** — 按用户建议显式列出回调可见字段并构造新对象，不通过 repr=False 隐藏字段，不把完整候选或其嵌套引用交给内容回调。本次仅内部测试接缝调整，不修改公共 DTO、数据库、公共 AI 服务或真实传输。
+4. **遇到的问题及解决** — 原实现的 `_source_texts` 虽不显示在 repr 中，仍进入 dataclasses.asdict。初次测试因临时目录父目录缺失报错，创建后沙箱运行无进度，已中止并以本机权限运行。初版测试序列化遇 Pydantic `_SourceRef` 不支持 JSON，补 model_dump 序列化后，两项用例在原业务实现上均因 PRIVATE OUTSIDE QUOTE 被读到而失败；再实施隔离修复。
+5. **测试与验证** — Windows，复用 `../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8`。修复前以 `-m pytest --rootdir=. --basetemp=.runtime/quote-regression-before-final server/tests/test_notice_candidate_preview.py -k all_content_callback_arguments -q -p no:cacheprovider --tb=short` 得到 **2 failed**，失败点均为短引外标记断言。修复后以 `-m pytest --rootdir=. --basetemp=.runtime/quote-regression-after server/tests/test_notice_candidate_preview.py server/tests/test_notice_candidate_validation.py server/tests/test_notice_candidate_content.py server/tests/test_notice_source_snapshot.py server/tests/test_ai.py -q -p no:cacheprovider --tb=short` 得到 **158 passed，5 项既有弃用警告，5.45 秒**。`scripts/check-api-contract.py` 通过，指纹仍为 `d11b23bb0e1bfaffecffe4304651c93ef86c9b6cc756d8690ffc15f39c28d7cf`；`git diff --check` 通过。
+6. **运行证据** — 本次会话实际命令输出、上述回归源码和本地 diff；基线 `c3135d4`。使用 PUBLIC QUOTE / PRIVATE OUTSIDE QUOTE 合成文本，未接真实模型，未对外发送原文。原始 Codex 会话分享或导出待用户保留。
+7. **未完成与限制** — 未验证最新远端、完整后端、前端或真机；没有 APK 产物。正式 Provider、候选存储和确认执行等原有限制继续适用。本次隔离针对内容回调，划分回调仍按原职责读取所选来源；模型生成的候选标题本身不构成脱敏保证。后续适配器若依赖第一个参数的完整 CandidatePreview，需要改用新参数，不能恢复传递原文；公共协议无新增待签认项。
+
+提交授权补记：用户随后明确要求“提交并推送本次修复”。本次提交范围为上述内部协调模块、两项回归和本人记录三个文件，沿原任务分支推送；最终 commit 和推送状态以 Git 回执为准。代码未再调整，沿用本节 158 项相关回归及契约检查结果，提供修复 DES，不创建或合并 PR。
+
 ## RF-014｜多候选输出校验内部实验（2026-11-28）
 
 ### 1. 任务信息
