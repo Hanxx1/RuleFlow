@@ -13,6 +13,18 @@
 
 提交授权补记：用户随后明确要求“提交并推送”。本次仅提交生成适配模块、38项测试、接入范围说明及本人记录四个文件，推送 `feat/RF-014-model-preview-adapter`；分支包含此前协调切片的等价提交 `0a96b98`，评审时须先合协调切片或明确合并范围。上方未提交状态保留为开发阶段快照，最终提交和远端状态以Git回执为准。生产代码未再调整，沿用194项相关回归和已有静态／契约检查结果；提供PR DES，不创建或合并PR，本次提交授权不代表公共接口方案已获团队确认。
 
+#### #59 复核修复：完整来源脱敏与前置协调同步（2026-11-29）
+
+1. **任务信息** — C，RF-014，依据用户对 #59 / `795e11b` 的暂缓合并结论修复两项阻塞及超长整数解析问题。复用干净的 `feat/RF-014-model-preview-adapter` 工作区；本次改动尚未提交、推送或合并，最新本地提交仍为 `795e11b`。默认 fetch 代理不可达、禁代理沙箱 fetch 亦失败；以本机权限禁代理 fetch 成功，核实 `origin/main=020e8ea`、#58 分支 `origin/feat/RF-014-preview-coordination=e668aad`。
+2. **技术实现** — `notice_candidate_generation.py` 新增 `_private_rows`：按快照正文规则拼接同一来源全部有序行，统一检测隐私，将原始码点区间与各行相交后逐段遮盖，保留行别名和原始引用。映射单位、边界、顺序或原文不符时返回 `CANDIDATE_PRIVACY_REVIEW_REQUIRED`，不调用生成回调。仅在适配器解析边界将 `ValueError` 转为 `CANDIDATE_OUTPUT_INVALID`。从已存在的 #58 修复提交 `e668aad` 同步协调模块和测试两个文件，内容回调只取独立 `ContentCandidate` 元数据和核验短引。更新接入说明；无公共 AI、Provider、路由、数据库或 Android 改动。
+3. **设计与关键决策** — 检测使用同一来源的完整正文，映射使用脱敏前原始码点，避免替换长度变化影响后续引用。跨行隐私在相交的每行均使用遮盖文本；普通行原文、line_id 和来源回填保持有效。#58 既有修复先核实再同步，不恢复完整候选回调，不混入其他业务功能。
+4. **遇到的问题及解决** — 首次 pytest 因 `.runtime` 父目录不存在产生 202 项 setup errors；创建忽略的本地运行目录后，以本机权限和独立临时数据库复跑通过，未删除或跳过断言。GitHub 只读 API 查询 #59 / check-runs 遭未认证请求限流，未能独立取得最新 CI 状态；本机无 gh 命令。
+5. **测试与验证** — Windows，`../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8 -m pytest --rootdir=. --basetemp=.runtime/review59-tests-final server/tests/test_notice_candidate_generation.py server/tests/test_notice_candidate_preview.py server/tests/test_notice_candidate_validation.py server/tests/test_notice_candidate_content.py server/tests/test_notice_source_snapshot.py server/tests/test_ai.py -q -p no:cacheprovider --tb=short`：**202 passed，5 项既有弃用警告，6.31 秒**。包含生成适配 44 项、协调 28 项及其他相关回归；本次新增分行姓名／CRLF／空行三项、不可映射拦截一项、两阶段超长整数两项；同步 #58 两项全参数序列化回归。姓名测试检查回调实际 user 请求无合成姓名，并确认普通行的原始引用及第二阶段短引。OpenAPI 契约检查通过，指纹仍为 `d11b23bb0e1bfaffecffe4304651c93ef86c9b6cc756d8690ffc15f39c28d7cf`；Markdown 277 个本地目标及 `git diff --check` 通过。
+6. **运行证据** — 当前会话命令回执、上述合成测试及本地差异；#58 参考提交 `e668aad`，#59 基线 `795e11b`。所有生成均为测试回调，未向外部模型发送资料。临时数据在忽略的 `.runtime/review59-tests-final`；原始 Codex 会话分享或导出待用户保留。
+7. **未完成与限制** — 待用户确认提交范围后提交推送，并在新提交上获取 CI 及增量复核；不能把用户报告的旧提交 CI 通过视作本次修复 CI 通过。保持 #58 先评审合入、#59 后合入的依赖顺序；本次同步文件不代表 #58 获准合并。未跑完整后端、前端或真机，无 APK；真实 Provider、候选存储及确认执行未接入。既有正则隐私识别能力限制继续适用，无新增公共接口待确认。
+
+提交授权补记：用户随后明确要求“提交并推送”。本次提交范围为上述生成适配、协调模块、两层测试、接入说明及本人记录共六个文件，沿 `feat/RF-014-model-preview-adapter` 推送；最终 commit、推送及新提交 CI 状态以本次会话实际回执为准。业务代码未再调整，沿用本节 202 项回归和契约／静态检查结果，提供修复 PR DES；不创建或合并 PR。前述未提交状态保留为修复阶段快照。
+
 ### RF-014 续：内部生成协调与来源重核（2026-11-29）
 
 1. **任务信息** — 成员 C（本次用户明确确认）；用户要求共享迁移／公共接口由其协调，独立核心能力继续推进。基于本地 main `e2cd59d` 新建独立工作区 `RuleFlow-RF014-coordination`、分支 `feat/RF-014-preview-coordination`；本轮 fetch 因 127.0.0.1 代理不可达失败，未验证最新远端。本轮为内部协调切片，未提交、推送或创建 PR，RF-014 整卡未完成。

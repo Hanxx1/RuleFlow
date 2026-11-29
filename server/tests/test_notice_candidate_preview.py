@@ -1,5 +1,7 @@
 """Internal orchestration with synthetic generators; no external API calls."""
 from copy import deepcopy
+from dataclasses import asdict
+import json
 
 import pytest
 
@@ -42,6 +44,33 @@ def test_two_items_use_separate_quotes_and_do_not_mutate_inputs(setup):
     assert seen[1][0].text == '请填写奖学金申请表。'
     assert seen[0][0].local_ref != seen[1][0].local_ref
     assert all(item.content.eligibility == 'UNKNOWN' for item in result)
+
+
+@pytest.mark.parametrize('origin', ['document_lines', 'legacy_text'])
+def test_all_content_callback_arguments_exclude_text_outside_quote(setup, origin):
+    snapshot, output = setup
+    source = snapshot['sources'][0]
+    original = 'PUBLIC QUOTE / PRIVATE OUTSIDE QUOTE'
+    source['text'] = original
+    if origin == 'legacy_text':
+        source.update(text_origin=origin, document_ref=None, lines=[])
+    else:
+        source['lines'][0]['text'] = original
+    output['candidates'] = [candidate(source)]
+    output['candidates'][0]['source_refs'][0]['quote'] = 'PUBLIC QUOTE'
+    seen = []
+    def content(*args):
+        item, sources = args
+        serialized = json.dumps([asdict(item), [asdict(row) for row in sources]],
+                                default=lambda value: value.model_dump())
+        assert 'PUBLIC QUOTE' in serialized
+        assert 'PRIVATE OUTSIDE QUOTE' not in serialized
+        assert not hasattr(item, '_source_texts')
+        seen.append(serialized)
+        return minimal_content(item, sources)
+    result = run(snapshot, output, content=content)
+    assert len(seen) == 1 and len(result) == 1
+    assert result[0].candidate._source_texts == (original,)
 
 
 @pytest.mark.parametrize('field', ['text', 'line', 'parent', 'original', 'revision', 'hash', 'removed'])
