@@ -68,6 +68,19 @@ describe('CM-002 read-only CM-004 consumption',()=>{
     s.state.query.value='评分';await s.state.search();expect(s.state.error.value).toContain('无法核验');
     expect(s.state.hits.value).toEqual([]);expect(s.state.searched.value).toBe(false);s.stop();
   });
+  it('clears a previously readable title and content as soon as search reports revoked access',async()=>{
+    const reader=client([{...row(),excerpt:'缓存摘要',evidence:'缓存依据'},row('still-readable')]),s=setup(reader);
+    await flush();s.state.query.value='评分';await s.state.search();
+    expect(s.state.hits.value).toHaveLength(1);
+    reader.search.mockResolvedValueOnce([{...row(),status:'unauthorized',title:'撤权响应标题',
+      excerpt:'撤权响应摘要',evidence:'撤权响应依据'}]);
+    await s.state.search();
+    expect(s.state.items.value[0]).toEqual({documentId:'doc-one',title:'受限资料',status:'unauthorized'});
+    expect(s.state.items.value[1]).toEqual(row('still-readable'));
+    expect(JSON.stringify(s.state.items.value)).not.toMatch(/缓存|撤权响应/);
+    expect(s.state.hits.value).toEqual([]);expect(s.state.searched.value).toBe(false);
+    expect(s.state.error.value).toContain('无法核验');expect(reader.list).toHaveBeenCalledTimes(1);s.stop();
+  });
   it('does not let earlier query results replace a later query or a cleared input',async()=>{
     const reader=client(),s=setup(reader);await flush();const pending=deferred<CourseMaterialReadItem[]>();
     reader.search.mockReturnValueOnce(pending.promise);s.state.query.value='旧查询';const old=s.state.search();

@@ -849,6 +849,16 @@ Windows，既有 Node、Vitest、Vue、bundled Playwright 和 Edge。实际执�
 
 提交授权补记（2026-11-30）：用户明确要求“提交并推送”。本次仅提交上述课程页接入、只读组件／状态模块及其21项测试、浏览器脚本、课程README和本人记录共8个文件，推送 `feat/CM-002-material-query-consumer`。提交前复核差异，生产代码未再修改，沿用本节85项相关回归、Web构建、浏览器和静态检查结果；最终提交号及推送状态以Git回执为准。提供PR DES，不创建或合并PR；真实HTTP客户端／迁移／账号联调继续待接。
 
+#### PR #63 撤权后的列表缓存修复（2026-11-30）
+
+1. **任务信息** — C；按用户对 [PR #63](https://github.com/Hanxx1/RuleFlow/pull/63) 的可复现反馈，仅修复先可读、后搜索返回无权时仍展示旧标题的问题。基于 `a840024`，沿用 `feat/CM-002-material-query-consumer`；用户已授权独立提交推送，提交号以本次 Git 回执为准，待独立复核，不合并。
+2. **技术实现** — `courseMaterialReadState.ts` 在搜索得到合法的 `unauthorized` 记录后，先用去除私有标题、摘要和依据的受限记录替换列表同 ID 的缓存，再拒绝该搜索结果；其他资料不受影响。新增状态回归，并在既有浏览器脚本加入无需手动刷新即移除原标题及“当前版本已核验”的断言。
+3. **设计与关键决策** — 列表读取后权限仍可能撤销，明确无权反馈必须使列表缓存立即失效，不能只拒绝搜索命中。保留既有身份、课程、请求代次检查；不扩展与 B 重叠组件，不增加 API、DTO、迁移或正式客户端。
+4. **遇到的问题及解决** — 新增回归在修复前实际失败：缓存仍为 `valid`，含旧标题、摘要和依据（18 passed、1 failed）。沙箱 esbuild 读取配置被拒，以正常本机权限运行测试；未改断言取绿灯。浏览器仍出现既有本机策略阻断 Vite HMR WebSocket 提示，HTTP 加载与用例正常，无 pageerror。
+5. **测试与验证** — `npm.cmd --prefix mobile test -- src/features/courses src/services/clientWorkspace.test.ts src/services/timetable.test.ts`：10 文件 **86 passed**。`npm.cmd --prefix mobile run build`：vue-tsc 与 Web 构建通过（515 modules，既有 CJS／大 chunk 提示）。以本机 bundled Playwright、Edge 和回环 Vite 执行 `node scripts/test-course-material-reader-browser.cjs .runtime/course-material-reader/pr63-revocation`：通过，含撤权后旧标题与核验状态消失、无权响应不展示、320/390/1280px 和原列表／检索／身份失效回归。全部使用合成注入客户端，不代表真实 HTTP 认证联调；未执行完整前端、后端或 Android 测试。
+6. **运行证据** — 本次测试命令回执、状态用例与浏览器脚本、PR #63。截图和服务日志位于忽略目录 `.runtime/course-material-reader/pr63-revocation/` 与 `.runtime/course-material-reader/vite-pr63*.log`，不提交。原始 Codex 会话分享／导出待保留。
+7. **未完成与限制** — 正式 API、DTO、迁移及统一组件方案继续由 A/B 协调；本轮仅修复已明确反馈的缓存撤权问题，不宣称真实课程资料接入完成，无 APK。
+
 ## 当前进度与下一工作入口（2026-11-10 历史快照）
 
 本节只索引下方原任务记录，不新建平行验收结论。当时安排为：**暂停 CM 开发，先完成 C 的近期 RF 工作**；后续已恢复 CM 页面开发，最新进展见上方 CM-002 的 11-12 补记。团队任务编号、分工、检查点及验收标准保持原约定。

@@ -85,8 +85,13 @@ export function useCourseMaterialReadState(context: Context) {
       if (!alive || request !== searchGeneration || listRequest !== generation) return;
       // Restrict hits to the readable course list; the service still owns
       // authorization and Document/index version verification on each call.
-      const allowed = new Set(items.value.filter(item => item.status === 'valid').map(item => item.documentId));
       const next = checkedRows(rows);
+      // A search can observe revocation after the list was loaded. Replace
+      // cached readable data with the sanitized denial before rejecting hits.
+      const denied = new Map(next.filter(item => item.status === 'unauthorized')
+        .map(item => [item.documentId, item]));
+      if (denied.size) items.value = items.value.map(item => denied.get(item.documentId) ?? item);
+      const allowed = new Set(items.value.filter(item => item.status === 'valid').map(item => item.documentId));
       if (next.some(item => item.status !== 'valid' || !allowed.has(item.documentId))) {
         throw Error('search scope changed');
       }

@@ -17,6 +17,7 @@ const data=()=>[{documentId:'shared',title:'合成课程资料',status:'valid'},
   {documentId:'changed',title:'已改版资料',status:'document_changed'}];
 const client={async list(owner,course){calls.push(['list',owner,course]);if(mode==='failure')throw Error('PRIVATE ERROR');return data();},
  async search(owner,course,query){calls.push(['search',owner,course,query]);if(mode==='pending')return new Promise(resolve=>release=resolve);
+ if(mode==='revoked')return [{documentId:'shared',title:'REVOKED TITLE',status:'unauthorized',excerpt:'REVOKED BODY',evidence:'REVOKED EVIDENCE'}];
  return mode==='empty'?[]:[{documentId:'shared',title:'合成检索命中',status:'valid',excerpt:'合成评分文字',evidence:'合成讲义第2行'}];}};
 window.materialCheck={context,calls,setMode(value){mode=value},release(){release?.([{documentId:'shared',title:'OLD ACCOUNT',status:'valid'}])}};
 createApp({render:()=>h(Panel,{...context,reader:client})}).mount('#app');
@@ -65,9 +66,17 @@ createApp({render:()=>h(Panel,{...context,reader:client})}).mount('#app');
     await page.evaluate(()=>window.materialCheck.setMode('ready'));
     await page.getByRole('button',{name:'刷新资料',exact:true}).click();
     await page.getByText('合成课程资料',{exact:true}).waitFor();
+    await page.getByLabel('在本课程资料中检索').fill('撤权核验');
+    await page.evaluate(()=>window.materialCheck.setMode('revoked'));
+    await page.getByRole('button',{name:'检索',exact:true}).click();
+    await page.getByRole('alert').waitFor();
+    assert.equal(await page.getByText('合成课程资料',{exact:true}).count(),0);
+    assert.equal(await page.getByText('当前版本已核验',{exact:true}).count(),0);
+    assert.equal(await page.getByText('无权读取',{exact:true}).count(),2);
+    assert.ok(!(await page.locator('body').innerText()).includes('REVOKED'));
     await page.evaluate(()=>{window.materialCheck.context.ownerId='offline'});
     await page.getByText('登录并接入课程资料服务后可查询；当前未查询资料。',{exact:true}).waitFor();
     assert.deepEqual(errors,[]);
-    console.log('PASS: list/search, denied content, empty/error/retry, account/stale isolation, 320/390/1280px; synthetic client only');
+    console.log('PASS: list/search, denied content and revoked-title eviction, empty/error/retry, account/stale isolation, 320/390/1280px; synthetic client only');
   } finally {await browser.close()}
 })().catch(error=>{console.error(error);process.exitCode=1});
