@@ -37,7 +37,45 @@ function displayTime(value:string){return new Intl.DateTimeFormat('zh-CN',{hour:
 function displayDateTime(value:string){return new Intl.DateTimeFormat('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(value))}
 function selectedRange(){let start=new Date(`${selected.value}T09:00:00`);if(selected.value===key(new Date())&&new Date()>start){start=new Date();start.setSeconds(0,0);start.setMinutes(Math.ceil(start.getMinutes()/30)*30)}const end=new Date(start);end.setHours(end.getHours()+1);return [inputValue(start),inputValue(end)]}
 function resetNotice(){error.value='';message.value=''}
-async function load(){if(!account.signedIn)return;loading.value=true;error.value='';try{const start=new Date(days.value[0].value);const end=new Date(start);end.setDate(end.getDate()+7);const params=new URLSearchParams({from:start.toISOString(),to:end.toISOString()});items.value=await api('/api/v1/schedule?'+params.toString())}catch(e:any){error.value=e?.message||'日程读取失败'}finally{loading.value=false}}
+let loadSequence=0;
+async function load(){
+  const sequence=++loadSequence, owner=account.user?.id;
+  items.value=[];
+  if(!account.signedIn||!owner){loading.value=false;return}
+  loading.value=true;error.value='';
+  try{
+    const start=new Date(days.value[0].value),end=new Date(start);
+    end.setDate(end.getDate()+7);
+    const params=new URLSearchParams({from:start.toISOString(),to:end.toISOString()});
+    const rows=await api('/api/v1/schedule?'+params);
+    if(sequence===loadSequence&&owner===account.user?.id)items.value=rows;
+  }catch(e:any){
+    if(sequence===loadSequence&&owner===account.user?.id)error.value=e?.message||'日程读取失败';
+  }finally{
+    if(sequence===loadSequence)loading.value=false;
+  }
+}
+
+async function toggleCompletion(item:{id:string;completed?:boolean}){
+  const owner=account.user?.id;
+  if(!owner||working.value||loading.value||typeof item.completed!=='boolean')return;
+  const completed=!item.completed;
+  working.value=true;
+  resetNotice();
+  try{
+    const result=await api('/api/v1/schedule/items/'+encodeURIComponent(item.id)+'/completion',{
+      method:'PUT',body:JSON.stringify({completed}),
+    });
+    if(owner!==account.user?.id)return;
+    if(result?.id!==item.id||result.completed!==completed)throw Error('片段状态未确认，请重试');
+    const current=items.value.find(row=>row.id===item.id);
+    if(current)current.completed=result.completed;
+    // Navigation can start a list read before this write is acknowledged.
+    if(loading.value)await load();
+  }catch(e:any){
+    if(owner===account.user?.id)error.value=e?.message||'片段状态保存失败，请重试';
+  }finally{working.value=false}
+}
 function openNew(){remind.value=false;reminderReady.value=true;resetNotice();editingId.value='';const [starts_at,ends_at]=selectedRange();form.value={title:'',kind:'busy',starts_at,ends_at,task_id:'',repeat_count:1};formOpen.value=true}
 async function openEdit(item:any){remind.value=false;reminderReady.value=false;resetNotice();editingId.value=item.id;form.value={title:item.title,kind:item.kind,starts_at:inputValue(new Date(item.starts_at)),ends_at:inputValue(new Date(item.ends_at)),task_id:item.task_id||'',repeat_count:1};formOpen.value=true;
   try {const enabled=await isReminderEnabled(account.user!.id,item.id);if(editingId.value===item.id){remind.value=enabled;reminderReady.value=true}}
@@ -197,6 +235,15 @@ async function today(){weekStart.value=startOfWeek(now);selected.value=key(now);
 watch([()=>props.caseId,()=>account.user?.id],()=>{selectedIds.value=[];extraTasks.value=[];extraCase.value='';clearCandidates();load()},{immediate:true});
 </script>
 
+<style scoped>
+.schedule-event { display: block; cursor: default; }
+.event-detail { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 10px; align-items: center; width: 100%; min-height: 44px; text-align: left; }
+.event-detail span { grid-row: span 2; font-size: .8rem; }
+.event-detail b { overflow-wrap: anywhere; }
+.event-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.event-actions button { min-height: 44px; }
+</style>
+
 <template>
   <section class="plan-schedule" aria-label="日程安排">
     <div v-if="error" class="notice notice--danger" role="alert">{{error}}<button v-if="draftExpired" class="button button--secondary" type="button" :disabled="working" @click="makePreview">重新预览排程</button></div><div v-if="message" class="notice notice--success">{{message}}</div>
@@ -208,7 +255,20 @@ watch([()=>props.caseId,()=>account.user?.id],()=>{selectedIds.value=[];extraTas
       <div class="schedule-week" role="tablist" aria-label="选择日期"><button v-for="day in days" :key="day.key" :class="{active:selected===day.key,today:day.isToday}" type="button" role="tab" :aria-selected="selected===day.key" @click="selected=day.key"><span>{{day.label.replace('周','')}}</span><b>{{day.day}}</b><small>{{items.filter(item=>key(new Date(item.starts_at))===day.key).length||''}}</small></button></div>
       <div class="schedule-legend"><span><i class="schedule-swatch schedule-swatch--course"></i>课程</span><span><i class="schedule-swatch schedule-swatch--busy"></i>忙碌</span><span><i class="schedule-swatch schedule-swatch--task"></i>任务</span></div>
       <AppState v-if="loading" kind="loading" title="正在读取日程"/>
-      <div v-else-if="dayItems.length" class="schedule-day-list"><article v-for="item in dayItems" :key="item.id" :class="`schedule-event schedule-event--${item.kind}`" @click="openEdit(item)" @keydown.enter.prevent="openEdit(item)" tabindex="0" role="button"><span>{{displayTime(item.starts_at)}}—{{displayTime(item.ends_at)}}</span><b>{{item.title}}</b><small>{{kindLabels[item.kind]}} · {{item.locked?'已锁定':'点击编辑'}}</small><button type="button" :disabled="working" @click.stop="toggleLock(item)">{{item.locked?'解锁安排':'锁定安排'}}</button></article></div>
+      <div v-else-if="dayItems.length" class="schedule-day-list">
+        <article v-for="item in dayItems" :key="item.id" class="schedule-event" :class="'schedule-event--'+item.kind">
+          <button class="event-detail" type="button" @click="openEdit(item)">
+            <span>{{displayTime(item.starts_at)}}—{{displayTime(item.ends_at)}}</span>
+            <b>{{item.title}}</b>
+            <small>{{kindLabels[item.kind]}} · {{item.locked?'已锁定':'点击编辑'}} · {{item.completed===true?'已完成':item.completed===false?'未完成':'待核对'}}</small>
+          </button>
+          <div class="event-actions">
+            <button type="button" class="button button--secondary" :disabled="working||typeof item.completed!=='boolean'"
+              @click="toggleCompletion(item)">{{item.completed?'撤销完成':'完成此片段'}}</button>
+            <button type="button" class="button button--secondary" :disabled="working" @click="toggleLock(item)">{{item.locked?'解锁安排':'锁定安排'}}</button>
+          </div>
+        </article>
+      </div>
       <AppState v-else title="当天没有安排" description="可以添加课程、忙碌时间，或预览任务排程。"/>
       <details class="surface-card"><summary>填写步骤耗时与拆分方式</summary><form class="form-card" @submit.prevent="savePlanning"><label>排程步骤<select v-model="planning.task_id" required aria-label="排程步骤"><option value="">请选择步骤</option><option v-for="task in tasks" :key="task.id" :value="task.id">{{task.title}}</option></select></label><label>估计耗时分钟<input v-model.number="planning.duration_minutes" type="number" min="1" max="1440" required></label><label><input v-model="planning.splittable" type="checkbox">允许分段安排</label><label>最小片段分钟<input v-model.number="planning.min_chunk_minutes" type="number" min="30" max="240" step="30"></label><label>最大片段分钟<input v-model.number="planning.max_chunk_minutes" type="number" min="30" max="240" step="30"></label><label>重要性（0至1）<input v-model.number="planning.importance" type="number" min="0" max="1" step="0.1"></label><label>执行偏好（0至1）<input v-model.number="planning.preference" type="number" min="0" max="1" step="0.1"></label><button class="button button--secondary" :disabled="working||!planning.task_id">保存步骤排程设置</button><p>用户估计会生成填写依据；已有安排须先移除再修改。</p></form></details><fieldset class="form-card"><legend>排程偏好（仅用于本次草稿）</legend><label>每天开始小时<input v-model.number="preferences.work_start_hour" type="number" min="0" max="22"></label><label>每天结束小时<input v-model.number="preferences.work_end_hour" type="number" min="1" max="23"></label><label>安排间缓冲分钟<input v-model.number="preferences.buffer_minutes" type="number" min="0" max="120"></label><label>每日任务分钟上限<input v-model.number="preferences.daily_max_minutes" type="number" min="30" max="1380"></label><p>课程及忙碌时段始终保留；耗时为估计，草稿须人工核对。</p></fieldset>
       <fieldset class="form-card" :disabled="working"><legend>选择排程任务</legend>
