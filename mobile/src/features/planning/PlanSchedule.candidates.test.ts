@@ -71,3 +71,34 @@ it('selects across cases, compares returned candidates and confirms only the cho
   expect(commits).toEqual(['/api/v1/schedule/drafts/two/commit']);
   expect(page.candidates.value).toEqual([]);
 });
+
+
+it('saves the edited candidate revision and uses it for confirmation',async()=>{
+  const segment={task_id:'a',segment_index:1,starts_at:'2030-01-01T00:00:00Z'};
+  const plan={draft_id:'old',revision:1,suggestions:[segment]};
+  const updated={...plan,draft_id:'new',revision:2,suggestions:[{...segment,fixed:true}]};
+  const writes:any[]=[];
+  vi.mocked(api).mockImplementation(async(path,init)=>{
+    if(path.endsWith('/candidates'))return {candidates:[plan],unscheduled:[]};
+    if(init?.body)writes.push([path,JSON.parse(String(init.body))]);
+    return path.endsWith('/revisions')?updated:[];
+  });
+  const app=createApp({}),scope=effectScope();
+  app.provide(ssrContextKey,{});
+  const page:any=app.runWithContext(()=>scope.run(()=>(PlanSchedule as any).setup(
+    {caseId:'first',tasks:[{id:'a',status:'todo'}]},{expose:()=>{}})));
+  try{
+    page.selectedIds.value=['a'];
+    await page.makePreview();
+    page.openSegment(segment);
+    page.segmentEdit.value.fixed=true;
+    await page.saveSegment();
+    expect(writes[0]).toEqual(['/api/v1/schedule/drafts/old/revisions',
+      {revision:1,calendar_revision:3,task_id:'a',segment_index:1,starts_at:'2030-01-01T00:00:00.000Z',fixed:true}]);
+    expect(page.preview.value).toEqual(updated);
+    expect(page.segmentEdit.value).toBeNull();
+    vi.stubGlobal('window',{confirm:()=>true});
+    await page.confirmDraft();
+    expect(writes[1]).toEqual(['/api/v1/schedule/drafts/new/commit',{consent:true,calendar_revision:3,revision:2}]);
+  }finally{scope.stop();vi.unstubAllGlobals()}
+});

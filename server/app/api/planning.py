@@ -6,9 +6,9 @@ from fastapi import Depends, HTTPException, Query
 from ..auth import conn, current_user
 from ..services.schedule import parse_instant, preview_schedule, timezone_for, utc_iso
 from ..services.schedule_candidates import generate_candidates
-from ..schemas import ScheduleCandidatesIn
+from ..schemas import ScheduleCandidatesIn, DraftSegmentEditIn
 from ..services.review import ReviewError, require_confirmed
-from ..services.schedule_drafts import snapshot as schedule_snapshot, create_draft, commit_draft, DraftError
+from ..services.schedule_drafts import snapshot as schedule_snapshot, create_draft, commit_draft, edit_segment, DraftError
 from fastapi import APIRouter
 from ..bootstrap import database
 from .common import data, stamp, owned, schedule_item_json
@@ -281,6 +281,16 @@ def schedule_draft(body:SchedulePreviewIn,user=Depends(current_user)):
 def schedule_draft_commit(draft_id:str,body:DraftCommitIn,user=Depends(current_user)):
  with conn() as c:
   c.execute('BEGIN IMMEDIATE')
-  try:return data(commit_draft(c,user['id'],draft_id,body.consent,validate_schedule_write,body.calendar_revision))
+  try:return data(commit_draft(c,user['id'],draft_id,body.consent,validate_schedule_write,body.calendar_revision,body.revision))
   except DraftError as exc:raise HTTPException(exc.status,{'code':exc.code,'message':str(exc)})
 
+
+
+@router.post('/api/v1/schedule/drafts/{draft_id}/revisions')
+def revise_schedule_segment(draft_id: str, body: DraftSegmentEditIn, user=Depends(current_user)):
+    with conn() as c:
+        c.execute('BEGIN IMMEDIATE')
+        try:
+            return data(edit_segment(c, user['id'], draft_id, body, validate_schedule_write))
+        except DraftError as exc:
+            raise HTTPException(exc.status, {'code': exc.code, 'message': str(exc)})

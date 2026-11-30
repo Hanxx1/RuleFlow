@@ -51,7 +51,20 @@ class ScheduleCandidatesIn(SchedulePreviewIn):
     preferred_hour: int = Field(default=9, ge=0, le=23, strict=True)
 
 
-class DraftCommitIn(BaseModel):consent:bool=False;calendar_revision:int|None=Field(default=None,ge=0)
+class DraftCommitIn(BaseModel):
+    consent: bool = False
+    calendar_revision: int | None = Field(default=None, ge=0)
+    revision: int | None = Field(default=None, ge=1, strict=True)
+
+
+class DraftSegmentEditIn(BaseModel):
+    model_config = {'extra': 'forbid'}
+    revision: int = Field(ge=1, strict=True)
+    calendar_revision: int | None = Field(default=None, ge=0)
+    task_id: str
+    segment_index: int = Field(ge=1, strict=True)
+    starts_at: str
+    fixed: bool = Field(strict=True)
 
 class AttachmentImportIn(BaseModel):index:int=Field(ge=0,le=9);consent:bool=False
 
