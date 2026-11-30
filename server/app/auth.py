@@ -47,6 +47,21 @@ class EmailBody(BaseModel): email:EmailStr
 class Login(Register): device_name:str|None=Field(default=None,max_length=128)
 class Token(BaseModel): token:str=Field(min_length=20,max_length=512)
 class Reset(Token): password:str=Field(min_length=12,max_length=128)
+
+
+def insert_user(connection: sqlite3.Connection, body: Register, *, verified: bool = False) -> str:
+    """Insert a new account. The caller owns the transaction."""
+    user_id = secrets.token_hex(16)
+    password_hash = ph.hash(body.password)
+    created_at = now()
+    connection.execute(
+        "INSERT INTO users(id,email,password_hash,verified_at,created_at,deleted_at) "
+        "VALUES(?,?,?,?,?,NULL)",
+        (user_id, body.email.lower(), password_hash, created_at if verified else None, created_at),
+    )
+    return user_id
+
+
 def verification(uid,purpose):
  raw,tid=secrets.token_urlsafe(32),secrets.token_hex(16); expiry=datetime.now(timezone.utc)+timedelta(minutes=15)
  with conn() as c:c.execute("INSERT INTO verification_tokens VALUES(?,?,?,?,?,NULL)",(tid,uid,digest(raw),purpose,expiry.isoformat()))
@@ -61,9 +76,9 @@ def consume(raw,purpose):
 def startup(): init()
 @router.post("/register")
 def register(body:Register):
- init(); uid=secrets.token_hex(16)
+ init()
  try:
-  with conn() as c:c.execute("INSERT INTO users VALUES(?,?,?,?,?,NULL)",(uid,body.email.lower(),ph.hash(body.password),None,now()))
+  with conn() as c:uid=insert_user(c,body)
  except sqlite3.IntegrityError: raise HTTPException(409,"该邮箱已注册")
  return envelope({"id":uid,"email":body.email.lower(),"verification":"pending","development_verification_token":verification(uid,"verify")})
 @router.post("/verify")
