@@ -102,3 +102,40 @@ it('saves the edited candidate revision and uses it for confirmation',async()=>{
     expect(writes[1]).toEqual(['/api/v1/schedule/drafts/new/commit',{consent:true,calendar_revision:3,revision:2}]);
   }finally{scope.stop();vi.unstubAllGlobals()}
 });
+
+
+it('keeps the active preview on recalculation failure and confirms the recalculated revision',async()=>{
+  const old={draft_id:'edited',revision:2,calendar_revision:3};
+  const next={draft_id:'rebuilt',revision:3,calendar_revision:3,
+    recalculation:{fixed_segments:1,fixed_minutes:30,changed_segments:2}};
+  const writes:any[]=[];
+  let reject=true;
+  vi.mocked(api).mockImplementation(async(path,init)=>{
+    if(path.endsWith('/candidates'))return {candidates:[old],unscheduled:[]};
+    if(init?.body)writes.push([path,JSON.parse(String(init.body))]);
+    if(path.endsWith('/recalculate')){
+      if(reject)throw Error('可用时段不足');
+      return next;
+    }
+    return [];
+  });
+  const app=createApp({}),scope=effectScope();
+  app.provide(ssrContextKey,{});
+  const page:any=app.runWithContext(()=>scope.run(()=>(PlanSchedule as any).setup(
+    {caseId:'first',tasks:[{id:'a',status:'todo'}]},{expose:()=>{}})));
+  try{
+    page.selectedIds.value=['a'];
+    await page.makePreview();
+    await page.recalculate();
+    expect(page.preview.value).toEqual(old);
+    expect(page.error.value).toContain('可用时段不足');
+    reject=false;
+    await page.recalculate();
+    expect(writes[1]).toEqual(['/api/v1/schedule/drafts/edited/recalculate',{revision:2,calendar_revision:3}]);
+    expect(page.preview.value).toEqual(next);
+    expect(page.message.value).toContain('1 个固定片段（30 分钟）');
+    vi.stubGlobal('window',{confirm:()=>true});
+    await page.confirmDraft();
+    expect(writes[2]).toEqual(['/api/v1/schedule/drafts/rebuilt/commit',{consent:true,revision:3,calendar_revision:3}]);
+  }finally{scope.stop();vi.unstubAllGlobals()}
+});

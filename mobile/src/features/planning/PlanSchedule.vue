@@ -155,6 +155,16 @@ function openSegment(item:any){
 async function saveSegment(){
   const edit=segmentEdit.value, plan=preview.value;
   if(!edit||!edit.start||edit.draftId!==plan?.draft_id||working.value)return;
+  return updateDraft('revisions',{task_id:edit.taskId,segment_index:edit.index,
+    starts_at:new Date(edit.start).toISOString(),fixed:edit.fixed});
+}
+async function recalculate(){
+  if(segmentEdit.value)return;
+  return updateDraft('recalculate',{});
+}
+async function updateDraft(action:'revisions'|'recalculate',fields:Record<string,unknown>){
+  const plan=preview.value;
+  if(!plan||working.value||draftExpired.value)return;
   const epoch=generation;
   working.value=true;
   resetNotice();
@@ -165,17 +175,19 @@ async function saveSegment(){
       draftExpired.value=true;
       throw Error('本机课表已变化，请重新预览');
     }
-    const next=await api('/api/v1/schedule/drafts/'+plan.draft_id+'/revisions',{method:'POST',
-      body:JSON.stringify({revision:plan.revision??1,calendar_revision:workspace.revision,
-        task_id:edit.taskId,segment_index:edit.index,starts_at:new Date(edit.start).toISOString(),fixed:edit.fixed})});
+    const next=await api('/api/v1/schedule/drafts/'+plan.draft_id+'/'+action,{method:'POST',
+      body:JSON.stringify({revision:plan.revision??1,calendar_revision:workspace.revision,...fields})});
     if(epoch!==generation)return;
     candidates.value=candidates.value.map(candidate=>candidate.draft_id===plan.draft_id?next:candidate);
     preview.value=next;
-    message.value='草案已更新，确认整份排程后才写入日历。';
+    const summary=next.recalculation;
+    message.value=summary
+      ? '已保留 '+summary.fixed_segments+' 个固定片段（'+summary.fixed_minutes+' 分钟），按当前可用时段调整了 '+summary.changed_segments+' 个片段。'
+      : '草案已更新，确认整份排程后才写入日历。';
   }catch(e:any){
     if(epoch!==generation)return;
     if(e instanceof ApiError&&['DRAFT_EXPIRED','DRAFT_STALE','CALENDAR_STALE','DRAFT_VERSION_STALE','DRAFT_COMMITTED'].includes(e.code||''))draftExpired.value=true;
-    error.value=e?.message||'片段保存失败';
+    error.value=e?.message||'草案更新失败';
   }finally{working.value=false}
 }
 async function confirmDraft(){if(draftExpired.value||!preview.value?.draft_id||!window.confirm('确认将整份排程草稿保存到当前账户？'))return;working.value=true;resetNotice();try{const workspace=await loadWorkspace(account.user?.id||'offline');if(preview.value.calendar_revision!==undefined&&preview.value.calendar_revision!==workspace.revision)throw Error('本机资料或课表已变化，请重新预览');await api('/api/v1/schedule/drafts/'+preview.value.draft_id+'/commit',{method:'POST',body:JSON.stringify({consent:true,calendar_revision:workspace.revision,revision:preview.value.revision})});clearCandidates();message.value='整份排程已保存。';await load()}catch(e:any){if(e instanceof ApiError&&['DRAFT_EXPIRED','DRAFT_STALE','CALENDAR_STALE','DRAFT_VERSION_STALE'].includes(e.code||''))draftExpired.value=true;error.value=e?.message||'草稿确认失败，请重新预览'}finally{working.value=false}}
@@ -218,7 +230,8 @@ watch([()=>props.caseId,()=>account.user?.id],()=>{selectedIds.value=[];extraTas
         <button type="button" @click="clearCandidates">取消本次预览</button>
       </fieldset>
       <p v-for="item in rejected" :key="item.task_id">{{item.title}}：{{item.detail}} · {{sourceLabel(item)}}</p>
-      <section v-if="preview" class="schedule-preview"><header><div><span class="text-label">排程建议</span><h3>{{preview.suggestions.length}} 个安排片段</h3></div><small>草稿状态变化后须重新预览</small><button class="button button--primary" :disabled="working||draftExpired||!!segmentEdit||!preview.suggestions.length" @click="confirmDraft">{{draftExpired?'草案已过时':'确认整份排程'}}</button></header><article v-for="item in preview.suggestions" :key="item.task_id+item.starts_at"><div><b>{{item.title}}</b><small v-if="item.segment_count>1">第{{item.segment_index}}/{{item.segment_count}}段</small><small>{{displayDateTime(item.starts_at)}}—{{displayTime(item.ends_at)}} · {{item.scheduled_minutes}} 分钟 · {{sourceLabel(item)}}</small>
+      <section v-if="preview" class="schedule-preview"><header><div><span class="text-label">排程建议</span><h3>{{preview.suggestions.length}} 个安排片段</h3></div><small>草稿状态变化后须重新预览</small>
+        <button type="button" class="button button--secondary" :disabled="working||draftExpired||!!segmentEdit" @click="recalculate">保留固定片段并重算</button><button class="button button--primary" :disabled="working||draftExpired||!!segmentEdit||!preview.suggestions.length" @click="confirmDraft">{{draftExpired?'草案已过时':'确认整份排程'}}</button></header><article v-for="item in preview.suggestions" :key="item.task_id+item.starts_at"><div><b>{{item.title}}</b><small v-if="item.segment_count>1">第{{item.segment_index}}/{{item.segment_count}}段</small><small>{{displayDateTime(item.starts_at)}}—{{displayTime(item.ends_at)}} · {{item.scheduled_minutes}} 分钟 · {{sourceLabel(item)}}</small>
         <small v-if="item.fixed">已固定</small>
         <button type="button" :disabled="working||draftExpired" @click="openSegment(item)">编辑片段</button>
         <fieldset v-if="segmentEdit && segmentEdit.taskId===item.task_id && segmentEdit.index===item.segment_index" :disabled="working||draftExpired">
