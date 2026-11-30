@@ -75,6 +75,11 @@ class TaskPlanningIn(BaseModel):duration_minutes:int=Field(ge=1,le=1440,strict=T
 
 class ScheduleSeriesIn(ScheduleItemIn):count:int=Field(ge=2,le=13,strict=True);every_weeks:int=Field(default=1,ge=1,le=4,strict=True);timezone:str='Asia/Shanghai'
 
+class ScheduleCompletionIn(BaseModel):
+    model_config = {'extra': 'forbid'}
+    completed: bool = Field(strict=True)
+
+
 class ScheduleLockIn(BaseModel):locked:bool
 
 class ProfileInterestsIn(BaseModel):categories:list[str]=Field(max_length=7)
