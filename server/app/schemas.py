@@ -57,10 +57,13 @@ class DraftCommitIn(BaseModel):
     revision: int | None = Field(default=None, ge=1, strict=True)
 
 
-class DraftSegmentEditIn(BaseModel):
+class DraftRecalculateIn(BaseModel):
     model_config = {'extra': 'forbid'}
     revision: int = Field(ge=1, strict=True)
     calendar_revision: int | None = Field(default=None, ge=0)
+
+
+class DraftSegmentEditIn(DraftRecalculateIn):
     task_id: str
     segment_index: int = Field(ge=1, strict=True)
     starts_at: str

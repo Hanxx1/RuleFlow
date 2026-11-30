@@ -4,7 +4,7 @@ import json
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from .schedule import parse_instant, timezone_for, utc_iso
+from .schedule import parse_instant, preview_schedule, timezone_for, utc_iso
 
 
 class DraftError(ValueError):
@@ -133,6 +133,11 @@ def edit_segment(c, owner_id, draft_id, edit, validate):
     item.update(starts_at=utc_iso(start), ends_at=utc_iso(end), fixed=edit.fixed)
     if start < datetime.now(timezone.utc):
         raise DraftError('INVALID_PLACEMENT', '不能移动到已经过去的时段', 422)
+    result.pop('recalculation', None)
+    return save_revision(c, owner_id, draft_id, row, result, edit.revision, validate)
+
+
+def save_revision(c, owner_id, draft_id, row, result, revision, validate):
     # Exercise the same dependency, deadline and split checks as a full commit.
     # A savepoint keeps every provisional schedule item invisible to other readers.
     c.execute('SAVEPOINT validate_segments')
@@ -141,9 +146,67 @@ def edit_segment(c, owner_id, draft_id, edit, validate):
     finally:
         c.execute('ROLLBACK TO validate_segments')
         c.execute('RELEASE validate_segments')
-    result.update(candidate_id=result.get('candidate_id', draft_id), revision=edit.revision + 1)
+    result.update(candidate_id=result.get('candidate_id', draft_id), revision=revision + 1)
     result.pop('metrics', None)  # Solver scores describe the original placement only.
     updated = create_draft(c, owner_id, result, row['state_hash'])
     c.execute('INSERT INTO schedule_draft_successors(parent_id,child_id) VALUES(?,?)',
               (draft_id, updated['draft_id']))
     return updated
+
+
+def recalculate_draft(c, owner_id, draft_id, request, load_context, validate):
+    row, result = current_draft(c, owner_id, draft_id, request.revision, request.calendar_revision)
+    if row['state'] != 'pending':
+        raise DraftError('DRAFT_COMMITTED', '已确认的草案不能重算')
+    check_pending(c, owner_id, row, result)
+    old = result['suggestions']
+    task_ids = {s['task_id'] for s in old + result['unscheduled']}
+    tasks = [dict(task) for task in c.execute('SELECT * FROM tasks WHERE owner_id=?', (owner_id,))
+             if task['id'] in task_ids]
+    edges, occupied, statuses, durations = load_context(c, owner_id, tasks)
+    fixed = [s for s in old if s.get('fixed')]
+    pinned_ids = {s['task_id'] for s in fixed}
+    templates = {tid: [] for tid in pinned_ids}
+    for segment in old:
+        if segment['task_id'] in templates:
+            templates[segment['task_id']].append(segment)
+    for template in templates.values():
+        template.sort(key=lambda s: s['segment_index'])
+    start = max(datetime.now(timezone.utc), parse_instant(result['window_start']))
+    end = parse_instant(result['window_end'])
+    if start >= end:
+        raise DraftError('DRAFT_EXPIRED', '排程窗口已过期，请重新预览')
+    plan = preview_schedule(tasks, edges, occupied + result.get('calendar_blocks', []) + fixed,
+                            start, end, result['timezone'], statuses, result['preferences'],
+                            all_task_durations=durations, anchored_tasks=templates)
+    rejected = [s for s in plan['unscheduled']
+                if not (s['reason'] == 'already_scheduled' and s['task_id'] in pinned_ids)]
+    previous_tasks = {s['task_id'] for s in old}
+    for item in rejected:
+        if item['task_id'] in previous_tasks:
+            raise DraftError('RECALCULATION_INFEASIBLE', item['title'] + '：' + item['detail'] + '。已保留原草案。')
+    refs = {t['id']: json.loads(t['evidence_ids_json']) for t in tasks}
+    for item in plan['suggestions'] + rejected:
+        item['evidence_ids'] = refs[item['task_id']]
+    suggestions = sorted(fixed + plan['suggestions'], key=lambda s: s['starts_at'])
+    by_task = {}
+    for segment in suggestions:
+        by_task.setdefault(segment['task_id'], []).append(segment)
+    for segments in by_task.values():
+        for index, segment in enumerate(segments, 1):
+            if segment.get('fixed'):
+                if index != segment['segment_index'] or len(segments) != segment['segment_count']:
+                    raise DraftError('RECALCULATION_INFEASIBLE', '无法保留固定片段的顺序，已保留原草案')
+            else:
+                segment.update(segment_index=index, segment_count=len(segments))
+    if not suggestions:
+        reason = rejected[0]['detail'] if rejected else '没有待安排的片段'
+        raise DraftError('RECALCULATION_INFEASIBLE', reason + '。已保留原草案。')
+    old_times = {(s['task_id'], s['segment_index']): (s['starts_at'], s['ends_at']) for s in old}
+    result.update(suggestions=suggestions, unscheduled=rejected, recalculation={
+        'fixed_segments': len(fixed),
+        'fixed_minutes': sum(s['scheduled_minutes'] for s in fixed),
+        'changed_segments': sum(old_times.get((s['task_id'], s['segment_index'])) !=
+                                (s['starts_at'], s['ends_at']) for s in suggestions),
+    })
+    return save_revision(c, owner_id, draft_id, row, result, request.revision, validate)

@@ -6,9 +6,9 @@ from fastapi import Depends, HTTPException, Query
 from ..auth import conn, current_user
 from ..services.schedule import parse_instant, preview_schedule, timezone_for, utc_iso
 from ..services.schedule_candidates import generate_candidates
-from ..schemas import ScheduleCandidatesIn, DraftSegmentEditIn
+from ..schemas import ScheduleCandidatesIn, DraftSegmentEditIn, DraftRecalculateIn
 from ..services.review import ReviewError, require_confirmed
-from ..services.schedule_drafts import snapshot as schedule_snapshot, create_draft, commit_draft, edit_segment, DraftError
+from ..services.schedule_drafts import snapshot as schedule_snapshot, create_draft, commit_draft, edit_segment, recalculate_draft, DraftError
 from fastapi import APIRouter
 from ..bootstrap import database
 from .common import data, stamp, owned, schedule_item_json
@@ -184,6 +184,19 @@ def create_schedule_series(body:ScheduleSeriesIn,user=Depends(current_user)):
 def schedule_preview(body:SchedulePreviewIn,user=Depends(current_user)):
  return data(compute_schedule(body,user))
 
+def load_schedule_context(c,owner_id,tasks):
+ selected_ids={task['id'] for task in tasks}
+ planning={row['task_id']:dict(row) for row in c.execute('SELECT * FROM task_planning WHERE owner_id=?',(owner_id,))}
+ for task in tasks:
+  if task['id'] in planning:task.update({key:value for key,value in planning[task['id']].items() if key in {'splittable','min_chunk_minutes','max_chunk_minutes','importance','preference'}})
+ edges=[dict(row) for row in c.execute('SELECT before_task_id,after_task_id FROM task_edges WHERE owner_id=?',(owner_id,)).fetchall() if row['after_task_id'] in selected_ids]
+ existing=[dict(row) for row in c.execute('SELECT * FROM schedule_items WHERE owner_id=? ORDER BY starts_at,id',(owner_id,)).fetchall()]
+ task_metadata=c.execute('SELECT id,status,duration_minutes FROM tasks WHERE owner_id=?',(owner_id,)).fetchall()
+ statuses={row['id']:row['status'] for row in task_metadata}
+ durations={row['id']:row['duration_minutes'] for row in task_metadata}
+ return edges,existing,statuses,durations
+
+
 def compute_schedule(body,user):
  database()
  try:tz=timezone_for(body.timezone)
@@ -207,16 +220,8 @@ def compute_schedule(body,user):
   with conn() as c:tasks=[dict(row) for row in c.execute(sql,params).fetchall()]
  tasks=[task for task in tasks if task['status'] in {'todo','in_progress'}]
  for case_id in {task['case_id'] for task in tasks}:check_review(user['id'],case_id)
- selected_ids={task['id'] for task in tasks}
  with conn() as c:
-  planning={row['task_id']:dict(row) for row in c.execute('SELECT * FROM task_planning WHERE owner_id=?',(user['id'],))}
-  for task in tasks:
-   if task['id'] in planning:task.update({key:value for key,value in planning[task['id']].items() if key in {'splittable','min_chunk_minutes','max_chunk_minutes','importance','preference'}})
-  edges=[dict(row) for row in c.execute('SELECT before_task_id,after_task_id FROM task_edges WHERE owner_id=?',(user['id'],)).fetchall() if row['after_task_id'] in selected_ids]
-  existing=[dict(row) for row in c.execute('SELECT * FROM schedule_items WHERE owner_id=? ORDER BY starts_at,id',(user['id'],)).fetchall()]
-  task_metadata=c.execute('SELECT id,status,duration_minutes FROM tasks WHERE owner_id=?',(user['id'],)).fetchall()
-  statuses={row['id']:row['status'] for row in task_metadata}
-  durations={row['id']:row['duration_minutes'] for row in task_metadata}
+  edges,existing,statuses,durations=load_schedule_context(c,user['id'],tasks)
  if body.calendar_blocks:
   if not body.calendar_consent or body.calendar_revision is None:raise HTTPException(422,'本机课表占用时段须明确确认发送并附资料版本')
   for block in body.calendar_blocks:
@@ -292,5 +297,15 @@ def revise_schedule_segment(draft_id: str, body: DraftSegmentEditIn, user=Depend
         c.execute('BEGIN IMMEDIATE')
         try:
             return data(edit_segment(c, user['id'], draft_id, body, validate_schedule_write))
+        except DraftError as exc:
+            raise HTTPException(exc.status, {'code': exc.code, 'message': str(exc)})
+
+@router.post('/api/v1/schedule/drafts/{draft_id}/recalculate')
+def recalculate_schedule(draft_id: str, body: DraftRecalculateIn, user=Depends(current_user)):
+    with conn() as c:
+        c.execute('BEGIN IMMEDIATE')
+        try:
+            result = recalculate_draft(c, user['id'], draft_id, body, load_schedule_context, validate_schedule_write)
+            return data(result)
         except DraftError as exc:
             raise HTTPException(exc.status, {'code': exc.code, 'message': str(exc)})
