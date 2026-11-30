@@ -93,6 +93,7 @@ def preview_notice_candidates(
 
     def generate(request):
         timeout = min(per_call_timeout_seconds, remaining())
+        call_deadline = _clock() + timeout
         try:
             raw = complete(request, timeout)
         except TimeoutError:
@@ -101,6 +102,8 @@ def preview_notice_candidates(
             raise CandidateValidationError('CANDIDATE_OUTPUT_INVALID') from None
         except AIUnavailable:
             raise CandidateValidationError('CANDIDATE_ANALYSIS_UNAVAILABLE') from None
+        if _clock() >= call_deadline:
+            _reject('CANDIDATE_DEADLINE_EXCEEDED')
         remaining()
         return raw
 

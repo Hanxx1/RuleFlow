@@ -157,6 +157,29 @@ def test_late_reply_is_discarded_without_starting_another_model_call(setup):
     assert list(connection.iterdump()) == before
 
 
+@pytest.mark.parametrize('phase', ['partition', 'content'])
+def test_per_call_timeout_rejects_late_reply_before_total_deadline(setup, phase):
+    kwargs, connection, state, clock, model, timeouts = setup
+    before = list(connection.iterdump())
+
+    def complete(request, timeout):
+        timeouts.append(timeout)
+        clock.value += 2 if request.phase == phase else 0.25
+        return model(request)
+
+    with pytest.raises(CandidateValidationError, match='^CANDIDATE_DEADLINE_EXCEEDED$'):
+        preview_notice_candidates(**(kwargs | {
+            'complete': complete, 'per_call_timeout_seconds': 1,
+            'total_timeout_seconds': 60,
+        }))
+    expected_calls = 1 if phase == 'partition' else 2
+    assert len(model.requests) == expected_calls
+    assert timeouts == [1] * expected_calls
+    assert clock.value < 60
+    assert state == {'active': False, 'reads': 1, 'closed': 1}
+    assert list(connection.iterdump()) == before
+
+
 @pytest.mark.parametrize('error,code', [
     (TimeoutError, 'CANDIDATE_DEADLINE_EXCEEDED'),
     (AIInvalidOutput, 'CANDIDATE_OUTPUT_INVALID'),
