@@ -1,5 +1,59 @@
 # 有绪 CampusWeave｜成员 C 开发工作记录
 
+## RF-023｜资格提示与本机资料读取修复（2026-11-30）
+
+### 1. 任务信息
+
+C；用户要求先给公共前置供其协调，并推进 RF-023。本轮 fetch 后基线为 `origin/main` `ea07cb6`，独立工作区 `RuleFlow-RF023-eligibility`，分支 `fix/RF-023-local-eligibility-refresh`。状态：重复索取／错误提示及本机读取生命周期切片已实现并验证，保留本地待评审；未提交、推送、创建 PR 或合并。前次 CM-002 提交 `a840024` 在独立分支，本轮未纳入或修改。
+
+### 2. 技术实现
+
+- 修改 `mobile/src/services/localMatching.ts`：仅对结果仍为 UNKNOWN 且有当前通知依据的条件列需核对字段；OR 已满足、FALSE 条件不再要求多余资料；无通知依据时提示核对来源。仅展示当前未决条件涉及的冲突，按既有 Assertion 的确认、有效期与 scope 区分未记录／待确认／过期／范围不符／冲突，不改变 `resolvedFacts`、规则引擎或保存协议。
+- 新增 `mobile/src/services/localMatchState.ts`：本机读取 pending／失败／重试，owner／事项／资源变化及卸载时废弃旧响应，拒绝错 owner 工作区；固定安全错误。`LocalMatchPanel.vue` 在读取完成前及失败时不显示缺项，状态保持 UNKNOWN，提供重试；完成后即使 UNKNOWN 未变也向原父组件回传当前结果。只处理当前 owner 的资料变更事件，复用原 `evaluated` 事件及画像入口。
+- 扩展 `localMatching.test.ts`（14项），新增 `localMatchState.test.ts`（7项）、`LocalMatchPanel.test.ts`（2项）；新增两端对照脚本 `scripts/check-rf023-parity.cjs` 和真实本机浏览器脚本 `scripts/test-rf023-browser.cjs`。
+
+### 3. 设计与关键决策
+
+修复已有真实链路，不新增页面样例或公共存储。已有有效资料不重复索取；已有资料不适用时解释原因，不把通知依据缺失包装成个人资料不足。三值聚合、FALSE 优先、action_trigger 排除及不支持条件保留 UNKNOWN 沿用原行为。两端对照使用相同已解析有效事实和有依据规则，不将本机资料自动上传或声称本机与服务器画像已同步。只改变 C 的核对消费与提示，未改 HTTP／共享 DTO、数据库、公共 AI、Android 或 B/D 模块，无新依赖。
+
+本次给用户的公共协调输入（提案与待接状态，不是团队签认）：
+
+| 范围 | 需确认输入及责任 | 解锁对象 |
+|---|---|---|
+| CM-004正式资料 | B 的认证客户端、课程登记／列表／按课检索／关联／回执 URL 和 DTO、scope_revision、Document版本/hash及失效反馈；A/B确认迁移／合入顺序。参考 B `68b098a`，C 消费 `a840024` | CM-002真实装配、CM-003资料影响、CM-007资料执行 |
+| RF-038/039、CM-006 | D 提 Task/Evidence 实际DDL、创建／编辑／课程关联接口、上课规则与唯一占用映射、迁移写入／回滚顺序；A/B协调共享迁移负责人 | RF-040、课程任务区、CM-003时间影响及混合Task执行 |
+| RF-014～018 | C已有生成接入与RF-015范围提案；B/D核消费，A/B确认Provider／入口、去重／预算、候选DDL、确认事务与幂等回执，协调与D迁移顺序 | 普通多候选真实链、CM-007混合真实执行 |
+| CM-003跨端写入 | C串本机步骤，B/D给各自影响查询与回执；A/B明确版本、结果未知查询、部分失败及恢复方式，不假设跨端统一事务 | 真实删除／恢复 |
+
+协商结果需注明所审分支/SHA、确认人、获准范围、迁移负责人和先后；状态继续回原唯一公共决策记录，本表不替代其定稿。
+
+### 4. 遇到的问题及解决
+
+修复前新增复现共5项失败：OR已满足仍缺排名、通知依据缺失仍索资料、无关team_size冲突，以及紧凑／完整面板首读前即显示缺项。修复后均通过。构建首次发现新标签索引类型错误，改为显式类型的标签函数后构建通过。沙箱后端pytest持续无输出已中止，正常权限＋本任务独立basetemp重跑通过；不计首次通过。浏览器夹具曾因不同Vite依赖URL形成两个Pinia实例而失败，改为读取应用实际转换URL；后续因异步读取后details重建关闭，修正脚本展开步骤，未放宽产品断言。复用 `../RuleFlow-CM002-material-query/mobile/node_modules` 的同锁文件依赖junction，未改依赖清单／lockfile或原依赖目录。
+
+### 5. 测试与验证
+
+Windows、既有 Node／Vitest／Vue、bundled Playwright／Edge，Python复用 `../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8`，合成数据与隔离存储：
+
+- 修复前 `npm.cmd --prefix mobile test -- src/services/localMatching.test.ts src/components/LocalMatchPanel.test.ts`：**5 failed、3 passed**；修复后同命令8项通过。
+- 扩展后七文件定向（localMatching、localMatchState、LocalMatchPanel、clientWorkspace、profileFacts、rules、analysisLayout）：**50 passed**。
+- `npm.cmd --prefix mobile test`：**46文件342项通过**，包含新增20项。最终补充UNKNOWN完成回传后，重跑 localMatching／localMatchState／LocalMatchPanel／analysisLayout：**4文件27项通过**；最后这次调整未重新跑完整342项。
+- `RULEFLOW_TEST_PYTHON` 指定上述venv，`node scripts/check-rf023-parity.cjs`：**12组两端一致**。调用实际 `matchLocal` 和 Python `evaluate_rules`，覆盖TRUE／FALSE／UNKNOWN、OR／AND／NOT、FALSE优先、action_trigger；只比较同有效事实与有依据规则的三值结果，不比较两端存储及生命周期。
+- Python `-m pytest --rootdir=. --basetemp=.runtime/rf023-pytest server/tests/test_relevance_service.py server/tests/test_profile_matching_api.py server/tests/test_profile_facts.py server/tests/test_fact_history.py -q -p no:cacheprovider --tb=short`：**12 passed，5项既有弃用警告**。现有服务端规则／画像／事项事实／有效期回归，不是新增公共接口验收。
+- `npm.cmd --prefix mobile run build`：vue-tsc与生产Web构建通过，512 modules，保留既有Vite CJS和大chunk提示；最终回传调整后再次构建通过。
+- 本机同权限Vite监听 `127.0.0.1:5188`，配置bundled `PLAYWRIGHT_MODULE` 后运行 `node scripts/test-rf023-browser.cjs`：**通过**，最终回传调整后再次通过。真实LocalMatchPanel、ClientProfileView与IndexedDB：填写排名→保存→返回不再索取，读取中不报缺项，失败固定错误／重试，范围／过期提示，OR已满足、账号隔离、通知依据缺失，320/390/1280px无横向溢出；pageerror 0、API请求0。已人工查看390px截图。
+- `node scripts/check-demo.mjs`：8份样例副本一致；`scripts/check-docs.py`：274个本地链接／图片目标通过（不含外链）；两个新增脚本的`node --check`、`git diff --check`及新增文件逐个`git diff --no-index --check`通过，仅Git既有LF/CRLF提示。
+
+### 6. 运行证据
+
+源码与复现／回归脚本、本次Codex实际命令回执；本机截图 `.runtime/rf023-browser/rf023-mobile.png` 为合成条件，未提交。无真实画像、账号、密钥或通知资料，无本轮commit／PR／APK。原始Codex会话分享链接或导出待用户保留。
+
+### 7. 未完成与限制
+
+RF-023本轮完成上述可复现切片，不宣称所有资格问题已排除。未自动同步本机／服务器画像，未改B的RF-025/026保存；当前不支持条件仍UNKNOWN。未做真实后端页面往返、真实账号、Android或午夜跨日停留刷新验收，未跑全量后端。正式通知候选、课程资料、Task与跨端删除恢复仍依赖上表公共确认，不在本轮越界实现。仅维护C记录；用户“提交推送”的上一轮授权不沿用到本轮，改动保留本地。
+
+提交授权补记（2026-11-30）：用户随后明确要求提交并推送本轮RF-023。提交范围为本节涉及的本机核对模块、读取生命周期、组件及测试、两个验证脚本与本人记录，共9个文件，推送 `fix/RF-023-local-eligibility-refresh`。提交前复核实际diff，生产代码未再修改，沿用本节测试、最终构建和浏览器结果；最终提交号与远端状态以Git回执为准。提供PR DES，不创建或合并PR；前述未提交状态为开发阶段快照，其他工作区与未提交修改不纳入。
+
 ### RF-014 续：内部生成协调与来源重核（2026-11-29）
 
 1. **任务信息** — 成员 C（本次用户明确确认）；用户要求共享迁移／公共接口由其协调，独立核心能力继续推进。基于本地 main `e2cd59d` 新建独立工作区 `RuleFlow-RF014-coordination`、分支 `feat/RF-014-preview-coordination`；本轮 fetch 因 127.0.0.1 代理不可达失败，未验证最新远端。本轮为内部协调切片，未提交、推送或创建 PR，RF-014 整卡未完成。
