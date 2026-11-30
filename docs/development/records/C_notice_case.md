@@ -54,6 +54,16 @@ RF-023本轮完成上述可复现切片，不宣称所有资格问题已排除�
 
 提交授权补记（2026-11-30）：用户随后明确要求提交并推送本轮RF-023。提交范围为本节涉及的本机核对模块、读取生命周期、组件及测试、两个验证脚本与本人记录，共9个文件，推送 `fix/RF-023-local-eligibility-refresh`。提交前复核实际diff，生产代码未再修改，沿用本节测试、最终构建和浏览器结果；最终提交号与远端状态以Git回执为准。提供PR DES，不创建或合并PR；前述未提交状态为开发阶段快照，其他工作区与未提交修改不纳入。
 
+#### #64 交叉评审修复：嵌套条件的多余缺项（2026-11-30）
+
+1. **任务信息** — C；继续 `fix/RF-023-local-eligibility-refresh` / `23e4f1c`，远端 fetch 成功并核对 [PR #64](https://github.com/Hanxx1/RuleFlow/pull/64) 的 head 一致。用户明确授权独立修复、提交推送后交付 SHA 和 CI；本次只处理嵌套条件提示，不改正式 Provider、API、DTO 或持久化，不合并 PR。
+2. **技术实现** — `mobile/src/services/localMatching.ts` 新增模块内 `unresolvedFields`，复用既有三值 `evaluate` 逐层核对，仅从仍为 UNKNOWN 的子树收集缺失字段。`localMatching.test.ts` 新增5项回归；`scripts/test-rf023-browser.cjs` 增加真实紧凑／完整面板嵌套条件断言。未改共享规则引擎、资料存储或其他成员文件。
+3. **设计与关键决策** — 外层 UNKNOWN 不等于全部后代仍缺资料。内层 OR 已满足、内层 AND 已为 FALSE 时停止收集该子树缺项；NOT 沿用子树三值。缺项与资料冲突列表保持同源；真正仍未决的多个分支继续保留全部缺项，不把 UNKNOWN 降为 FALSE。原 `required` 与来源展示保留，用于解释规则而非索取资料。
+4. **遇到的问题及解决** — 修复前新增5项中4项失败：嵌套 AND／OR／NOT 以及已满足分支的排名冲突仍提示排名。修复后全部通过。首次沙箱 Vitest 在读取 Vite 配置前被目录权限拒绝，正常本机权限重跑得到上述真实失败。浏览器首轮新增断言误写“团队人数”，实际统一标签为“学生队员人数”；只修正测试标签后通过，未放宽产品断言。GitHub Python GET 曾遇本机TLS证书链错误，改用系统TLS读取，未禁用证书验证。
+5. **测试与验证** — Windows，既有 Node／Vitest／Vue；`npm.cmd --prefix mobile test -- src/services/localMatching.test.ts` 修复前 **4 failed、15 passed**。修复后六文件定向 **51 passed**；`npm.cmd --prefix mobile test` **46文件347项通过**。`npm.cmd --prefix mobile run build` 类型检查与生产构建通过（保留既有 Vite CJS／大chunk提示）。`RULEFLOW_TEST_PYTHON` 指向 `../RuleFlow/.runtime/c-venv/Scripts/python.exe` 后运行 `node scripts/check-rf023-parity.cjs`：**12组前后端三值一致**。本机隔离 Vite `127.0.0.1:5194`，bundled Playwright／Edge 执行 `node scripts/test-rf023-browser.cjs`：**通过**；覆盖真实 IndexedDB、保存返回、读取／重试、scope／过期、OR 与嵌套 AND(OR, team_size) 的紧凑／完整面板、账号隔离、无通知依据和320／390／1280px，无页面异常、无API请求。`node scripts/check-demo.mjs` 8份副本、`scripts/check-docs.py` 274个本地目标以及 `git diff --check` 通过。未运行完整后端、Android或真实模型测试。
+6. **运行证据** — 本次命令输出、新增单测与浏览器断言；合成截图 `.runtime/rf023-browser/rf023-mobile.png` 未提交。独立提交与CI由本次Git和Actions回执追溯；原始Codex会话分享或导出待用户保留。
+7. **未完成与限制** — 本次限定本机资格面板缺项提示，不改变服务端画像提示或三值引擎协议，不宣称 RF-023 整卡或设备验收完成。与 #60／#63 独立交付；评审与合并继续由用户安排。
+
 ### RF-014 续：内部生成协调与来源重核（2026-11-29）
 
 1. **任务信息** — 成员 C（本次用户明确确认）；用户要求共享迁移／公共接口由其协调，独立核心能力继续推进。基于本地 main `e2cd59d` 新建独立工作区 `RuleFlow-RF014-coordination`、分支 `feat/RF-014-preview-coordination`；本轮 fetch 因 127.0.0.1 代理不可达失败，未验证最新远端。本轮为内部协调切片，未提交、推送或创建 PR，RF-014 整卡未完成。

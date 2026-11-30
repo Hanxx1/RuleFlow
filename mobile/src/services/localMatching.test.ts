@@ -20,6 +20,28 @@ describe('local matching',()=>{
   expect(result.relevance).toBe('UNKNOWN');expect(result.rows[0].missing).toEqual([]);
   expect(result.reason).toBe('insufficient_evidence');
  });
+ it.each([
+  {op:'and',args:[{op:'or',args:[{op:'eq',field:'profile.student_type',value:'undergraduate'},{op:'lte',field:'profile.rank_percent',value:20}]},{op:'gte',field:'profile.team_size',value:3}]},
+  {op:'or',args:[{op:'and',args:[{op:'eq',field:'profile.student_type',value:'graduate'},{op:'lte',field:'profile.rank_percent',value:20}]},{op:'gte',field:'profile.team_size',value:3}]},
+  {op:'not',args:[{op:'and',args:[{op:'or',args:[{op:'eq',field:'profile.student_type',value:'undergraduate'},{op:'lte',field:'profile.rank_percent',value:20}]},{op:'gte',field:'profile.team_size',value:3}]}]},
+ ])('asks only for unresolved nested branches ($op)',ast=>{
+  const w=emptyWorkspace('a');w.assertions=formAssertions({student_type:'undergraduate'});
+  const result=matchLocal({...resources,rules:[{...resources.rules[0],ast}]},w,'c');
+  expect(result.relevance).toBe('UNKNOWN');expect(result.rows[0].missing).toEqual(['team_size']);
+  expect(result.rows[0].factIssues).toEqual([{field:'team_size',reason:'missing'}]);
+ });
+ it('does not surface a conflicting rank from an already satisfied nested branch',()=>{
+  const w=emptyWorkspace('a');w.assertions=[...formAssertions({student_type:'undergraduate',rank_percent:10}),...formAssertions({rank_percent:30})];
+  const ast={op:'and',args:[{op:'or',args:[{op:'eq',field:'profile.student_type',value:'undergraduate'},{op:'lte',field:'profile.rank_percent',value:20}]},{op:'gte',field:'profile.team_size',value:3}]};
+  const result=matchLocal({...resources,rules:[{...resources.rules[0],ast}]},w,'c');
+  expect(result.rows[0].missing).toEqual(['team_size']);expect(result.conflicts).toEqual([]);
+  expect(result.reason).toBe('missing_profile_fact');
+ });
+ it('retains all missing fields when both nested alternatives are unresolved',()=>{
+  const ast={op:'and',args:[{op:'or',args:[{op:'eq',field:'profile.student_type',value:'undergraduate'},{op:'lte',field:'profile.rank_percent',value:20}]},{op:'gte',field:'profile.team_size',value:3}]};
+  const result=matchLocal({...resources,rules:[{...resources.rules[0],ast}]},emptyWorkspace('a'),'c');
+  expect(result.relevance).toBe('UNKNOWN');expect(result.rows[0].missing).toEqual(['student_type','rank_percent','team_size']);
+ });
  it('does not display unrelated profile conflicts as a current requirement',()=>{
   const w=emptyWorkspace('a');w.assertions=[...formAssertions({rank_percent:10}),
    ...formAssertions({team_size:3}),...formAssertions({team_size:5})];

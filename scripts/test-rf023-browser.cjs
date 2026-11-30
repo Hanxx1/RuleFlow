@@ -77,6 +77,16 @@ createApp({render:()=>h('main',[h(RouterLink,{to:'/'},()=> '返回资格核对')
   await page.evaluate(()=>{window.rf023.data.resources.rules[0].ast={op:'or',args:[{op:'eq',field:'profile.student_type',value:'undergraduate'},{op:'lte',field:'profile.rank_percent',value:20}]};return window.rf023.setFacts({student_type:'undergraduate'})});
   await panel.locator('.status-badge').filter({hasText:'相关'}).waitFor();
   assert.equal(await panel.getByText('待核对资料：排名百分比',{exact:true}).count(),0);
+  // The parent stays UNKNOWN, but its satisfied inner OR must not request rank.
+  await page.evaluate(()=>{const alternative=window.rf023.data.resources.rules[0].ast;window.rf023.data.resources.rules[0].ast={op:'and',args:[alternative,{op:'gte',field:'profile.team_size',value:3}]};});
+  await panel.getByText('待核对资料：学生队员人数',{exact:true}).waitFor();await expand();
+  assert.ok(!(await panel.innerText()).includes('排名百分比'));
+  await panel.getByText('学生队员人数：尚未记录',{exact:true}).waitFor();
+  await page.evaluate(()=>{window.rf023.data.compact=false;});
+  await panel.getByText('学生队员人数：尚未记录',{exact:true}).waitFor();
+  assert.ok(!(await panel.innerText()).includes('排名百分比'));
+  await page.evaluate(()=>{window.rf023.data.compact=true;window.rf023.data.resources.rules[0].ast=window.rf023.data.resources.rules[0].ast.args[0];});
+  await panel.locator('.status-badge').filter({hasText:'相关'}).waitFor();
   await page.evaluate(()=>window.rf023.account('another-owner'));
   await panel.getByText('待核对资料：身份、排名百分比',{exact:true}).waitFor();
   await expand();
@@ -86,6 +96,6 @@ createApp({render:()=>h('main',[h(RouterLink,{to:'/'},()=> '返回资格核对')
   for(const width of [320,390,1280]){await page.setViewportSize({width,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)}
   await page.setViewportSize({width:390,height:844});await page.screenshot({path:path.join(output,'rf023-mobile.png'),fullPage:true});
   assert.deepEqual(errors,[]);assert.deepEqual(requests,[]);
-  console.log('PASS RF-023: real IndexedDB/profile save/return, loading, error/retry, scope/expiry, OR, account isolation, missing evidence, 320/390/1280px; no API requests');
+  console.log('PASS RF-023: real IndexedDB/profile save/return, loading, error/retry, scope/expiry, OR and nested conditions in compact/full panels, account isolation, missing evidence, 320/390/1280px; no API requests');
  }finally{await browser.close()}
 })().catch(error=>{console.error(error);process.exitCode=1});
