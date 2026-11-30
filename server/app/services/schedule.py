@@ -148,6 +148,7 @@ def preview_schedule(
     preferences: dict | None = None,
     *,
     all_task_durations: dict[str, int | None] | None = None,
+    earliest_by_task: dict[str, datetime] | None = None,
 ) -> dict[str, Any]:
     if window_end <= window_start:
         raise ValueError("window_end 必须晚于 window_start")
@@ -214,7 +215,7 @@ def preview_schedule(
             if existing_minutes[task_id]>=needed:proposed_ends[task_id] = existing_task_ends[task_id]
             continue
         blockers = []
-        earliest = window_start
+        earliest = (earliest_by_task or {}).get(task_id, window_start)
         for predecessor in predecessor_map.get(task_id, []):
             status = all_task_statuses.get(predecessor)
             if status in {"done", "skipped"}:
