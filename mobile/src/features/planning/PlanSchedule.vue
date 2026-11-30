@@ -93,10 +93,35 @@ const extraCase=ref('');
 const preferredHour=ref(9);
 const candidates=ref<any[]>([]);
 const rejected=ref<any[]>([]);
+interface DraftSegment {
+  task_id:string; segment_index:number; starts_at:string; ends_at:string; title:string;
+  segment_count:number; fixed?:boolean; evidence_ids?:string[];
+}
+const previousVersions=ref(new Map<string,{revision:number;segments:DraftSegment[]}>());
+function segmentKey(segment:DraftSegment){return segment.task_id+'/'+segment.segment_index}
+const comparison=computed(()=>{
+  const plan=preview.value;
+  const previous=previousVersions.value.get(plan?.draft_id);
+  if(!previous)return null;
+  const current:DraftSegment[]=plan.suggestions;
+  const previousByKey=new Map(previous.segments.map(item=>[segmentKey(item),item]));
+  const currentKeys=new Set(current.map(segmentKey));
+  return {revision:previous.revision,previousByKey,removed:previous.segments.filter(item=>!currentKeys.has(segmentKey(item)))};
+});
+function previousTime(item:DraftSegment){
+  const old=comparison.value?.previousByKey.get(segmentKey(item));
+  if(!old || (Date.parse(old.starts_at)===Date.parse(item.starts_at) && Date.parse(old.ends_at)===Date.parse(item.ends_at)))return '';
+  return segmentRange(old);
+}
+function segmentRange(item:DraftSegment){
+  const sameDay=key(new Date(item.starts_at))===key(new Date(item.ends_at));
+  return displayDateTime(item.starts_at)+'—'+(sameDay?displayTime(item.ends_at):displayDateTime(item.ends_at));
+}
 let generation=0;
 const availableTasks=computed(()=>[...props.tasks,...extraTasks.value].filter(task=>
   ['todo','in_progress'].includes(task.status)));
 function clearCandidates(){
+  previousVersions.value.clear();resetNotice();
   generation++;preview.value=null;candidates.value=[];rejected.value=[];draftExpired.value=false;
 }
 function sourceLabel(task:any){
@@ -178,6 +203,10 @@ async function updateDraft(action:'revisions'|'recalculate',fields:Record<string
     const next=await api('/api/v1/schedule/drafts/'+plan.draft_id+'/'+action,{method:'POST',
       body:JSON.stringify({revision:plan.revision??1,calendar_revision:workspace.revision,...fields})});
     if(epoch!==generation)return;
+    previousVersions.value.delete(plan.draft_id);
+    if(action==='recalculate'){
+      previousVersions.value.set(next.draft_id,{revision:plan.revision??1,segments:plan.suggestions});
+    }
     candidates.value=candidates.value.map(candidate=>candidate.draft_id===plan.draft_id?next:candidate);
     preview.value=next;
     const summary=next.recalculation;
@@ -190,7 +219,30 @@ async function updateDraft(action:'revisions'|'recalculate',fields:Record<string
     error.value=e?.message||'草案更新失败';
   }finally{working.value=false}
 }
-async function confirmDraft(){if(draftExpired.value||!preview.value?.draft_id||!window.confirm('确认将整份排程草稿保存到当前账户？'))return;working.value=true;resetNotice();try{const workspace=await loadWorkspace(account.user?.id||'offline');if(preview.value.calendar_revision!==undefined&&preview.value.calendar_revision!==workspace.revision)throw Error('本机资料或课表已变化，请重新预览');await api('/api/v1/schedule/drafts/'+preview.value.draft_id+'/commit',{method:'POST',body:JSON.stringify({consent:true,calendar_revision:workspace.revision,revision:preview.value.revision})});clearCandidates();message.value='整份排程已保存。';await load()}catch(e:any){if(e instanceof ApiError&&['DRAFT_EXPIRED','DRAFT_STALE','CALENDAR_STALE','DRAFT_VERSION_STALE'].includes(e.code||''))draftExpired.value=true;error.value=e?.message||'草稿确认失败，请重新预览'}finally{working.value=false}}
+async function confirmDraft(){
+  const plan=preview.value, epoch=generation;
+  if(working.value||segmentEdit.value||draftExpired.value||!plan?.draft_id)return;
+  const omitted=plan.unscheduled?.length??0;
+  const prompt=omitted ? '还有 '+omitted+' 项未排入，确认只保存已排入的片段？' : '确认将整份排程草稿保存到当前账户？';
+  if(!window.confirm(prompt))return;
+  working.value=true;resetNotice();
+  try{
+    const workspace=await loadWorkspace(account.user?.id||'offline');
+    if(epoch!==generation)return;
+    if(plan.calendar_revision!==undefined&&plan.calendar_revision!==workspace.revision){
+      draftExpired.value=true;
+      throw Error('本机资料或课表已变化，请重新预览');
+    }
+    await api('/api/v1/schedule/drafts/'+plan.draft_id+'/commit',{method:'POST',
+      body:JSON.stringify({consent:true,calendar_revision:workspace.revision,revision:plan.revision})});
+    if(epoch!==generation)return;
+    clearCandidates();message.value='整份排程已保存。';await load();
+  }catch(e:any){
+    if(epoch!==generation)return;
+    if(e instanceof ApiError&&['DRAFT_EXPIRED','DRAFT_STALE','CALENDAR_STALE','DRAFT_VERSION_STALE','DRAFT_COMMITTED'].includes(e.code||''))draftExpired.value=true;
+    error.value=e?.message||'草稿确认失败，请重新预览';
+  }finally{working.value=false}
+}
 async function toggleLock(item:any){working.value=true;resetNotice();try{await api('/api/v1/schedule/items/'+item.id+'/lock',{method:'POST',body:JSON.stringify({locked:!item.locked})});clearCandidates();await load()}catch(e:any){error.value=e.message}finally{working.value=false}}
 async function shiftWeek(offset:number){const value=new Date(weekStart.value);value.setDate(value.getDate()+offset*7);weekStart.value=value;selected.value=key(value);clearCandidates();await load()}
 async function today(){weekStart.value=startOfWeek(now);selected.value=key(now);await load()}
@@ -222,7 +274,7 @@ watch([()=>props.caseId,()=>account.user?.id],()=>{selectedIds.value=[];extraTas
       <fieldset v-if="candidates.length" class="form-card" :disabled="working"><legend>比较本次找到的 {{candidates.length}} 个方案</legend>
         <p>同等任务覆盖下成本越低越优先。成本为完成耗时（小时）＋最忙一天新增分钟数÷30＋平均偏离偏好分钟数÷30。</p>
         <label v-for="(plan,index) in candidates" :key="plan.draft_id">
-          <input type="radio" name="schedule-candidate" :checked="preview?.draft_id===plan.draft_id" @change="preview=plan">
+          <input type="radio" name="schedule-candidate" :checked="preview?.draft_id===plan.draft_id" @change="preview=plan;if (!draftExpired) resetNotice()">
           方案 {{index+1}} <template v-if="plan.metrics">· 成本 {{plan.metrics.cost}} · {{plan.metrics.scheduled_tasks}}/{{selectedIds.length}} 项
           · {{displayDateTime(plan.metrics.finish_at)}} 完成 · 单日峰值 {{plan.metrics.peak_minutes}} 分钟
           · 平均偏离 {{plan.metrics.preference_distance_minutes}} 分钟</template><span v-else> · 已编辑，第 {{plan.revision}} 版</span>
@@ -230,8 +282,12 @@ watch([()=>props.caseId,()=>account.user?.id],()=>{selectedIds.value=[];extraTas
         <button type="button" @click="clearCandidates">取消本次预览</button>
       </fieldset>
       <p v-for="item in rejected" :key="item.task_id">{{item.title}}：{{item.detail}} · {{sourceLabel(item)}}</p>
-      <section v-if="preview" class="schedule-preview"><header><div><span class="text-label">排程建议</span><h3>{{preview.suggestions.length}} 个安排片段</h3></div><small>草稿状态变化后须重新预览</small>
-        <button type="button" class="button button--secondary" :disabled="working||draftExpired||!!segmentEdit" @click="recalculate">保留固定片段并重算</button><button class="button button--primary" :disabled="working||draftExpired||!!segmentEdit||!preview.suggestions.length" @click="confirmDraft">{{draftExpired?'草案已过时':'确认整份排程'}}</button></header><article v-for="item in preview.suggestions" :key="item.task_id+item.starts_at"><div><b>{{item.title}}</b><small v-if="item.segment_count>1">第{{item.segment_index}}/{{item.segment_count}}段</small><small>{{displayDateTime(item.starts_at)}}—{{displayTime(item.ends_at)}} · {{item.scheduled_minutes}} 分钟 · {{sourceLabel(item)}}</small>
+      <section v-if="preview" class="schedule-preview"><header><div><span class="text-label">排程建议</span><h3>{{preview.suggestions.length}} 个安排片段</h3></div><small v-if="comparison">重算对比 · 第 {{comparison.revision}} 版 → 第 {{preview.revision}} 版</small><small v-else>草稿状态变化后须重新预览</small>
+        <button type="button" class="button button--secondary" :disabled="working||draftExpired||!!segmentEdit" @click="recalculate">保留固定片段并重算</button><button class="button button--primary" :disabled="working||draftExpired||!!segmentEdit||!preview.suggestions.length" @click="confirmDraft">{{draftExpired?'草案已过时':'确认整份排程'}}</button></header><article v-for="item in preview.suggestions" :key="item.task_id+item.starts_at"><div><b>{{item.title}}</b><small v-if="item.segment_count>1">第{{item.segment_index}}/{{item.segment_count}}段</small><template v-if="comparison">
+          <small v-if="previousTime(item)">重算前 {{previousTime(item)}}</small>
+          <small v-else-if="!comparison.previousByKey.has(segmentKey(item))">本次新增片段</small>
+        </template>
+        <small>{{comparison ? '当前 ' : ''}}{{segmentRange(item)}} · {{item.scheduled_minutes}} 分钟 · {{sourceLabel(item)}}</small>
         <small v-if="item.fixed">已固定</small>
         <button type="button" :disabled="working||draftExpired" @click="openSegment(item)">编辑片段</button>
         <fieldset v-if="segmentEdit && segmentEdit.taskId===item.task_id && segmentEdit.index===item.segment_index" :disabled="working||draftExpired">
@@ -242,8 +298,18 @@ watch([()=>props.caseId,()=>account.user?.id],()=>{selectedIds.value=[];extraTas
           <button type="button" :disabled="!segmentEdit.start" @click="saveSegment">保存草案新版</button>
           <button type="button" @click="segmentEdit=null">取消编辑</button>
         </fieldset>
-      </div></article><div v-if="preview.unscheduled.length" class="schedule-unscheduled"><b>未安排</b><p v-for="item in preview.unscheduled" :key="item.task_id">{{item.title}}：{{reasonLabels[item.reason]||item.detail}} · {{sourceLabel(item)}}</p></div></section>
+      </div></article>
+      <article v-for="item in comparison?.removed" :key="'removed/'+segmentKey(item)"><div>
+        <b>{{item.title}} · 第 {{item.segment_index}} 段</b>
+        <small>本版已移除 · 原时段 {{segmentRange(item)}}</small><small>{{sourceLabel(item)}}</small>
+      </div></article><div v-if="preview.unscheduled.length" class="schedule-unscheduled"><b>未排入本版（{{preview.unscheduled.length}} 项）</b><p v-for="item in preview.unscheduled" :key="item.task_id">{{item.title}}：{{reasonLabels[item.reason]||item.detail}} · {{sourceLabel(item)}}</p></div></section>
     </template>
     <AppBottomSheet :open="formOpen" :title="formTitle" @close="formOpen=false"><form class="form-card schedule-form" @submit.prevent="save"><label>标题<input v-model="form.title" required maxlength="200"></label><label>类型<select v-model="form.kind"><option value="busy">忙碌时间</option><option value="course">课程</option><option value="task">知事任务</option></select></label><label v-if="form.kind==='task'">关联步骤<select v-model="form.task_id" required><option value="">请选择步骤</option><option v-for="task in tasks" :key="task.id" :value="task.id">{{task.title}}</option></select></label><label v-if="!editingId&&form.kind!=='task'">连续每周次数<input v-model.number="form.repeat_count" type="number" min="1" max="13"></label><label>开始时间<input v-model="form.starts_at" type="datetime-local" required></label><label v-if="androidReminders && form.repeat_count===1"><input type="checkbox" v-model="remind" :disabled="!reminderReady">在开始时通过本机通知提醒</label><label>结束时间<input v-model="form.ends_at" type="datetime-local" required></label><div class="button-row"><button v-if="editingId" class="button button--danger" type="button" :disabled="working" @click="remove()">删除</button><button class="button button--primary" :disabled="working">{{working?'保存中…':'保存'}}</button></div></form></AppBottomSheet>
   </section>
 </template>
+
+<style scoped>
+.schedule-preview > header { flex-wrap: wrap; }
+.schedule-preview > article small { font-size: .75rem; overflow-wrap: anywhere; }
+.schedule-preview > article > div { max-width: 100%; }
+</style>
