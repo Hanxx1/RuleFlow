@@ -12,7 +12,7 @@ from ..services.schedule_drafts import snapshot as schedule_snapshot, create_dra
 from fastapi import APIRouter
 from ..bootstrap import database
 from .common import data, stamp, owned, schedule_item_json
-from ..schemas import ScheduleItemIn, ScheduleItemPatch, SchedulePreviewIn, DraftCommitIn, TaskPlanningIn, ScheduleSeriesIn, ScheduleLockIn
+from ..schemas import ScheduleItemIn, ScheduleItemPatch, SchedulePreviewIn, DraftCommitIn, TaskPlanningIn, ScheduleSeriesIn, ScheduleLockIn, ScheduleCompletionIn
 
 router = APIRouter()
 SCHEDULE_KINDS = {"busy", "course", "task"}
@@ -153,6 +153,22 @@ def delete_schedule_item(item_id:str,user=Depends(current_user)):
 def require_unlocked(item_id,owner_id):
  with conn() as c:lock=c.execute('SELECT locked FROM schedule_locks WHERE item_id=? AND owner_id=?',(item_id,owner_id)).fetchone()
  if lock and lock['locked']:raise HTTPException(409,'安排已锁定，请先明确解锁')
+
+@router.put('/api/v1/schedule/items/{item_id}/completion')
+def set_schedule_completion(item_id: str, body: ScheduleCompletionIn, user=Depends(current_user)):
+    owner = user['id']
+    with conn() as c:
+        c.execute('BEGIN IMMEDIATE')
+        item = c.execute('SELECT 1 FROM schedule_items WHERE id=? AND owner_id=?', (item_id, owner)).fetchone()
+        if not item:
+            raise HTTPException(404, '安排不存在')
+        if body.completed:
+            c.execute("""INSERT INTO schedule_item_completions(item_id,owner_id)
+                         VALUES(?,?) ON CONFLICT(item_id) DO NOTHING""", (item_id, owner))
+        else:
+            c.execute('DELETE FROM schedule_item_completions WHERE item_id=? AND owner_id=?', (item_id, owner))
+    return data({'id': item_id, 'completed': body.completed})
+
 
 @router.post('/api/v1/schedule/items/{item_id}/lock')
 def set_schedule_lock(item_id:str,body:ScheduleLockIn,user=Depends(current_user)):
