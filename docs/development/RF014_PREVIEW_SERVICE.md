@@ -1,6 +1,6 @@
 # 有绪 CampusWeave｜RF-014 内部预览调用层
 
-日期：2026-11-29；C；分支 `feat/RF-014-preview-service`；基线 `73755e0`。
+日期：2026-11-29；2026-11-30 基线整理；C；分支 `feat/RF-014-preview-service`；当前合入基线 `f1248a3`（原开发基线 `73755e0`）。
 
 用户明确选择“尚未确认，先做模块内部实现”。本切片补齐正式识别入口未来可复用的内部调用层，没有实施待 A 协调的公共 Provider、API 或导入页接入。下面的函数参数、错误代码及 review 数据均为模块内部模型，不是已经批准的公共契约。
 
@@ -18,14 +18,14 @@
 
 ## 复用依赖与集成边界
 
-本分支从最新 fetch 后 main 创建，将远端 `feat/RF-014-model-preview-adapter` / `795e11b` 的以下四个文件原样复用到工作区，未提交或合并其分支：
+原开发阶段从 `73755e0` 创建并复用适配分支 `795e11b`。2026-11-30 按 #60 评审要求合入最新 main `f1248a3`，以下四个前置文件均采用 main 已合入 #58/#59 的修复版，与该主线逐文件一致，不再保留旧版副本：
 
 - `server/app/services/notice_candidate_preview.py`
 - `server/app/services/notice_candidate_generation.py`
 - `server/tests/test_notice_candidate_preview.py`
 - `server/tests/test_notice_candidate_generation.py`
 
-该远端适配分支已经包含预览协调模块。本次新增逻辑仅在 service 与其定向测试，复用文件不作为本轮新功能重复计功。评审时由 A 协调前置合入或按本分支整体 diff 审查；不要重复引入两套等价实现。原生成适配提案保留在其远端分支，本轮没有批准其中的公共接入设计。
+保留 #58 的内容回调白名单元数据隔离及 #59 的跨行整体隐私检测、按原始偏移映射脱敏与安全输出错误处理；没有恢复逐行扫描或向内容回调传递完整候选对象。本次新增逻辑仅在 service 与其定向测试，前置模块不重复计功。已合入的公共 Provider 虽具备 `complete_json`，本切片仍只注入 completion，不实施正式 Provider 接入或将内部请求模型升级为公共契约。
 
 真实公共入口将来仍需：验证 Bearer 身份、默认关闭的开发联调开关、输入及输出 DTO、错误状态及 no-store、Provider 传输与资源策略、前端选择与授权、取消和身份变化的结果丢弃，并按既有规则审查 OpenAPI 增量。RF-015 存储和 RF-016 确认事务另行协调，不以内部预览 ID 创建正式业务对象。课程上下文仍未接入。
 
@@ -34,6 +34,8 @@
 [33 项新增测试](../../server/tests/test_notice_candidate_service.py) 使用真实来源读取与隔离 SQLite、合成上传及注入模型，验证读取前同意、上下文/限额校验、owner/stale、连接作用域释放、外层事务拒绝、逐次剩余限时、晚到结果丢弃、安全错误、未选来源隔离、后续候选失败零写入、来源变更、空结果和输出副本隔离。它们不是正式多事项 HTTP 或真实模型效果测试。
 
 与生成、协调、结构/内容、AI、日期/动作及来源相关测试共 **264 passed，5 项既有弃用警告**。OpenAPI 仍匹配接受基线；本轮未运行完整后端、前端构建、真实模型、Office 或 Android。具体命令、首次运行问题与结果见 [C 工作记录](records/C_notice_case.md)。
+
+2026-11-30 合入 main 后按本轮要求仅复跑 `test_notice_candidate_service.py`、`test_notice_candidate_preview.py`、`test_notice_candidate_generation.py`：**107 passed，5 项既有弃用警告**。服务层仍保留 `d203e07` 的单次调用截止检查及晚到结果拒绝回归。完整后端、正式 Provider/API/持久化及真实模型不在本次复测范围。
 
 **限时是协作式约束，不是强制中断。**内部层传递剩余时限并拒绝晚到结果，无法强制终止同步回调、撤销已发远端请求或费用；未来传输仍须自己限制实际 HTTP 尝试、超时、token 和响应字节。数据库读取和文件探测也不能被本层硬中断。单次调用计数不是全局预算、去重或持久计费回执；RF-009/010 尚未完成。
 

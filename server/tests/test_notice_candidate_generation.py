@@ -138,6 +138,45 @@ def test_personal_data_is_redacted_and_metadata_never_sent(snapshot):
     assert 'private-filename.txt' not in prompt
 
 
+@pytest.mark.parametrize('label,gap', [('姓名：', ''), ('名字：', '\r'), ('姓名：', '\n')],
+                         ids=['name', 'crlf', 'blank-line'])
+def test_split_name_is_redacted_while_ordinary_line_keeps_its_reference(snapshot, label, gap):
+    source = snapshot['sources'][0]
+    texts = [label + gap, '张小明', '请提交申请表。']
+    source['lines'] = [{'line_id': f'line-{i}', 'document_id': 'document-one', 'text': text}
+                       for i, text in enumerate(texts)]
+    source['text'] = '\n'.join(texts)
+    before = deepcopy(snapshot)
+    model = Model({'requires_course_context': False, 'candidates': [
+        {'title': '申请', 'source_refs': [{'ref': 'block:input-1-3', 'quote': texts[2]}]}]})
+    results = run(snapshot, model)
+    assert snapshot == before and len(results) == 1
+    assert [request.phase for request in model.requests] == ['partition', 'content']
+    for request in model.requests:
+        assert '张小明' not in request.user
+    blocks = json.loads(model.requests[0].user)['blocks']
+    assert '[姓名已遮盖]' in blocks[0]['text']
+    assert blocks[1]['text'] == '[姓名已遮盖]'
+    assert blocks[2] == {'ref': 'block:input-1-3', 'text': texts[2]}
+    assert results[0].candidate.source_refs[0].line_id == 'line-2'
+    assert results[0].candidate.source_refs[0].quote == texts[2]
+    assert json.loads(model.requests[1].user)['blocks'][0]['text'] == texts[2]
+
+
+def test_unmappable_privacy_span_stops_before_callback(snapshot, monkeypatch):
+    from app.services import notice_candidate_generation as generation
+
+    monkeypatch.setattr(generation, 'analyze_privacy', lambda text: {
+        'unsupported_types': [], 'offset_unit': 'unicode_code_point',
+        'findings': [{'start': 0, 'end': len(text) + 1, 'original': text,
+                      'redacted': '[已遮盖]'}],
+    })
+    model = Model()
+    with pytest.raises(CandidateValidationError, match='^CANDIDATE_PRIVACY_REVIEW_REQUIRED$'):
+        run(snapshot, model)
+    assert not model.requests
+
+
 def test_redacted_placeholder_cannot_become_an_original_quote(snapshot):
     snapshot['sources'][0]['lines'][0]['text'] = '请提交申请表。synthetic@example.invalid'
     model = Model({'requires_course_context': False, 'candidates': [
@@ -171,6 +210,26 @@ def test_invalid_or_oversized_json_is_a_safe_error_without_retry(snapshot, raw):
     with pytest.raises(CandidateValidationError, match='^CANDIDATE_OUTPUT_INVALID$'):
         run(snapshot, complete)
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize('phase', ['partition', 'content'])
+def test_json_integer_limit_is_a_safe_output_error(snapshot, phase):
+    import sys
+
+    previous = sys.get_int_max_str_digits()
+    calls, model = [], Model()
+    def complete(request):
+        calls.append(request)
+        if request.phase == phase:
+            return '{"number":' + '9' * 5000 + '}'
+        return model(request)
+    try:
+        sys.set_int_max_str_digits(4300)
+        with pytest.raises(CandidateValidationError, match='^CANDIDATE_OUTPUT_INVALID$'):
+            run(snapshot, complete)
+    finally:
+        sys.set_int_max_str_digits(previous)
+    assert len(calls) == (1 if phase == 'partition' else 2)
 
 
 @pytest.mark.parametrize('kind', ['text', 'block_count'])

@@ -65,6 +65,37 @@ def _private_text(text):
     return result['redacted_text']
 
 
+def _private_rows(rows):
+    # Snapshot document text is the ordered lines joined by newlines. Detect
+    # across that whole body, then intersect original code-point intervals
+    # with each row. Never derive locations from the shorter redacted body.
+    text = '\n'.join(value for _, value in rows)
+    result = analyze_privacy(text)
+    if result['unsupported_types'] or result['offset_unit'] != 'unicode_code_point':
+        _reject('CANDIDATE_PRIVACY_REVIEW_REQUIRED')
+    findings = result['findings']
+    prior_end = 0
+    for finding in findings:
+        start, end = finding['start'], finding['end']
+        if (not 0 <= prior_end <= start < end <= len(text)
+                or text[start:end] != finding['original']):
+            _reject('CANDIDATE_PRIVACY_REVIEW_REQUIRED')
+        prior_end = end
+    redacted_rows, offset = [], 0
+    for line_id, value in rows:
+        chunks, cursor = [], 0
+        for finding in findings:
+            start = max(offset, finding['start']) - offset
+            end = min(offset + len(value), finding['end']) - offset
+            if start < end:
+                chunks.extend((value[cursor:start], finding['redacted']))
+                cursor = end
+        chunks.append(value[cursor:])
+        redacted_rows.append((line_id, ''.join(chunks)))
+        offset += len(value) + 1
+    return redacted_rows
+
+
 class _Generation:
     def __init__(self, complete, max_calls):
         self.complete = complete
@@ -83,7 +114,7 @@ class _Generation:
             _reject('CANDIDATE_OUTPUT_INVALID')
         try:
             return parse_json_object(raw)
-        except (AIInvalidOutput, RecursionError):
+        except (AIInvalidOutput, RecursionError, ValueError):
             raise CandidateValidationError('CANDIDATE_OUTPUT_INVALID') from None
 
     def partition(self, snapshot):
@@ -94,9 +125,8 @@ class _Generation:
                 rows = [(row['line_id'], row['text']) for row in source['lines']]
             else:
                 rows = [(None, source['text'])]
-            for line_index, (line_id, text) in enumerate(rows, 1):
+            for line_index, (line_id, redacted) in enumerate(_private_rows(rows), 1):
                 alias = f'block:input-{source_index}-{line_index}'
-                redacted = _private_text(text)
                 blocks.append({'ref': alias, 'text': redacted})
                 refs[alias] = ({
                     'source_id': source['source_id'], 'content_hash': source['content_hash'],

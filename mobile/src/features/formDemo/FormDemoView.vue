@@ -7,21 +7,24 @@ import NoticeIntake from './NoticeIntake.vue'
 import SavedNoticeIntake from './SavedNoticeIntake.vue'
 import AccountProfileFill from './AccountProfileFill.vue'
 import AccountAwardFill from './AccountAwardFill.vue'
+import SmartFormFill from './SmartFormFill.vue'
+import {accountFacts,checkAssistantValue,type Approved,type Plan,type Source} from './formAssistant'
 import ApplicationReasonDraft from './ApplicationReasonDraft.vue'
 import {experienceSource,loadExperiences} from '../experience/archive'
 import {reviewAccountProfile,staleProfileLabels,type ProfileCandidate} from './accountFormProfile'
 import {awardCandidates,currentAward,retainAwardUses,type AwardUse} from './accountAwardFill'
-import {reasonAwards,reasonField,type ReasonVersion} from './reasonDraft'
+import {reasonAwards,type ReasonVersion} from './reasonDraft'
 import {exportGenericForm,mappedFields} from './genericForm'
 import {createOfficeDelivery,officeFilename} from './officeDelivery'
 import {prepareVaultFormArchive,VaultArchiveUncertain,type VaultArchiveReceipt} from './vaultFormArchive'
 import {noticeFilename,type NoticeSelection} from './noticeIntake'
-import {clearFormDrafts,DraftRevisionConflict,readDraftReference,readFormDrafts,recoverableFields,
-  saveFormDraft,type SavedFormDraft} from './savedFormDrafts'
+import {allowedValues,clearFormDrafts,DraftRevisionConflict,DraftSessionExpired,draftRetentionDays,draftRetentionMs,
+  observeDraftSessionRevocation,readDraftReference,readFormDrafts,recoverableFields,
+  saveFormDraft,type DraftSession,type SavedFormDraft} from './savedFormDrafts'
 import {avatarUrl,buildForm} from './exportForm'
 import {awardReason,awardSlots,nextAwardSlot,readAward,writeAward,type DemoAward} from './demoAwards'
 import {loadDemoProfile,profileKey,resolveDemoProfile,updateDemoProfile,type DemoOwner,type DemoProfile,type FormProfileOwner} from './demoProfile'
-import {exampleValues,isCompetitionNotice,leaveDays,proposedFilename,reviewForm,scenarioFields,scenarios,validateFilename,type FormValues,type Scenario} from './scenarios'
+import {exampleValues,isCompetitionNotice,leaveDays,proposedFilename,reviewForm,formTextLength,scenarioFields,scenarios,validateFilename,type FormValues,type Scenario} from './scenarios'
 
 const props = defineProps<{fromNotice?:boolean;savedBatchId?:string}>()
 const account = useAccountStore()
@@ -66,12 +69,15 @@ const archive = computed(()=>profile.value.awards)
 const reasonSuggestion = ref('')
 const acceptedReason = ref<ReasonVersion>()
 const reasonEditorKey = ref(0)
+const assisted = ref<Record<string,Approved>>({})
+const assistantRules = ref<Record<string,{plan:Plan;refs:Source[]}>>({})
 const profileFields = ref<Record<string,ProfileCandidate>>({})
 const awardUses = ref<AwardUse[]>([])
 const reasonSources = computed(()=>reasonAwards(awardUses.value))
 const awardSources = computed(()=>Object.fromEntries(awardUses.value.flatMap(use=>
   Object.keys(use.fields).map(id=>[id,use.source]))))
 const drafts = new Map<string,{values:FormValues;photo:string;name:string;
+  assisted?:Record<string,Approved>;assistantRules?:typeof assistantRules.value;assistantContext?:string;
   profileFields?:Record<string,ProfileCandidate>;awardUses?:AwardUse[];acceptedReason?:ReasonVersion}>()
 const attachmentProgress = ref<Record<string,'editing'|'exported'>>({})
 const exporting = ref(false)
@@ -79,19 +85,34 @@ const priorDraftKey = ref('')
 const carriedFields = ref<string[]>([])
 const savedDrafts = ref<SavedFormDraft[]>([])
 const draftRevisions = new Map<string,number>()
-const keepReason = ref(false)
+const draftBusy = ref(false)
 const draftConflict = ref(false)
 const draftError = ref('')
 const draftMessage = ref('')
 let formVersion = 0
 let mounted = true
-onBeforeUnmount(()=>{mounted=false})
+let draftRequest = 0
+let draftExpiryTimer: ReturnType<typeof setTimeout> | undefined
+let stopDraftRevocations: (()=>void) | undefined
+onBeforeUnmount(()=>{
+  mounted=false
+  stopDraftRevocations?.()
+  clearTimeout(draftExpiryTimer)
+})
+watch(savedDrafts,records=>{
+  clearTimeout(draftExpiryTimer)
+  if (!records.length) return
+  const expires = Math.min(...records.map(record=>record.savedAt+draftRetentionMs))
+  draftExpiryTimer = setTimeout(()=>{
+    savedDrafts.value = savedDrafts.value.filter(record=>Date.now()<record.savedAt+draftRetentionMs)
+  },Math.max(0,expires-Date.now()))
+})
 const priorDrafts = computed(()=>{
-  if (!intake.value?.currentDraftKeys) return []
+  if (!intake.value?.currentDraftKeys || intake.value.genericMapping) return []
   const items = new Map((intake.value.previousDrafts || []).filter(item=>drafts.has(item.key))
     .map(item=>[item.key,item.name]))
   for (const item of savedDrafts.value) {
-    if (intake.value.currentDraftKeys.includes(item.key) || items.has(item.key)) continue
+    if (item.scenarioId==='imported-template' || intake.value.currentDraftKeys.includes(item.key) || items.has(item.key)) continue
     const reference = readDraftReference(item.key)
     if (!reference) continue
     const title = scenarios.find(scenario=>scenario.id===item.scenarioId)?.title
@@ -101,18 +122,29 @@ const priorDrafts = computed(()=>{
 })
 const priorValues = computed(()=>drafts.get(priorDraftKey.value)?.values ||
   savedDrafts.value.find(item=>item.key===priorDraftKey.value)?.values || {})
-const priorReason = computed(()=>priorValues.value.reason ||
-  savedDrafts.value.find(item=>item.key===priorDraftKey.value)?.reason?.value)
+const priorReason = computed(()=>drafts.get(priorDraftKey.value)?.values.reason)
 const priorAwardFields = computed(()=>new Set((drafts.get(priorDraftKey.value)?.awardUses || [])
   .flatMap(use=>Object.keys(use.fields))))
 const priorProfileFields = computed(()=>drafts.get(priorDraftKey.value)?.profileFields || {})
 const comparableFields = computed(()=>scenarioFields(scenario.value)
   .filter(field=>field.id!=='reason' && priorValues.value[field.id]?.trim() && !priorAwardFields.value.has(field.id)))
-const draftFieldLabels = computed(()=>recoverableFields(scenario.value).map(field=>field.label))
-const reasonLabel = computed(()=>reasonField(scenario.value)?.label)
+const draftFields = computed(()=>recoverableFields(scenario.value))
+const currentSavedDraft = computed(()=>savedDrafts.value.find(item=>item.key===intake.value?.draftKey))
+const draftExpiryLabel = computed(()=>currentSavedDraft.value
+  ? new Date(currentSavedDraft.value.savedAt+draftRetentionMs).toLocaleString('zh-CN') : '')
 
 
-const review = computed(()=>reviewForm(scenario.value,values.value,Boolean(photo.value)))
+const review = computed(()=>{
+  const result=reviewForm(scenario.value,values.value,Boolean(photo.value))
+  for (const field of scenarioFields(scenario.value)) {
+    const rule=assistantRules.value[field.id]
+    if (rule && !result.errors[field.id]) {
+      const issue=checkAssistantValue(field,rule.plan,values.value[field.id] || '')
+      if (issue) result.errors[field.id]=issue
+    }
+  }
+  return result
+})
 const count = computed(()=>Object.keys(review.value.errors).length)
 const groups = computed(()=>scenario.value.groups.map(group=>({
   ...group,fields:showAll.value?group.fields:group.fields.filter(field=>completion.value.includes(field.id)),
@@ -139,6 +171,9 @@ const competition = computed(()=>isCompetitionNotice(notice.value))
 
 function changed() {
   formVersion++
+  for (const [key,item] of Object.entries(assisted.value)) {
+    if (values.value[key]!==item.value) delete assisted.value[key]
+  }
   for (const key of Object.keys(profileFields.value)) {
     if (values.value[key]!==profileFields.value[key].value) delete profileFields.value[key]
   }
@@ -151,8 +186,15 @@ function changed() {
   problem.value = ''
 }
 
+function assistantContext() {
+  const selection=intake.value
+  return selection ? JSON.stringify([selection.caseId,selection.noticeText,selection.requirements]) : ''
+}
+
 function rememberDraft(key: string) {
   drafts.set(key,{values:{...values.value},photo:photo.value,name:nameOverride.value,
+    assisted:{...assisted.value},assistantRules:{...assistantRules.value},
+    assistantContext:assistantContext(),
     profileFields:{...profileFields.value},awardUses:awardUses.value,acceptedReason:acceptedReason.value})
 }
 
@@ -167,6 +209,12 @@ function select(next: Scenario, saveCurrent = true, draftKey = next.id) {
   scenario.value = next
   const draft = drafts.get(draftKey)
   values.value = draft ? {...draft.values} : intake.value?.genericMapping ? {} : resolveDemoProfile(next,profile.value)
+  const contextMatches=draft?.assistantContext===assistantContext()
+  if (!contextMatches) for (const [id,item] of Object.entries(draft?.assisted || {})) {
+    if (values.value[id]===item.value) delete values.value[id]
+  }
+  assisted.value = contextMatches ? {...draft?.assisted} : {}
+  assistantRules.value = contextMatches ? {...draft?.assistantRules} : {}
   profileFields.value = {...draft?.profileFields}
   awardUses.value = draft?.awardUses || []
   photo.value = draft?.photo || ''
@@ -192,8 +240,11 @@ async function switchOwner(next: FormProfileOwner) {
   ready.value = false
   saving.value = false
   clearDrafts()
+  draftRequest++
+  draftBusy.value = false
   savedDrafts.value = []
-  keepReason.value = false
+  priorDraftKey.value = ''
+  carriedFields.value = []
   draftConflict.value = false
   draftError.value = ''
   draftMessage.value = ''
@@ -216,120 +267,138 @@ async function switchOwner(next: FormProfileOwner) {
     if (loadVersion===version) ready.value = true
   }
 }
-onMounted(()=>void switchOwner(owner.value))
+onMounted(()=>{
+  void switchOwner(owner.value)
+  if (props.fromNotice) stopDraftRevocations = observeDraftSessionRevocation((revokedOwner,epoch)=>{
+    if (account.user?.id!==revokedOwner || account.formDraftEpoch===null || account.formDraftEpoch>=epoch) return
+    account.formDraftEpoch = null
+    resetRevokedDraftPage()
+    draftError.value = new DraftSessionExpired().message
+  })
+})
 
 function invalidateIntake() {
   if (intake.value) rememberDraft(intake.value.draftKey ?? 'notice:'+intake.value.id)
   intake.value = undefined
   preview.value = false
   draftMessage.value = ''
+  draftRequest++
+  draftBusy.value = false
   changed()
 }
 
-function acceptIntake(selection: NoticeSelection) {
+function resetRevokedDraftPage() {
+  invalidateIntake()
+  intakeKey.value++
+  void switchOwner('local:notice')
+}
+
+async function acceptIntake(selection: NoticeSelection) {
   if (intake.value) invalidateIntake()
-  loadSavedDrafts()
+  const batch = props.savedBatchId
+  const key = selection.draftKey ?? 'notice:'+selection.id
+  if (batch && selection.draftKey) {
+    const reading = runDraftAction(session=>readFormDrafts(session,batch))
+    const request = draftRequest
+    const records = await reading
+    if (!mounted || request!==draftRequest) return
+    savedDrafts.value = records ?? []
+  }
   intake.value = selection
   priorDraftKey.value = ''
   carriedFields.value = []
-  const key = selection.draftKey ?? 'notice:'+selection.id
   const saved = savedDrafts.value.find(item=>item.key===key && item.scenarioId===selection.scenario.id)
   if (!draftRevisions.has(key)) draftRevisions.set(key,saved?.revision ?? 0)
-  keepReason.value = Boolean(saved?.reason)
-  draftConflict.value = false
   const restored = saved && !drafts.has(key)
-  if (restored) drafts.set(key,{
-    values:{...saved.values,...(saved.reason ? {reason:saved.reason.value} : {})},
-    acceptedReason:saved.reason?.accepted,photo:'',name:'',
-  })
+  if (restored) drafts.set(key,{values:allowedValues(selection.scenario,saved.values),photo:'',name:''})
   select(selection.scenario,false,key)
-  if (restored) {
-    if (saved.reason && !completion.value.includes('reason')) completion.value.push('reason')
-    message.value = '已恢复此原件版本保存的草稿。请补齐本次资料并重新确认导出。'
-  }
+  if (restored) message.value = '已恢复此原件版本保存的草稿。请补齐本次资料并重新确认导出。'
 }
 
-function loadSavedDrafts(): boolean {
-  const {savedBatchId} = props
-  const ownerId = account.user?.id
-  if (!savedBatchId || !ownerId) return false
-  draftError.value = ''
-  try {
-    savedDrafts.value = readFormDrafts(ownerId,savedBatchId)
-    return true
-  } catch (error) {
-    savedDrafts.value = []
-    draftError.value = error instanceof Error ? error.message : '浏览器草稿无法读取。'
-    return false
+async function runDraftAction<T>(action:(session:DraftSession)=>Promise<T>): Promise<T | undefined> {
+  const owner = account.user?.id
+  const epoch = account.formDraftEpoch
+  if (!owner || epoch===null) {
+    draftError.value = '本机草稿当前不可用。请检查浏览器存储后重新登录。'
+    return
   }
-}
-
-function saveDraftProgress() {
-  const {savedBatchId} = props
-  const ownerId = account.user?.id
-  const key = intake.value?.draftKey
-  if (!savedBatchId || !ownerId || !key || exporting.value) return
+  const request = ++draftRequest
+  const current = ()=>mounted && draftRequest===request && account.user?.id===owner
+  draftBusy.value = true
   draftError.value = ''
   draftMessage.value = ''
   draftConflict.value = false
   try {
-    const manualValues = Object.fromEntries(Object.entries(values.value)
-      .filter(([id])=>!profileFields.value[id] && !awardSources.value[id]))
-    const reason = keepReason.value && values.value.reason?.trim()
-      ? {value:values.value.reason,accepted:acceptedReason.value} : undefined
-    const saved = saveFormDraft(ownerId,savedBatchId,key,scenario.value,manualValues,draftRevisions.get(key) ?? 0,{reason})
-    draftRevisions.set(key,saved.revision)
-    savedDrafts.value = [...savedDrafts.value.filter(item=>item.key!==key),saved]
-    draftMessage.value = '已保存当前原件的草稿字段。'
+    const result = await action({owner,epoch})
+    if (current() && account.formDraftEpoch===epoch) return result
   } catch (error) {
+    if (!current()) return
     draftConflict.value = error instanceof DraftRevisionConflict
-    draftError.value = error instanceof Error ? error.message : '浏览器未能保存草稿。'
+    if (error instanceof DraftSessionExpired) {
+      account.formDraftEpoch = null
+      resetRevokedDraftPage()
+    }
+    draftError.value = error instanceof Error ? error.message : '本机草稿无法操作，当前填写内容仍在。'
+  } finally {
+    if (current()) draftBusy.value = false
   }
 }
 
-function reopenSavedProgress() {
+async function saveDraftProgress() {
+  const batch = props.savedBatchId
   const key = intake.value?.draftKey
-  if (!key || exporting.value || !loadSavedDrafts()) return
-  const saved = savedDrafts.value.find(item=>item.key===key && item.scenarioId===scenario.value.id)
-  if (saved && !window.confirm('读取已保存的版本？本页对应的手填字段及已保存理由会被替换。')) return
+  if (!batch || !key || exporting.value || draftBusy.value) return
+  const eligible = new Set(draftFields.value.map(field=>field.id))
+  const manualValues = Object.fromEntries(Object.entries(values.value).filter(([id])=>eligible.has(id))
+    .filter(([id])=>!profileFields.value[id] && !awardSources.value[id] && !assisted.value[id]))
+  const result = await runDraftAction(session=>
+    saveFormDraft(session,batch,key,scenario.value.id,manualValues,draftRevisions.get(key) ?? 0))
+  if (!result) return
+  draftRevisions.set(key,result.saved.revision)
+  savedDrafts.value = result.drafts
+  draftMessage.value = intake.value?.genericMapping && !draftFields.value.length
+    ? '已保存当前原件的填写位置。' : '已保存当前原件的草稿字段。'
+}
+
+async function reopenSavedProgress() {
+  const batch = props.savedBatchId
+  const key = intake.value?.draftKey
+  if (!batch || !key || exporting.value || draftBusy.value) return
+  const records = await runDraftAction(session=>readFormDrafts(session,batch))
+  if (!records) return
+  savedDrafts.value = records
+  const saved = records.find(item=>item.key===key && item.scenarioId===scenario.value.id)
+  if (saved && !window.confirm('读取已保存的版本？本页对应的手填字段会被替换。')) {
+    draftConflict.value = true
+    return
+  }
   draftRevisions.set(key,saved?.revision ?? 0)
-  draftConflict.value = false
   if (saved) {
     for (const {id} of recoverableFields(scenario.value)) {
-      if (saved.values[id]!==undefined) values.value[id] = saved.values[id]
-      else if (!profileFields.value[id]) delete values.value[id]
+      if (saved.values[id]!==undefined) {
+        values.value[id] = saved.values[id]
+        delete profileFields.value[id]
+      } else if (!profileFields.value[id]) delete values.value[id]
     }
-    if (saved.reason) {
-      values.value.reason = saved.reason.value
-      acceptedReason.value = saved.reason.accepted
-      if (!completion.value.includes('reason')) completion.value.push('reason')
-    }
-    keepReason.value = Boolean(saved.reason)
-    reasonEditorKey.value++
     changed()
     rememberDraft(key)
   }
   draftMessage.value = saved ? '已读取保存的版本，请重新核对。' : '此原件暂无保存记录，当前输入仍在。'
 }
 
-function clearDraftProgress() {
-  const {savedBatchId} = props
-  const ownerId = account.user?.id
-  if (!savedBatchId || !ownerId || exporting.value ||
-      !window.confirm('清除本批次在此标签页保存的草稿？当前填写内容会留在页面。')) return
-  try {
-    clearFormDrafts(ownerId,savedBatchId)
-    draftRevisions.clear()
-    keepReason.value = false
-    draftConflict.value = false
-    savedDrafts.value = []
-    draftError.value = ''
-    draftMessage.value = '本批次保存的草稿已清除。'
-  } catch {
-    draftError.value = '浏览器未能清除保存的草稿。'
-  }
+async function clearDraftProgress() {
+  const batch = props.savedBatchId
+  if (!batch || exporting.value || draftBusy.value ||
+      !window.confirm('清除本批次在此设备保存的草稿？当前填写内容会留在页面。')) return
+  const cleared = await runDraftAction(async session=>{
+    await clearFormDrafts(session,batch)
+    return true
+  })
+  if (!cleared) return
+  draftRevisions.clear()
+  savedDrafts.value = []
+  draftMessage.value = '本批次保存的草稿已清除。'
 }
-
 function carryPreviousFields() {
   const allowed = new Set(comparableFields.value.filter(field=>!priorProfileFields.value[field.id]).map(field=>field.id))
   for (const id of carriedFields.value) if (allowed.has(id)) values.value[id]=priorValues.value[id]
@@ -349,6 +418,29 @@ function fillFromAccountProfile(candidates: ProfileCandidate[]) {
   completion.value = [...new Set([...completion.value,...applied.map(item=>item.id)])]
   changed()
   message.value = '已从当前账户的本机画像带入 '+applied.map(item=>item.label).join('、')+'。请核对本次填写值。'
+}
+
+function useAssistantRequirement(id:string,plan:Plan,refs:Source[]) {
+  if (!intake.value?.genericMapping || exporting.value || saving.value) return
+  assistantRules.value[id]={plan,refs}
+  if (!completion.value.includes(id)) completion.value.push(id)
+  changed()
+}
+
+function applyAssistant(entries:Approved[]) {
+  const mapping=intake.value?.genericMapping
+  if (!mapping || exporting.value || saving.value) return
+  const writable=new Set(mappedFields(mapping).filter(item=>item.slot && !item.field.sensitive).map(item=>item.field.id))
+  for (const entry of entries) {
+    const field=scenarioFields(scenario.value).find(item=>item.id===entry.fieldId)
+    if (!field || !writable.has(field.id) || checkAssistantValue(field,entry.plan,entry.value)) continue
+    values.value[field.id]=entry.value
+    assisted.value[field.id]=entry
+    assistantRules.value[field.id]={plan:entry.plan,refs:entry.references}
+    delete profileFields.value[field.id]
+    if (!completion.value.includes(field.id)) completion.value.push(field.id)
+  }
+  if (entries.length) changed()
 }
 
 function clearProfileFields() {
@@ -602,6 +694,26 @@ async function deliver(destination:'download'|'vault') {
       await selection.verifyExport()
       if (!stillConfirmed()) return
     }
+    if (Object.keys(assistantRules.value).length || Object.keys(assisted.value).length) {
+      const rows=selection?.genericMapping ? mappedFields(selection.genericMapping) : []
+      const usesCurrentValue=Object.values(assisted.value).flatMap(item=>item.references)
+        .filter(source=>source.id.startsWith('filled:f'))
+      if (usesCurrentValue.some(source=>{
+        const field=rows[Number(source.id.slice('filled:f'.length))]?.field
+        return !field || values.value[field.id]?.trim().slice(0,2000)!==source.text
+      })) throw Error('智能填写引用了已改动的字段。请核对并重新生成相关候选。')
+      await selection?.verifyAssistantContext?.()
+      if (!stillConfirmed()) return
+      const referenced=Object.values(assisted.value).flatMap(item=>item.references)
+        .filter(source=>source.kind==='profile' || source.kind==='experience')
+      if (referenced.length && accountId) {
+        const fresh=await accountFacts(accountId,selection?.caseId || '')
+        if (!stillConfirmed()) return
+        if (referenced.some(source=>!fresh.some(item=>item.id===source.id && item.text===source.text))) {
+          throw Error('智能填写使用的画像或经历已变化。请重新生成，或核对后手工修改该项。')
+        }
+      }
+    }
     if ((sources.length || awards.length || reasonAwardsUsed.length) && accountId) {
       const [workspace,entries] = await Promise.all([
         sources.length ? loadWorkspace(accountId) : undefined,
@@ -681,7 +793,7 @@ function displayed(value: string, sensitive?: boolean) {
 
     <template v-else>
       <SavedNoticeIntake v-if="savedBatchId" :key="'saved:'+intakeKey" :batch-id="savedBatchId"
-        :busy="!ready || saving || exporting" :progress="attachmentProgress" @invalidate="invalidateIntake" @accept="acceptIntake"/>
+        :busy="!ready || saving || exporting || draftBusy" :progress="attachmentProgress" @invalidate="invalidateIntake" @accept="acceptIntake"/>
       <NoticeIntake v-else-if="fromNotice" :key="intakeKey" :busy="!ready || saving" :progress="attachmentProgress" @invalidate="invalidateIntake" @accept="acceptIntake"/>
       <details v-if="fromNotice && persistAllowed" class="panel">
         <summary>此浏览器的本机资料</summary>
@@ -703,6 +815,7 @@ function displayed(value: string, sensitive?: boolean) {
         </button>
       </nav>
 
+      <p v-if="savedBatchId && !intake?.draftKey && draftError" role="alert">{{ draftError }}</p>
       <template v-if="!fromNotice || intake">
       <section class="panel" aria-label="模板来源">
         <h2>{{ scenario.title }}</h2>
@@ -712,7 +825,7 @@ function displayed(value: string, sensitive?: boolean) {
         <p v-if="intake">已选原件：{{ intake.attachment }}。</p>
         <p v-if="intake?.exportBlocked" class="warning">{{ intake.exportBlocked }}</p>
         <p v-if="fromNotice && !persistAllowed">本次补录按当前文件管理。</p>
-        <p v-if="intake?.genericMapping">此原表的填写值仅保留在当前页面，需逐项核对未识别区和人工办理项。</p>
+        <p v-if="intake?.genericMapping">请核对未识别区域及人工办理项。</p>
         <details v-if="intake?.genericMapping?.form.manual.length">
           <summary>查看原表保留区域</summary>
           <ul><li v-for="(item,index) in intake.genericMapping.form.manual" :key="index">{{ item.where }} · {{ item.text }}</li></ul>
@@ -725,18 +838,16 @@ function displayed(value: string, sensitive?: boolean) {
 
       <section v-if="savedBatchId && intake?.draftKey" class="panel" aria-label="原件草稿">
         <h2>保存原件草稿</h2>
-        <p>可在此标签页刷新后，由同一账号重新登录续填。主动退出时清除保存记录。</p>
-        <p>可保存的手填字段 · {{ draftFieldLabels.join('、') }}。画像值可在续填时重新核对带入，其他内容请在本次核对填写。</p>
-        <template v-if="reasonLabel">
-          <label class="toggle"><input v-model="keepReason" type="checkbox" :disabled="exporting">
-            同时保存「{{ reasonLabel }}」
-          </label>
-          <p>勾选后，点保存会在此标签页保留理由正文、采用的起草稿和所引用的奖项。请留意其中的个人信息。</p>
-        </template>
+        <p>主动保存后保留 {{ draftRetentionDays }} 天。同一账号可在此设备重新登录续填。主动退出会清除此账号在此设备的全部草稿。</p>
+        <p v-if="draftFields.length">可保存的手填字段 · {{ draftFields.map(field=>field.label).join('、') }}。续填时可重新带入画像。证件号、联系方式、理由、照片和导出确认仅用于当前填写。</p>
+        <p v-else-if="intake.genericMapping">可保存已核对的填写分区和位置。</p>
+        <p v-else>这份表暂无可保存的字段。</p>
+        <p v-if="intake.genericMapping">模型候选、问答和资料引用在本次页面内使用。续填时可重新选择资料分析。</p>
+        <p v-if="draftExpiryLabel">当前草稿保存至 {{ draftExpiryLabel }}。</p>
         <div class="actions">
-          <button type="button" :disabled="exporting" @click="saveDraftProgress">保存当前草稿</button>
-          <button v-if="draftConflict" type="button" :disabled="exporting" @click="reopenSavedProgress">读取已保存的版本</button>
-          <button v-if="savedDrafts.length || draftError" type="button" :disabled="exporting" @click="clearDraftProgress">清除本批次保存的草稿</button>
+          <button type="button" :disabled="exporting || draftBusy || account.formDraftEpoch===null || (!draftFields.length && !intake.genericMapping)" @click="saveDraftProgress">保存当前草稿</button>
+          <button v-if="draftConflict" type="button" :disabled="exporting || draftBusy" @click="reopenSavedProgress">读取已保存的版本</button>
+          <button v-if="savedDrafts.length" type="button" :disabled="exporting || draftBusy" @click="clearDraftProgress">清除本批次保存的草稿</button>
         </div>
         <p v-if="draftMessage" role="status">{{ draftMessage }}</p>
         <p v-if="draftError" role="alert">{{ draftError }}</p>
@@ -784,7 +895,10 @@ function displayed(value: string, sensitive?: boolean) {
         <div class="actions">
           <button type="button" @click="showAll=!showAll">{{ showAll ? '只显示补录字段' : '显示并编辑整张表单' }}</button>
         </div>
-        <AccountProfileFill v-if="savedBatchId && intake && !intake.genericMapping && account.signedIn" :key="intake.id"
+        <SmartFormFill v-if="intake?.genericMapping" :key="String(intake.id)+':'+(account.user?.id || '')"
+          :owner="account.user?.id || ''" :intake="intake" :values="values" :disabled="saving || exporting"
+          @apply="applyAssistant" @requirement="useAssistantRequirement"/>
+        <AccountProfileFill v-if="intake && (savedBatchId || intake.genericMapping) && account.signedIn" :key="intake.id"
           :scenario="scenario" :case-id="intake.caseId" :values="values" :disabled="saving || exporting"
           @apply="fillFromAccountProfile"/>
         <button v-if="Object.keys(profileFields).length" type="button" :disabled="exporting" @click="clearProfileFields">
@@ -806,8 +920,30 @@ function displayed(value: string, sensitive?: boolean) {
               <textarea v-else-if="field.type==='long'" :id="field.id" v-model="values[field.id]" rows="4" :aria-invalid="Boolean(review.errors[field.id])" @input="changed"></textarea>
               <input v-else :id="field.id" v-model="values[field.id]" :type="field.type==='date'?'date':field.sensitive&&!reveal?'password':'text'"
                 :inputmode="field.type==='number'?'numeric':undefined" :aria-invalid="Boolean(review.errors[field.id])" autocomplete="off" @input="changed">
+              <small v-if="field.type==='long' && (field.min!==undefined || field.max!==undefined)">
+                已填 {{ formTextLength(values[field.id] || '') }} 字（不计空格和换行）
+                <template v-if="field.min!==undefined"> · 至少 {{ field.min }} 字</template>
+                <template v-if="field.max!==undefined"> · 最多 {{ field.max }} 字</template>
+              </small>
               <small v-if="field.hint">{{ field.hint }}</small>
               <small v-if="review.errors[field.id]" class="warning">{{ review.errors[field.id] }}</small>
+              <details v-if="assistantRules[field.id]">
+                <summary>查看已采用的字段要求</summary>
+                <ul>
+                  <li v-for="(cite,index) in assistantRules[field.id].plan.requirements" :key="index">
+                    {{ assistantRules[field.id].refs.find(source=>source.id===cite.source_id)?.locator }} · {{ cite.quote }}
+                  </li>
+                </ul>
+                <button type="button" @click="delete assistantRules[field.id]; changed()">撤销采用的要求</button>
+              </details>
+              <details v-if="assisted[field.id]">
+                <summary>{{ assisted[field.id].plan.strategy==='derive' ? '程序计算' : '智能填写' }} · 查看候选依据</summary>
+                <ul>
+                  <li v-for="(cite,index) in [...assisted[field.id].plan.facts,...(assisted[field.id].plan.calculation?.operands || [])]" :key="index">
+                    {{ assisted[field.id].references.find(source=>source.id===cite.source_id)?.locator }} · {{ cite.quote }}
+                  </li>
+                </ul>
+              </details>
               <details v-if="profileFields[field.id]">
                 <summary>已从个人画像带入</summary>
                 <small v-for="source in profileFields[field.id].refs" :key="source.id">{{ source.quote }} · {{ source.id }}<br></small>
@@ -827,7 +963,7 @@ function displayed(value: string, sensitive?: boolean) {
                 <button v-if="acceptedReason.awards.length && values.reason!==acceptedReason.text" type="button"
                   :disabled="exporting" @click="confirmManualReason">确认手写理由的事实并解除档案引用</button>
               </template>
-              <small>{{ intake?.draftKey && profileKey(scenario,field) ? '可随原件草稿保存' : persistAllowed && profileKey(scenario,field) ? '保存补录后可在适用场景复用' : '仅用于本次表单' }}</small>
+              <small>{{ intake?.draftKey && draftFields.includes(field) ? '可随原件草稿保存' : persistAllowed && profileKey(scenario,field) ? '保存补录后可在适用场景复用' : '仅用于本次表单' }}</small>
             </div>
           </div>
         </fieldset>
