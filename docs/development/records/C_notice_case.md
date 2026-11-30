@@ -808,6 +808,47 @@ Windows，Node／现有 Vitest、Vue 与 Edge。实际执行：
 
 提交授权补记：用户随后明确要求“提交并推送”。本次仅提交课程页面、草稿保护模块及其 8 项测试、浏览器回归脚本、课程 README 和本记录，共 6 个文件，沿 `fix/CM-002-unsaved-course-edits` 推送。原 RF-014 文档工作区和 `RuleFlow` 任务表改动均排除；提供 PR DES，不创建或合并 PR。前述未提交状态为开发阶段快照，最终 commit 与推送状态以 Git 回执为准。提交前复核实际 diff，业务代码未再修改，沿用本节已记录的 316 项前端测试、构建和浏览器结果，未重复执行产品测试。
 
+### 2026-11-30 续：课程资料只读消费接入切片
+
+#### 1. 任务信息
+
+C；用户要求“开始推进”CM 真实业务接入。本轮基线为 fetch 后 `origin/main` `ea07cb6`，独立工作区 `RuleFlow-CM002-material-query`，分支 `feat/CM-002-material-query-consumer`。状态：C 侧可注入客户端的只读消费与界面已实现、自测通过；生产默认客户端和真实后端链未接，CM-002/004 整卡未完成。未提交、推送、创建 PR 或合并，原工作区未提交修改保留。
+
+#### 2. 技术实现
+
+新增 `mobile/src/features/courses/courseMaterialReadState.ts`、`CourseMaterialReadPanel.vue` 及同名测试文件；修改 `CoursePreview.vue` 资料分区，新增可选 `materialReader` 页面内部依赖。只消费 B 分支 `feat/CM-004-course-materials-core` / `68b098a` 的 list/search 形状；按稳定课程 ID 读取，区分未查询、读取中、空列表、失败与重试，显示资料／索引失效状态。上下文变化同步清空结果并使旧异步请求失效；检索输入变化也清除旧命中，无权资料不保留私有标题／正文。新增 `scripts/test-course-material-reader-browser.cjs`，更新课程 README。没有默认样例客户端，没有业务写入、公共 HTTP／DTO／数据库／迁移／公共 AI／Android 或 B/D 模块改动；未新增项目依赖。
+
+#### 3. 设计与关键决策
+
+B 的课程资料服务尚未接正式认证路由／迁移，不能调用全库搜索后过滤来声称课程授权已落实。因此本切片完成 C 拥有的读取／交互适配，保持现有主应用“未接入”事实；B 客户端可按结构注入，正式装配仍待公共方案确认。页面 owner 仅为消费上下文，认证和课程／Document 版本核验归服务端。Workspace revision 只用于本机失效，不冒充 B 的 scope_revision。前端额外拒绝不在已核验课程列表中的命中，不能代替后端授权；来源文字仅待核对，未构造正式 EvidenceRef。
+
+#### 4. 遇到的问题及解决
+
+沙箱创建依赖 junction 拒绝，正常权限创建后新增测试通过；复用的旧依赖缺少 main 已声明的 local-notifications、cfb、pdf-lib、pdfjs-dist、tesseract.js，初次生产构建失败。核验并移除本任务 junction，保持原依赖目录，按现有锁文件执行 `npm.cmd --prefix mobile ci --ignore-scripts --no-audit --no-fund`，安装239个包，未改清单／lockfile，最终构建通过。浏览器首次因沙箱 Edge 启动失败，随后正常权限 Edge 无法读取沙箱 Vite，首屏超时；将服务与浏览器放在同一本机权限环境后验证通过。Vite HMR WebSocket 仍被浏览器本机网络策略阻止，但测试 HTTP 模块加载和页面交互正常；未修改浏览器安全设置。
+
+#### 5. 测试与验证
+
+Windows，既有 Node、Vitest、Vue、bundled Playwright 和 Edge。实际执行：
+
+- `npm.cmd --prefix mobile test -- src/features/courses/courseMaterialReadState.test.ts src/features/courses/CourseMaterialReadPanel.test.ts`：**2 文件21项通过**，其中状态测试18项、组件文本测试3项。
+- 完整依赖安装后 `npm.cmd --prefix mobile test -- src/features/courses src/services/clientWorkspace.test.ts src/services/timetable.test.ts`：**10 文件85项通过**。覆盖课程档案／保存／草稿保护／备份预览／混合样例及本切片，不是全项目前端测试。
+- `npm.cmd --prefix mobile run build`：vue-tsc 和 Web 生产构建通过，515 modules；有既有 Vite CJS 和大 chunk 提示。
+- `node scripts/test-course-material-reader-browser.cjs`（`COURSE_TEST_BASE=http://127.0.0.1:5187`，`PLAYWRIGHT_MODULE` 指向本机 bundled Playwright）：**通过**。真实 Vue 组件＋合成注入客户端，检查列表／检索、无权内容隐藏、空结果、失败／重试、账号切换迟到响应、课程记录失效及320/390/1280px无横向溢出；无 pageerror。已查看390px截图。
+- 同一服务运行 `node scripts/test-course-draft-browser.cjs .runtime/course-material-reader/draft-regression`：**通过**；真实 IndexedDB 合成课程新增／保存／刷新、未保存输入保护、版本冲突保留与重读、路由离开保护、账号切换及独立样例窄屏回归。
+- `node scripts/check-demo.mjs`：8份样例副本一致。`scripts/check-docs.py`：274个本地链接／图片目标通过，未查外链。`git diff --check`、新增文件逐一 `git diff --no-index --check` 和浏览器脚本 `node --check`：通过。
+
+以上没有真实课程资料 HTTP、服务端认证／迁移、真实模型、完整后端或 Android 验收，不沿用 B 的领域服务测试计作本轮通过。
+
+#### 6. 运行证据
+
+实际源码、测试和浏览器脚本，以及本次 Codex 会话命令回执；本机截图 `.runtime/course-material-reader/materials-390.png`、`draft-regression/courses-mobile.png`、`draft-regression/courses-desktop.png` 已生成，均为合成数据且未提交。基线 `ea07cb6`，无本轮 commit／PR／APK。原始 Codex 会话分享链接或导出待用户保留。
+
+#### 7. 未完成与限制
+
+主应用尚无 materialReader 装配，默认不会访问真实资料，不能宣称真实查询已上线。需要 B／A 确认认证客户端、课程登记及 list/search URL、scope_revision／Document 版本反馈、正式迁移和合入顺序；后续回到同一组件完成真实账号联调。当前只读 surface 不含关联、解绑、停用、恢复或回执写入，未替代 B 的完整客户端；不代写 D 的 Task／时间能力。CM-003确认写入、CM-006、CM-007正式执行仍按各自契约接入；本轮未修改其决策状态。
+
+提交授权补记（2026-11-30）：用户明确要求“提交并推送”。本次仅提交上述课程页接入、只读组件／状态模块及其21项测试、浏览器脚本、课程README和本人记录共8个文件，推送 `feat/CM-002-material-query-consumer`。提交前复核差异，生产代码未再修改，沿用本节85项相关回归、Web构建、浏览器和静态检查结果；最终提交号及推送状态以Git回执为准。提供PR DES，不创建或合并PR；真实HTTP客户端／迁移／账号联调继续待接。
+
 ## 当前进度与下一工作入口（2026-11-10 历史快照）
 
 本节只索引下方原任务记录，不新建平行验收结论。当时安排为：**暂停 CM 开发，先完成 C 的近期 RF 工作**；后续已恢复 CM 页面开发，最新进展见上方 CM-002 的 11-12 补记。团队任务编号、分工、检查点及验收标准保持原约定。

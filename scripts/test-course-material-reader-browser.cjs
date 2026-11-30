@@ -1,0 +1,73 @@
+// Local consumer integration only: synthetic injected client, no backend/API claim.
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const {mkdir} = require('node:fs/promises');
+const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const base = process.env.COURSE_TEST_BASE || 'http://127.0.0.1:5187';
+assert.equal(new URL(base).hostname, '127.0.0.1');
+const output = path.resolve(process.argv[2] || '.runtime/course-material-reader');
+
+const fixture = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font:16px sans-serif;margin:16px}button{padding:10px}*{box-sizing:border-box}</style><div id="app"></div><script type="module">
+import {createApp,h,reactive} from '/node_modules/.vite/deps/vue.js';
+import Panel from '/src/features/courses/CourseMaterialReadPanel.vue';
+const context=reactive({ownerId:'owner-one',courseId:'fall',revision:1,enabled:true,unavailable:false});
+const calls=[];let mode='ready';let release;
+const data=()=>[{documentId:'shared',title:'合成课程资料',status:'valid'},
+  {documentId:'denied',title:'PRIVATE TITLE',excerpt:'PRIVATE BODY',status:'unauthorized'},
+  {documentId:'changed',title:'已改版资料',status:'document_changed'}];
+const client={async list(owner,course){calls.push(['list',owner,course]);if(mode==='failure')throw Error('PRIVATE ERROR');return data();},
+ async search(owner,course,query){calls.push(['search',owner,course,query]);if(mode==='pending')return new Promise(resolve=>release=resolve);
+ return mode==='empty'?[]:[{documentId:'shared',title:'合成检索命中',status:'valid',excerpt:'合成评分文字',evidence:'合成讲义第2行'}];}};
+window.materialCheck={context,calls,setMode(value){mode=value},release(){release?.([{documentId:'shared',title:'OLD ACCOUNT',status:'valid'}])}};
+createApp({render:()=>h(Panel,{...context,reader:client})}).mount('#app');
+</script></html>`;
+
+(async()=>{
+  await mkdir(output,{recursive:true});
+  const browser=await chromium.launch({channel:'msedge',headless:true});
+  try {
+    const page=await browser.newPage({viewport:{width:390,height:844}}),errors=[];
+    page.on('pageerror',e=>{errors.push(e.message);console.error('PAGE ERROR:',e.message)});
+    page.on('response',response=>{if(response.status()>=400)console.error('HTTP:',response.status(),response.url())});
+    page.on('console',message=>{if(message.type()==='error')console.error('CONSOLE:',message.text())});
+    await page.route('**/__course-material-reader',route=>route.fulfill({contentType:'text/html',body:fixture}));
+    await page.goto(base+'/__course-material-reader');
+    try {await page.getByText('合成课程资料',{exact:true}).waitFor({timeout:10000})}
+    catch(error){console.error('BODY:',await page.locator('body').innerText());console.error('CALLS:',await page.evaluate(()=>window.materialCheck?.calls));throw error}
+    assert.ok(!(await page.locator('body').innerText()).includes('PRIVATE'));
+    await page.getByLabel('在本课程资料中检索').fill('评分');
+    await page.getByRole('button',{name:'检索',exact:true}).click();
+    await page.getByText('合成检索命中',{exact:true}).waitFor();
+    await page.getByText('来源文字（正式依据待核对）：合成讲义第2行',{exact:true}).waitFor();
+    for(const width of [320,390,1280]){
+      await page.setViewportSize({width,height:844});
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+    }
+    await page.setViewportSize({width:390,height:844});
+    await page.screenshot({path:path.join(output,'materials-390.png'),fullPage:true});
+    await page.evaluate(()=>window.materialCheck.setMode('empty'));
+    await page.getByRole('button',{name:'检索',exact:true}).click();
+    await page.getByText('本次检索无匹配结果，不能据此判断没有相关要求。',{exact:true}).waitFor();
+    await page.evaluate(()=>window.materialCheck.setMode('pending'));
+    await page.getByRole('button',{name:'检索',exact:true}).click();
+    await page.getByText('正在检索…',{exact:true}).waitFor();
+    await page.evaluate(()=>{window.materialCheck.context.ownerId='owner-two';});
+    await page.getByText('合成课程资料',{exact:true}).waitFor();
+    await page.evaluate(()=>window.materialCheck.release());
+    assert.ok(!(await page.locator('body').innerText()).includes('OLD ACCOUNT'));
+    assert.equal(await page.getByLabel('在本课程资料中检索').inputValue(),'');
+    await page.evaluate(()=>{window.materialCheck.context.unavailable=true});
+    await page.getByText('课程记录已变化或正在读取，请先核对最新课程记录。',{exact:true}).waitFor();
+    assert.equal(await page.getByText('合成课程资料',{exact:true}).count(),0);
+    await page.evaluate(()=>{window.materialCheck.setMode('failure');window.materialCheck.context.unavailable=false});
+    await page.getByRole('alert').waitFor();
+    assert.ok(!(await page.locator('body').innerText()).includes('PRIVATE ERROR'));
+    await page.evaluate(()=>window.materialCheck.setMode('ready'));
+    await page.getByRole('button',{name:'刷新资料',exact:true}).click();
+    await page.getByText('合成课程资料',{exact:true}).waitFor();
+    await page.evaluate(()=>{window.materialCheck.context.ownerId='offline'});
+    await page.getByText('登录并接入课程资料服务后可查询；当前未查询资料。',{exact:true}).waitFor();
+    assert.deepEqual(errors,[]);
+    console.log('PASS: list/search, denied content, empty/error/retry, account/stale isolation, 320/390/1280px; synthetic client only');
+  } finally {await browser.close()}
+})().catch(error=>{console.error(error);process.exitCode=1});
