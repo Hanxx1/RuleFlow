@@ -8,6 +8,9 @@ vi.mock('../../stores/account',()=>({useAccountStore:()=>account}));
 vi.mock('../cases/store',()=>({useCasesStore:()=>({})}));
 vi.mock('../../core/http',()=>({api:vi.fn(),ApiError:Error}));
 
+import {updateSegmentReminder} from '../../core/native/reminders';
+vi.mock('../../core/native/reminders',()=>({androidReminders:true,isReminderEnabled:vi.fn(),saveReminder:vi.fn(),updateSegmentReminder:vi.fn()}));
+
 const task={id:'task',status:'todo'};
 function segments(){
   return ['a','b','c'].map(id=>({id,task_id:task.id,completed:false}));
@@ -43,6 +46,7 @@ it('completes and reopens only the chosen segment, including after a fresh list 
       expect(task.status).toBe('todo');
     }
     expect(writes).toEqual([true,false]);
+    expect(vi.mocked(updateSegmentReminder).mock.calls).toEqual([['owner','b',true],['owner','b',false]]);
   }finally{scope.stop()}
 });
 
@@ -63,8 +67,11 @@ it('ignores duplicate taps, keeps the old value on error, and permits retry',asy
     await pending;
     expect(page.items.value).toEqual(segments());
     expect(page.error.value).toContain('连接失败');
+    expect(updateSegmentReminder).not.toHaveBeenCalled();
+    vi.mocked(updateSegmentReminder).mockResolvedValue('本机提醒同步失败');
     await page.toggleCompletion(target);
     expect(target.completed).toBe(true);
+    expect(page.message.value).toContain('本机提醒同步失败');
     expect(page.error.value).toBe('');
   }finally{scope.stop()}
 });
@@ -80,6 +87,7 @@ it('discards a late completion response after the account changes',async()=>{
     await page.load();
     finish({id:'b',completed:true});
     await pending;
+    expect(updateSegmentReminder).not.toHaveBeenCalled();
     expect(page.items.value).toEqual(segments());
   }finally{scope.stop()}
 });
