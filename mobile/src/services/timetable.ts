@@ -8,15 +8,27 @@ export function validateCourse(c:Course){
  if(!/^block:client:[A-Za-z0-9-]+$/.test(c.evidence?.id)||!c.evidence.text?.trim()||!Array.isArray(c.cancelledDates)||c.cancelledDates.some(d=>!validDay(d)))throw Error('课表缺少有效来源');return c;
 }
 export function expandCourses(courses:Course[],from:string,to:string){
- if(!validDay(from)||!validDay(to)||from>to||(Date.parse(to)-Date.parse(from))/86400000>90)throw Error('课表展开窗口须为90天内');const result:any[]=[];
+ if(!validDay(from)||!validDay(to)||from>to||(Date.parse(to)-Date.parse(from))/86400000>90)throw Error('课表展开窗口须为90天内');
+ return courseOccurrences(courses,{from,to});
+}
+function courseOccurrences(courses:Course[],window?:{from:string;to:string}){
+ const result:any[]=[];
  for(const input of courses){const c=validateCourse(input);for(let week=c.startWeek;week<=c.endWeek;week++){
   if(c.parity==='odd'&&week%2===0||c.parity==='even'&&week%2===1)continue;
   const date=new Date(c.semesterStart+'T00:00:00Z');date.setUTCDate(date.getUTCDate()+(week-1)*7+c.weekday-1);const day=date.toISOString().slice(0,10);
-  if(day<c.semesterStart||day>c.semesterEnd||day<from||day>to||c.cancelledDates.includes(day))continue;
+  if(day<c.semesterStart||day>c.semesterEnd||(window && (day<window.from||day>window.to))||c.cancelledDates.includes(day))continue;
   result.push({id:c.id+':'+day,title:c.title,kind:'course',starts_at:day+'T'+c.startTime+':00+08:00',ends_at:day+'T'+c.endTime+':00+08:00',evidence_ids:[c.evidence.id],quote:c.evidence.text});
  }}return result.sort((a,b)=>a.starts_at.localeCompare(b.starts_at));
 }
-export function courseConflicts(courses:Course[]){if(!courses.length)return [];const from=courses.map(c=>c.semesterStart).sort()[0],to=courses.map(c=>c.semesterEnd).sort()[courses.length-1];const end=new Date(from+'T00:00:00Z');end.setUTCDate(end.getUTCDate()+90);const blocks=expandCourses(courses,from,to<end.toISOString().slice(0,10)?to:end.toISOString().slice(0,10));return blocks.filter((b,i)=>blocks.slice(0,i).some(a=>a.starts_at<b.ends_at&&b.starts_at<a.ends_at))}
+export function courseConflicts(courses:Course[]){
+ const blocks=courseOccurrences(courses);
+ let latestEnd='';
+ return blocks.filter(block=>{
+  const overlaps=block.starts_at<latestEnd;
+  if(block.ends_at>latestEnd)latestEnd=block.ends_at;
+  return overlaps;
+ });
+}
 export function parseTimetableText(text:string,semesterStart:string,semesterEnd:string){
  const result:Course[]=[],unparsed:string[]=[];for(const raw of text.split(/\r?\n/).filter(s=>s.trim())){
   const m=raw.match(/^(.{1,100}?)\s+周([一二三四五六日天])\s+(\d{2}:\d{2})\s*[-～]\s*(\d{2}:\d{2})\s+第?(\d+)[-～](\d+)周(?:\s*(单周|双周))?$/);
