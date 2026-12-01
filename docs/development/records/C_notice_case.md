@@ -521,6 +521,16 @@ B最终字段消费回核及H06双表实际联调未完成，H08依赖A组织真
 6. **运行证据** — 用户本会话的协调指令、[D 结构意见](https://github.com/Hanxx1/RuleFlow/pull/31#issuecomment-7091645977)、[#35](https://github.com/Hanxx1/RuleFlow/pull/35) 和 [C 给 D 的答复](https://github.com/Hanxx1/RuleFlow/pull/31#issuecomment-7119992978)。仅发布本次获授权的协调评论，未提交／推送本地修改，无新 APK；原始 Codex 会话分享／导出待保留。
 7. **未完成与限制** — D 回核实际 DDL、互斥约束、相互外键写入顺序和回滚；B 核引用消费；随后 A/B 审共享迁移归属、编号和合入顺序，D 回填唯一公共表。本地未切分支／更新主线，生产源码依据远端 compare 核查，无未推送工作被覆盖。
 
+### 2026-12-01 续：迁移21候选持久化独立送审
+
+1. **任务信息** — C，RF-015。用户已转达统一迁移方案和旧库实验通过，明确授权先做候选持久化、暂定21并准备PR；公共运行器由A负责，正式确认等D共享结构，公共结构由A/B确认后合入，#63保留。禁用不可达代理并在本机权限fetch后基线 `origin/main=cdccb2f`（含#71），建立独立工作区 `RuleFlow-RF015-persistence`、分支 `feat/RF-015-candidate-persistence`。状态：候选基础实现及定向自测通过，按本次授权准备提交推送和草稿PR，不合并；具体提交/PR以本节对应Git历史和本会话回执为准，RF-015整卡未验收。
+2. **技术实现** — 新增 `server/app/db_migrations/v021_candidate_storage.py`、旁置SQL及包入口，仅提供迁移payload，SQL与归档21一致，导出版本/名称/规范化SQL摘要和apply；不修改bootstrap、旧迁移或实现公共运行器。新增 `notice_candidate_storage.py`，复用内部预览，发布前/生成后/写锁内核来源及真实原件hash，一次插入完整不可变集合/候选；来源alias转稳定src引用，人工核对单独CAS保存；支持owner隔离、历史读取和过期待核对。Demo reset只补两表清理顺序。新增31项测试及 [接入说明](../C_RF015_CANDIDATE_STORAGE.md)。旧batch.case_id/result_json和正式Case/Task/Evidence不写入，原件不复制。
+3. **设计与关键决策** — 按统一方案拆21与24，不等待D实现21，也不接管D或A模块。运行器拥有写事务/台账/重复跳过，payload只逐条execute。JSON固定UTF-8/排序/紧凑/null/禁NaN；摘要覆盖全快照。保存决策包括ignore均为可修改草稿，不冒充终态回执；source_text无假行，Document使用真实行和实际字节hash。重复分析产生新版本，不声称具备RF-009的持久AI幂等。同一行多alias若会丢失引文字典，明确拒绝。仅内部入口，公开API/Provider未另行接入。
+4. **遇到的问题及解决** — 默认fetch代理不可达、沙箱绕代理DNS失败，本机权限单次fetch成功，未改全局网络配置。两次沙箱pytest停在首个测试初始化；faulthandler显示Windows asyncio socketpair/accept阻塞，均中止，改本机权限后隔离测试通过，不计作测试通过。一次测试命令误列不存在的 `test_source_snapshot.py`，收集失败且零测试；修正为实际 `test_notice_source_snapshot.py` 后运行通过。核对中补失败来源门禁与同一行多alias拒绝，无放宽断言或跳过失败。
+5. **测试与验证** — Windows、复用 `../RuleFlow/.runtime/c-venv/Scripts/python.exe`（Python3.12.14），合成账户、临时内存/文件SQLite与合成原件，未用真实模型或私人库。最终实际命令：`python -m pytest server/tests/test_notice_candidate_storage.py server/tests/test_notice_candidate_service.py server/tests/test_notice_candidate_generation.py server/tests/test_notice_candidate_preview.py server/tests/test_notice_candidate_validation.py server/tests/test_notice_candidate_content.py server/tests/test_notice_migration_baseline.py server/tests/test_notice_source_snapshot.py server/tests/test_source_handoff_boundaries.py server/tests/test_notice_handoff_baseline.py server/tests/test_review_api.py server/tests/test_review_service.py server/tests/test_review_deadline_evidence.py server/tests/test_demo_seed_evidence.py -q -p no:cacheprovider`，**298 passed、5既有弃用警告，14.67秒，退出0**。包含31项新增持久化测试，双连接竞争发布版本1/2、CAS一成功一冲突、重开恢复、来源变化/缺失/越权、部分插入回滚、payload回滚与FK前提、旧批次保值及owner清理。`check-api-contract.py`、`check-paths.py`、`node scripts/check-demo.mjs`（8份）均通过；`check-docs.py`核295个本地目标通过，外链未查；`git diff --check`通过。未运行完整后端、前端或Android测试。
+6. **运行证据** — 本会话真实命令回执、新增测试源码、迁移payload及接入说明；提交/草稿PR可由本节对应Git历史追溯，不预填编号。只读核#63仍open、head为 `54b327b56d0b206bb14a621f2ddbc88be56d25a4`，未变更该PR。旧库18/20→27实验为 [A归档证据](../shared-migration-review/experiment-results.txt)，本轮不重复计为自己的正式运行器测试。原始Codex会话分享链接/导出待用户保留；无APK。
+7. **未完成与限制** — 默认启动仍到20；A需接入21模块并补正式运行器的重复初始化/摘要冲突/旧库/回滚联验，最终编号/加载规范由A核定。公开API、真实Provider、预算和持久调用回执未接；函数返回不明时不可自动重跑模型。RF-016/迁移24等待D的22和公共确认，27另排；本轮没有正式Case/Task/Evidence或课程执行。原件须在受控目录防带外覆写，正式确认须再次核验。合入仍待A/B公共评审；#63及课程资料由用户另外协调。
+
 ## 2026-11-22｜远端同步、进度复核与下一阶段建议
 
 ### 1. 任务信息
