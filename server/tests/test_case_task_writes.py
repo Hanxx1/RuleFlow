@@ -7,12 +7,12 @@ from helpers import client, head
 from test_schedule_drafts import setup_case
 
 
-@pytest.fixture(params=["legacy", "expanded"])
+@pytest.fixture(params=["v22", "expanded"])
 def case_context(request):
     account, case_id = setup_case("task-writes@example.com")
     db = conn()
     if request.param == "expanded":
-        db.execute("ALTER TABLE evidence ADD COLUMN task_id TEXT REFERENCES tasks(id)")
+        db.execute("ALTER TABLE evidence ADD COLUMN future_optional_value TEXT")
     return db, account["user"]["id"], case_id, head(account)
 
 
@@ -35,6 +35,11 @@ def test_manual_task_preserves_source_and_adds_timing_evidence(case_context):
     assert response.status_code == 200, response.text
     task = db.execute("SELECT * FROM tasks WHERE id=?", (response.json()["data"]["id"],)).fetchone()
     assert (task["owner_id"], task["case_id"], task["duration_minutes"]) == (owner, case_id, 45)
+    assert (task["origin"], task["content_revision"]) == ("user_input", 1)
+    assert {"origin","content_revision"}.isdisjoint(response.json()["data"])
+    status = client.patch("/api/v1/tasks/"+task["id"], headers=headers, json={"status":"done"})
+    assert status.status_code == 200, status.text
+    assert db.execute("SELECT content_revision FROM tasks WHERE id=?", (task["id"],)).fetchone()[0] == 1
     original, timing = json.loads(task["evidence_ids_json"])
     assert original == source and timing != source
     assert "45分钟" in check_case_evidence(db, timing, owner, case_id, "用户填写任务安排")

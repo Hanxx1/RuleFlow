@@ -34,6 +34,16 @@ def modules(tmp_path, monkeypatch):
     runner._load_upgrades.cache_clear()
 
 
+@pytest.fixture(autouse=True)
+def isolated_application(monkeypatch, modules):
+    """Seed v20 with the empty test module directory before installing runner probes."""
+    monkeypatch.setattr(auth, "DB", ":memory:")
+    monkeypatch.setattr(auth, "_memory_connection", None)
+    bootstrap.database()
+    with closing(auth.conn()):
+        yield
+
+
 @pytest.fixture
 def db(tmp_path):
     with closing(sqlite3.connect(tmp_path / "v20.sqlite")) as connection:
