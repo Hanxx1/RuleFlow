@@ -1,5 +1,57 @@
-const CACHE='zhishi-offline-v4';
-const ASSETS=['/','/manifest.webmanifest','/demo/public-cases.json','/demo/notice.json','/demo/blocks.json','/demo/rules.json','/demo/tasks.json','/demo/materials.json','/demo/facts.json','/demo/schedule.json','/assets/illustrations/empty_inbox.png','/assets/illustrations/hero_notice_checklist.png','/assets/illustrations/hero_goal_mountain.png','/assets/icons/navigation/nav_home.svg','/assets/icons/navigation/nav_home_active.svg','/assets/icons/navigation/nav_tasks.svg','/assets/icons/navigation/nav_tasks_active.svg','/assets/icons/navigation/nav_plan.svg','/assets/icons/navigation/nav_plan_active.svg','/assets/icons/navigation/nav_profile.svg','/assets/icons/navigation/nav_profile_active.svg'];
-self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(ASSETS))));
-self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(key=>key!==CACHE).map(key=>caches.delete(key))))));
-self.addEventListener('fetch',e=>e.respondWith(caches.match(e.request).then(cached=>cached||fetch(e.request))));
+// Vite replaces this with the digest and file integrity map of the complete output.
+const BUILD = null;
+const CACHE_PREFIX = 'zhishi-offline-build-';
+const cacheName = CACHE_PREFIX + BUILD?.id;
+const DEV_PROBE_TIMEOUT_MS = 2000;
+
+async function installBuild() {
+  if (!BUILD) throw new Error('Offline installation requires a production build.');
+  const cache = await caches.open(cacheName);
+  try {
+    await cache.addAll(Object.entries(BUILD.files).map(([path, integrity]) =>
+      new Request(new URL(path, self.location.origin), {cache: 'reload', credentials: 'omit', integrity})));
+  } catch (error) {
+    await caches.delete(cacheName);
+    throw error;
+  }
+}
+
+self.addEventListener('install', event => event.waitUntil(installBuild()));
+
+// The normal waiting lifecycle keeps already open tabs on their own build.
+self.addEventListener('activate', event => event.waitUntil((async () => {
+  const names = await caches.keys();
+  await Promise.all(names.filter(name => name !== cacheName
+    && (name.startsWith(CACHE_PREFIX) || /^zhishi-offline-v\d+$/.test(name)))
+    .map(name => caches.delete(name)));
+})()));
+
+async function fromBuild(path) {
+  const cache = await caches.open(cacheName);
+  return (await cache.match(path)) || Response.error();
+}
+
+async function navigate(request) {
+  // A Vite development server may reuse a production preview origin.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), DEV_PROBE_TIMEOUT_MS);
+  const online = await fetch(request, {cache: 'no-store', signal: controller.signal})
+    .catch(() => undefined)
+    .finally(() => clearTimeout(timer));
+  if (online?.headers.get('X-CampusWeave-Dev') === '1') return online;
+  return fromBuild('/index.html');
+}
+
+self.addEventListener('fetch', event => {
+  const {request} = event;
+  const {origin, pathname} = new URL(request.url);
+  if (request.method !== 'GET' || origin !== self.location.origin) return;
+
+  const apiPath = pathname === '/api' || pathname.startsWith('/api/') || pathname === '/health';
+  const appPage = pathname === '/index.html' || !pathname.split('/').pop().includes('.');
+  if (request.mode === 'navigate' && appPage && !apiPath) {
+    event.respondWith(navigate(request));
+  } else if (Object.prototype.hasOwnProperty.call(BUILD.files, pathname)) {
+    event.respondWith(fromBuild(pathname));
+  }
+});
