@@ -1,0 +1,17 @@
+原联合实验
+主线 83074922a6a752218fe128353050f3d237b9a175
+合成旧库源码 020e8ea755ec9f6256aebe13c61c5ecac6099825
+退出状态 0
+
+SQLite 3.45.1
+backup OK documents=1 vault=1
+verify OK documents=1 vault=1
+restore OK documents=1 vault=1
+PASS historical v18 → v27; 52 original tables, 54 v20 columns projections, direct/logical links, file hashes, repeat, injected rollback, Task/confirmation rollback, AI/CM/FK negatives
+backup OK documents=1 vault=1
+verify OK documents=1 vault=1
+PASS current v20 → v27; 54 original tables, 54 v20 columns projections, direct/logical links, file hashes, repeat, injected rollback, Task/confirmation rollback, AI/CM/FK negatives
+
+v22 独立 Task 创建回执定向验证（同一源码基线，隔离合成 v20 库）
+退出状态 0
+PASS v22 receipt: owner-scoped keys, invalid target rejection, Task/Evidence rollback on key conflict, deletion retains receipt
