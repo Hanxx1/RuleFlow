@@ -16,9 +16,11 @@ import {emptyWorkspace,loadWorkspace,saveWorkspace,formAssertions,indexedWorkspa
 import {useAccountStore} from '/src/stores/account.ts';
 const data=reactive({caseId:'case-one',compact:true,resources:{rules:[{id:'rank',label:'排名要求',ast:{op:'lte',field:'profile.rank_percent',value:20},evidence_ids:['block:notice']}],evidence:[{id:'block:notice',text:'专业排名前20%'}]}});
 const pinia=createPinia();
-const router=createRouter({history:createMemoryHistory(),routes:[{path:'/',component:{render:()=>h(Panel,data)}},{path:'/profile',component:Profile}]});
+const evaluated=[];
+const router=createRouter({history:createMemoryHistory(),routes:[{path:'/',component:{render:()=>h(Panel,{...data,onEvaluated:value=>evaluated.push(value)})}},{path:'/profile',component:Profile}]});
 const originalRead=indexedWorkspace.read.bind(indexedWorkspace);let release;
-window.rf023={data,async setFacts(facts,scope='',validUntil=null){const owner=useAccountStore(pinia).user?.id||'offline';const current=await loadWorkspace(owner);await saveWorkspace({...current,assertions:formAssertions(facts,scope,validUntil)});},
+window.rf023={data,evaluated,async setFacts(facts,scope='',validUntil=null){const owner=useAccountStore(pinia).user?.id||'offline';const current=await loadWorkspace(owner);await saveWorkspace({...current,assertions:formAssertions(facts,scope,validUntil)});},
+ async silentFacts(facts){const owner=useAccountStore(pinia).user?.id||'offline';const current=await loadWorkspace(owner);await indexedWorkspace.write(owner,{...current,revision:current.revision+1,assertions:formAssertions(facts)});},
  async clear(){await indexedWorkspace.remove('offline');window.dispatchEvent(new Event('zhishi-client-changed'));},
  account(id){useAccountStore(pinia).user=id?{id,email:'synthetic@example.invalid'}:null;},
  fail(){indexedWorkspace.read=async()=>{throw Error('PRIVATE STORAGE ERROR')};window.dispatchEvent(new Event('zhishi-client-changed'));},
@@ -93,9 +95,37 @@ createApp({render:()=>h('main',[h(RouterLink,{to:'/'},()=> '返回资格核对')
   await page.evaluate(()=>{window.rf023.data.resources.evidence=[];});
   await panel.getByText('通知依据缺失，请先核对来源；补充个人资料不能替代通知依据。',{exact:true}).waitFor();
   assert.equal(await panel.getByText('待核对资料：身份、排名百分比',{exact:true}).count(),0);
+  // Resume events must re-read IndexedDB even without an in-page change event.
+  await page.evaluate(()=>{
+   window.rf023.data.resources.evidence=[{id:'block:notice',text:'专业排名前20%'}];
+   window.rf023.data.resources.rules[0].ast={op:'lte',field:'profile.rank_percent',value:20};
+   return window.rf023.setFacts({rank_percent:10});
+  });
+  await panel.locator('.status-badge').filter({hasText:'相关'}).waitFor();
+  for(const event of ['focus','pageshow','visibilitychange']){
+   await page.evaluate(()=>window.rf023.silentFacts({rank_percent:30}));
+   assert.equal(await panel.locator('.status-badge').innerText(),'相关');
+   await page.evaluate(event=>{(event==='visibilitychange'?document:window).dispatchEvent(new Event(event));},event);
+   await panel.locator('.status-badge').filter({hasText:'不相关'}).waitFor();
+   await page.evaluate(()=>window.rf023.setFacts({rank_percent:10}));
+   await panel.locator('.status-badge').filter({hasText:'相关'}).waitFor();
+  }
+  await page.clock.install({time:new Date('2026-12-01T15:59:59Z')});
+  await page.clock.pauseAt(new Date('2026-12-01T15:59:59Z'));
+  await page.evaluate(()=>window.rf023.setFacts({rank_percent:10},'','2026-12-01'));
+  await panel.locator('.status-badge').filter({hasText:'相关'}).waitFor();
+  await page.clock.fastForward(1000);
+  await panel.locator('.status-badge').filter({hasText:'待确认'}).waitFor();
+  await expand();await panel.getByText('排名百分比：已有资料已过期',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>window.rf023.evaluated.at(-1)),'UNKNOWN');
+  await page.evaluate(()=>window.rf023.setFacts({rank_percent:10},'','2026-12-03'));
+  await panel.locator('.status-badge').filter({hasText:'相关'}).waitFor();
+  await page.clock.fastForward(4*86400000);
+  await panel.locator('.status-badge').filter({hasText:'待确认'}).waitFor();
+  await expand();await panel.getByText('排名百分比：已有资料已过期',{exact:true}).waitFor();
   for(const width of [320,390,1280]){await page.setViewportSize({width,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)}
   await page.setViewportSize({width:390,height:844});await page.screenshot({path:path.join(output,'rf023-mobile.png'),fullPage:true});
   assert.deepEqual(errors,[]);assert.deepEqual(requests,[]);
-  console.log('PASS RF-023: real IndexedDB/profile save/return, loading, error/retry, scope/expiry, OR and nested conditions in compact/full panels, account isolation, missing evidence, 320/390/1280px; no API requests');
+  console.log('PASS RF-023: real IndexedDB/profile save/return, loading, error/retry, scope/expiry, OR and nested conditions, account isolation, missing evidence, focus/pageshow/visibility refresh, Shanghai midnight and late timer expiry, UNKNOWN event, 320/390/1280px; no API requests');
  }finally{await browser.close()}
 })().catch(error=>{console.error(error);process.exitCode=1});

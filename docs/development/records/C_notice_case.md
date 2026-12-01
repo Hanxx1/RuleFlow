@@ -68,6 +68,18 @@ RF-023本轮完成上述可复现切片，不宣称所有资格问题已排除�
 
 用户复核功能后授权同步最新 main、保留双方记录并验证 CI。C 在原 `fix/RF-023-local-eligibility-refresh` 分支合入 `origin/main=8307492`；仅本记录出现冲突，逐行检查确认原分支与 main 两份记录全文均按原顺序保留。未额外修改业务代码；main 的既有变更随合并纳入。本地 `python scripts/check-docs.py`（282个本地目标）、`python scripts/check-paths.py` 与 `git diff --cached --check` 通过；未重跑业务测试，远端完整 CI 待推送后核实。证据为本次 Git／命令回执及 [PR #64](https://github.com/Hanxx1/RuleFlow/pull/64)，最终提交与 CI 以该 PR 回执追溯。#63 保留待统一课程资料组件，不在本轮修改；不代用户合并 PR，无 APK 或设备验收。原始 Codex 会话链接／导出待保留。
 
+#### 跨日有效期与页面恢复刷新（2026-12-01）
+
+1. **任务信息** — C，RF-023。用户暂缓依赖公共确认的RF-014/017，要求转做其他近期优先模块。fetch后main仍为 `caff096`，从该基线建立独立工作区 `RuleFlow-RF023-validity`、分支 `fix/RF-023-validity-refresh`。本机资格面板跨日及恢复刷新切片已实现并自测，保留本地待评审；未提交、推送、创建或合并PR。RF-017工作区仅创建，未修改文件；RF-015原分支保持。
+2. **技术实现** — 修改 `mobile/src/services/localMatchState.ts`，将上海日期作为响应式输入传给原matchLocal，在下一个上海午夜重新取实际日期计算；读取完成时也核当前日期，休眠后不靠逐天递增。重读前撤销旧定时器，卸载清理，跨日只重算已读数据、不额外读库。`LocalMatchPanel.vue` 在focus、pageshow、可见性恢复时重读本机资料，隐藏或读取中不重复触发，卸载移除监听。扩展 `localMatchState.test.ts` 六项及 `scripts/test-rf023-browser.cjs`。
+3. **设计与关键决策** — 沿用已有上海日期口径及validUntil包含当天的规则；资料到期后从TRUE或FALSE转UNKNOWN，保留过期原因和原通知依据，不改三值引擎/资料存储。恢复前台时重读，以处理其他页面更改且本页未收到事件的情况；异步结果仍经过既有owner、generation和卸载检查。公共API、AI、数据库、B/D文件及Android配置无改动，无新增依赖。
+4. **遇到的问题及解决** — 复用同lockfile依赖建立junction时，相对目标不被支持、沙箱拒绝创建，改用正常本机权限及已核实绝对目标，未改依赖声明。未建立依赖时首次npm无法找到vitest，未执行用例；就绪后新增跨日测试真实复现1失败/8通过：午夜后仍TRUE。修复后相关34项通过。首次浏览器脚本无法连接沙箱Vite而失败，停止该服务后在同一本机权限仅监听127.0.0.1:5194重跑成功，未放松断言。
+5. **测试与验证** — Windows、既有Node/Vitest、bundled Playwright与Edge，合成通知/资料及隔离浏览器IndexedDB。`npm.cmd --prefix mobile test -- src/services/localMatchState.test.ts src/services/localMatching.test.ts src/components/LocalMatchPanel.test.ts` 最终34项通过；`npm.cmd --prefix mobile test` **50文件392项通过**；`npm.cmd --prefix mobile run build` vue-tsc及生产构建通过（522 modules，既有Vite CJS/大chunk提示）。设置 `PLAYWRIGHT_MODULE` 为本机bundled playwright、`RF023_TEST_BASE=http://127.0.0.1:5194` 后 `node scripts/test-rf023-browser.cjs` 通过：原保存/返回、加载/失败重试、范围/嵌套规则、owner隔离与缺依据回归，并新增focus/pageshow/visibilitychange读取无事件写入、上海午夜与晚到定时器过期、UNKNOWN事件回传；320/390/1280px无横向溢出，pageerror 0，API请求0。浏览器时间由测试时钟控制，不代表真实过夜或设备休眠实验。脚本语法、路径、292个本地文档目标、8份Demo副本、diff检查通过；未运行后端/真实模型/Android。
+6. **运行证据** — 本轮命令输出、六项新增单测及扩展浏览器脚本，合成390px截图 `.runtime/rf023-browser/rf023-mobile.png` 已人工查看，未提交。无新commit/PR/APK；原始Codex会话链接或导出待用户保留，工作记录不替代原始证据。
+7. **未完成与限制** — 仅修复本机资格面板日期和恢复刷新，未同步本机/服务器画像，不宣称RF-023整卡完成。后台定时器受浏览器节流，返回前台靠生命周期事件复核；未做Android原生恢复及真实账号/服务端页面联调。公共Provider/候选API与RF-016确认事务继续等待原团队确认及依赖，本轮不代建。改动留本地，提交推送需用户授权。
+
+**提交授权补记：**用户随后明确要求“提交并推送”。本次仅提交本节涉及的资格面板、读取状态、六项单测、浏览器回归脚本和本人记录，共五个文件，推送 `fix/RF-023-validity-refresh`。生产代码未再修改，沿用本节392项测试、构建、浏览器及静态检查结果；最终提交和推送状态以Git回执为准。提供PR DES，不创建、编辑或合并PR，前述未提交状态保留为开发阶段快照。
+
 ### RF-014 续：生成适配、脱敏引用映射和本次调用上限（2026-11-29）
 
 1. **任务信息** — C；用户要求开始下一阶段，先推进不依赖迁移的生成适配。单次禁用不可达代理fetch成功，main为 `73755e0`；新建 `feat/RF-014-model-preview-adapter`／`RuleFlow-RF014-generation`。前置 `c3135d4` 尚未合main，以等价cherry-pick `0a96b98`纳入本分支，记录自动合并且保留主线课程修复；该提交仅复用此前已授权提交的内容。本轮新适配与文档尚未提交／推送，无新PR，RF-014整卡未完成。

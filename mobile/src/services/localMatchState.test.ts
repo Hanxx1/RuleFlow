@@ -1,4 +1,4 @@
-import {describe,it,expect,vi} from 'vitest';
+import {describe,it,expect,vi,afterEach} from 'vitest';
 import {effectScope,ref} from 'vue';
 import {emptyWorkspace,formAssertions,type Workspace} from './clientWorkspace';
 import {useLocalMatchState} from './localMatchState';
@@ -11,7 +11,72 @@ function setup(read=vi.fn(async(_owner:string)=>workspace())){
  return {owner,caseId,state,read,stop:()=>scope.stop()};
 }
 const flush=async()=>{await Promise.resolve();await Promise.resolve()};
+afterEach(()=>vi.useRealTimers());
 describe('RF-023 local profile read lifecycle',()=>{
+ it('expires cached facts at Shanghai midnight without another storage read',async()=>{
+  vi.useFakeTimers();vi.setSystemTime(new Date('2026-12-01T15:59:59Z'));
+  const w=workspace();w.assertions[0].validUntil='2026-12-01';
+  const s=setup(vi.fn(async()=>w));
+  try{
+   await s.state.refresh();expect(s.state.relevance.value).toBe('TRUE');
+   await vi.advanceTimersByTimeAsync(999);expect(s.state.relevance.value).toBe('TRUE');
+   await vi.advanceTimersByTimeAsync(1);expect(s.state.relevance.value).toBe('UNKNOWN');
+   expect(s.state.result.value.rows[0].factIssues).toEqual([{field:'rank_percent',reason:'expired'}]);
+   expect(s.read).toHaveBeenCalledTimes(1);
+  }finally{s.stop()}
+ });
+ it('reevaluates the day on manual refresh even when the workspace contents are unchanged',async()=>{
+  vi.useFakeTimers();vi.setSystemTime(new Date('2026-12-01T15:59:59Z'));
+  const w=workspace();w.assertions[0].validUntil='2026-12-01';
+  const s=setup(vi.fn(async()=>w));
+  try{
+   await s.state.refresh();expect(s.state.relevance.value).toBe('TRUE');
+   vi.setSystemTime(new Date('2026-12-02T08:00:00Z'));await s.state.refresh();
+   expect(s.state.relevance.value).toBe('UNKNOWN');
+   expect(s.state.result.value.rows[0].factIssues[0].reason).toBe('expired');
+  }finally{s.stop()}
+ });
+ it('samples the actual day when a timer resumes after several days of suspension',async()=>{
+  vi.useFakeTimers();vi.setSystemTime(new Date('2026-12-01T15:59:59Z'));
+  const w=workspace();w.assertions[0].validUntil='2026-12-02';
+  const s=setup(vi.fn(async()=>w));
+  try{
+   await s.state.refresh();expect(s.state.relevance.value).toBe('TRUE');
+   vi.setSystemTime(new Date('2026-12-05T05:00:00Z'));
+   await vi.advanceTimersToNextTimerAsync();
+   expect(s.state.relevance.value).toBe('UNKNOWN');
+   expect(s.state.result.value.rows[0].factIssues[0].reason).toBe('expired');
+   expect(s.read).toHaveBeenCalledTimes(1);expect(vi.getTimerCount()).toBe(1);
+  }finally{s.stop()}
+ });
+ it('checks the completion date when a pending read crosses midnight',async()=>{
+  vi.useFakeTimers();vi.setSystemTime(new Date('2026-12-01T15:59:59Z'));
+  const pending=deferred(),s=setup();s.read.mockReturnValueOnce(pending.promise);
+  try{
+   const refreshing=s.state.refresh();expect(s.state.relevance.value).toBe('UNKNOWN');
+   vi.setSystemTime(new Date('2026-12-01T16:00:00Z'));
+   const w=workspace();w.assertions[0].validUntil='2026-12-01';pending.resolve(w);await refreshing;
+   expect(s.state.relevance.value).toBe('UNKNOWN');
+   expect(s.state.result.value.rows[0].factIssues[0].reason).toBe('expired');
+  }finally{s.stop()}
+ });
+ it('expires FALSE facts to UNKNOWN and keeps undated facts valid on later days',async()=>{
+  vi.useFakeTimers();vi.setSystemTime(new Date('2026-12-01T15:59:59Z'));
+  const w=workspace('one',30);w.assertions[0].validUntil='2026-12-01';
+  const s=setup(vi.fn(async()=>w));
+  try{
+   await s.state.refresh();expect(s.state.relevance.value).toBe('FALSE');
+   await vi.advanceTimersByTimeAsync(1000);expect(s.state.relevance.value).toBe('UNKNOWN');
+   s.read.mockResolvedValue(workspace());await s.state.refresh();
+   await vi.advanceTimersByTimeAsync(86400000);expect(s.state.relevance.value).toBe('TRUE');
+  }finally{s.stop()}
+ });
+ it('keeps only one day timer across refreshes and clears it on disposal',async()=>{
+  vi.useFakeTimers();vi.setSystemTime(new Date('2026-12-01T15:59:59Z'));
+  const s=setup();await s.state.refresh();await s.state.refresh();expect(vi.getTimerCount()).toBe(1);
+  s.stop();expect(vi.getTimerCount()).toBe(0);await vi.advanceTimersByTimeAsync(1000);
+  await s.state.refresh();expect(vi.getTimerCount()).toBe(0);expect(s.read).toHaveBeenCalledTimes(2);
+ });
  it('is pending before its first read and exposes no confirmed eligibility',()=>{
   const s=setup();expect(s.state.loading.value).toBe(true);expect(s.state.relevance.value).toBe('UNKNOWN');
   expect(s.read).not.toHaveBeenCalled();s.stop();
