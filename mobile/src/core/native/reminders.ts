@@ -95,10 +95,17 @@ export function reconcileReminders(owner:string,previous?:string) {
     const mine=rows.filter(r=>r.owner===owner);
     if (!mine.length) return '';
     const upcoming=await upcomingItems();
+    const liveById=new Map(upcoming.map(item=>[item.id,item]));
+    const completed=mine.filter(row=>liveById.get(row.item.id)?.completed===true);
+    if (completed.length) {
+      for (const row of completed) row.item.completed=true;
+      await notifications.cancel({notifications:completed.map(row=>({id:row.alarm}))});
+      await persist(rows);
+    }
     const plans=new Map<string,Map<string,string>>();
     let message='';
     for (const row of mine) {
-      const live=upcoming.find(s=>s.id===row.item.id);
+      const live=liveById.get(row.item.id);
       if (live) {
         row.item=reminderItem(live,row.item);
         if (live.task_id && live.case_id) {
@@ -111,7 +118,7 @@ export function reconcileReminders(owner:string,previous?:string) {
         } else row.paused=false;
       } else row.enabled=false;
       if (live && Date.parse(live.starts_at)<=Date.now()) row.enabled=false;
-      message=(await apply(row)) || message;
+      if (live?.completed!==true) message=(await apply(row)) || message;
     }
     await persist(rows.filter(r=>r.owner!==owner || r.enabled));
     return message;

@@ -99,3 +99,15 @@ it('retains persisted completion across a refresh missing the field and gates un
   await updateSegmentReminder('a','s',false);
   expect(state.queue.size).toBe(0);
 });
+it('cancels a completed segment before an earlier sibling plan lookup fails',async()=>{
+  const active={id:'active',starts_at:future(12),task_id:'task',case_id:'case'};
+  const completed={...active,id:'completed'};
+  await saveReminder('owner',active,true);
+  await saveReminder('owner',completed,true);
+  vi.mocked(api).mockResolvedValueOnce([active,{...completed,completed:true}])
+    .mockRejectedValueOnce(new Error('plan unavailable'));
+  expect(await reconcileReminders('owner')).toContain('同步失败');
+  expect([...state.queue.keys()]).toEqual([1]);
+  expect(await isReminderEnabled('owner','completed')).toBe(true);
+  expect(JSON.parse(state.value)[1].item.completed).toBe(true);
+});
