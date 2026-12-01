@@ -545,6 +545,18 @@ B最终字段消费回核及H06双表实际联调未完成，H08依赖A组织真
 
 **提交授权补记：**用户随后明确要求“提交并推送”。本次沿原 `feat/RF-015-candidate-persistence` 分支提交主线 `caff096` 同步及上述21号迁移接入、七项启动测试、测试注册隔离和本人记录，推送以更新#73，不合入main。提交前核对暂存差异及空白检查；生产代码与前节686通过/6跳过的全量验证版本一致，不重复产品测试。另提供可直接用于PR的DES，未自行改写远端PR描述或发布评论。最终commit及推送状态以Git回执为准，前述未提交状态保留为开发阶段快照。
 
+#### 2026-12-01 续：引用转换保留普通文本
+
+1. **任务信息** — C，RF-015。用户要求开始最近模块开发，继续最近的候选持久化切片。开工前工作区干净；fetch 后 main 仍为 `caff096`，本任务本地及远端分支均为 `8941f17`。复用 `RuleFlow-RF015-persistence` / `feat/RF-015-candidate-persistence`，本轮修复保留本地，未提交、推送或合并；RF-015 整卡尚未验收。
+2. **技术实现** — `server/app/services/notice_candidate_storage.py::_candidate` 原递归替换所有字符串和字典键，导致恰好等于局部引用别名的标题、摘要及规则值被改成来源引用。改为仅转换既定的 evidence_ids、evidence_quotes 的键和规则 AST evidence，覆盖规则、材料、任务、语义字段和日期。`server/tests/test_notice_candidate_storage.py` 新增两项回归：实际生成/发布/恢复链保留文本，以及嵌套规则、语义字段、引文和日期引用转换且输入不变。
+3. **设计与关键决策** — 引用身份与普通文字按已存在字段语义处理，不按字符串相等猜测用途。引文值、AST 比较值及自由文本保持原样；不修改 AST 操作符、资格逻辑、DDL、台账摘要、公共 API/Provider、前端或 B/D 模块，无新依赖。
+4. **遇到的问题及解决** — 沙箱 fetch 代理不可达，正常本机权限 fetch 成功。首次测试在 fixture 临时目录创建阶段报 WinError 3，未执行业务；创建忽略目录并在正常本机权限复跑后，新增链路测试真实复现 1 failed（标题由 block 别名变为 src）。修复后该测试通过，扩展断言后定向回归通过，未删断言或跳过失败。
+5. **测试与验证** — Windows，复用 `../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8`，合成模型、账户和隔离 SQLite。最终执行 `-m pytest server/tests/test_notice_candidate_storage.py server/tests/test_candidate_migration_startup.py server/tests/test_notice_candidate_service.py server/tests/test_notice_candidate_generation.py server/tests/test_notice_candidate_content.py -q -p no:cacheprovider --basetemp=.runtime/rf015-reference-regression --tb=short --disable-warnings`：**176 passed，5 项既有弃用警告**。`scripts/check-api-contract.py` 匹配原基准；`scripts/check-docs.py` 297 个本地目标、`scripts/check-paths.py`、`node scripts/check-demo.mjs` 8 份副本和 `git diff --check` 通过。本轮未重跑全量后端、前端或真实模型，不沿用上轮全量数字作为本轮结果。
+6. **运行证据** — 本轮命令回执及上述两项新增测试；测试临时数据位于忽略目录 `.runtime/rf015-reference-*`，无真实资料、新 commit 或 APK。请保留本次原始 Codex 会话分享链接或导出，工作记录不替代原始证据。
+7. **未完成与限制** — 修复仅适用于后续生成保存，不自动重写历史候选。公开候选入口、真实 Provider、预算/幂等及 RF-016 确认事务仍依原公共边界推进；未拉入 D 的 v22。公共结构合入与 PR 评审由 A/B 安排，未将本次普通开工指令视为新增公共协议获批或提交授权。
+
+**本轮提交授权补记：**用户随后明确要求“提交并推送”。本次仅提交上述引用转换修复、两项回归测试和本记录，共三个文件，沿 `feat/RF-015-candidate-persistence` 推送。沿用本轮176项定向回归及静态检查结果，业务代码未再修改；提交号和推送状态以Git回执为准。提供PR DES，不创建或合并PR；前述未提交状态为开发阶段快照。
+
 ## 2026-11-22｜远端同步、进度复核与下一阶段建议
 
 ### 1. 任务信息

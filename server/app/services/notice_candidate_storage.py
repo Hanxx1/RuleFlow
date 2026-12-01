@@ -113,21 +113,41 @@ def _candidate(item, snapshot):
         _reject('CANDIDATE_REFERENCE_DUPLICATE')
     aliases = {entry['local_ref']: stable[entry['source_ref_index']] for entry in item['content_refs']}
 
-    def rewrite(value):
-        if isinstance(value, str):
-            return aliases.get(value, value)
-        if isinstance(value, list):
-            return [rewrite(child) for child in value]
-        if isinstance(value, dict):
-            return {aliases.get(key, key): rewrite(child) for key, child in value.items()}
-        return value
+    def rewrite_ast(node):
+        result = dict(node)
+        if 'evidence' in result:
+            result['evidence'] = [aliases[ref] for ref in result['evidence']]
+        if 'args' in result:
+            result['args'] = [rewrite_ast(child) for child in result['args']]
+        return result
+
+    def rewrite_evidence(value):
+        result = dict(value)
+        if 'evidence_ids' in result:
+            result['evidence_ids'] = [aliases[ref] for ref in result['evidence_ids']]
+        if 'evidence_quotes' in result:
+            result['evidence_quotes'] = {aliases[ref]: quote
+                                         for ref, quote in result['evidence_quotes'].items()}
+        if 'ast' in result:
+            result['ast'] = rewrite_ast(result['ast'])
+        return result
+
+    # Only schema-defined reference positions contain aliases. Ordinary text,
+    # quote values and AST comparison values must retain their exact content.
+    analysis = dict(item['analysis'])
+    for field in ('rules', 'materials', 'tasks', 'external_references'):
+        if field in analysis:
+            analysis[field] = [rewrite_evidence(value) for value in analysis[field]]
+    for field in ('audience', 'submission'):
+        if analysis.get(field) is not None:
+            analysis[field] = rewrite_evidence(analysis[field])
 
     return {'candidate_key': item['preview_id'], 'kind': item['kind'], 'title': item['title'],
             'course_id': item['course_id'], 'eligibility': 'UNKNOWN',
             'source_refs': list(dict.fromkeys(stable)),
             'quoted_sources': [{'source_ref': key, 'quote': ref['quote']}
                                for key, ref in zip(stable, item['source_refs'], strict=True)],
-            'analysis': rewrite(item['analysis']), 'dates': rewrite(item['dates']),
+            'analysis': analysis, 'dates': [rewrite_evidence(value) for value in item['dates']],
             'review_reasons': item['review_reasons']}
 
 

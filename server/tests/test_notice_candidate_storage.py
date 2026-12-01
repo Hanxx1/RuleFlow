@@ -1,5 +1,6 @@
 """Real isolated import/storage with a synthetic model; no live credentials."""
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
 from contextlib import closing, contextmanager
 import hashlib
 import json
@@ -11,7 +12,7 @@ import pytest
 from app.db_migrations import v021_candidate_storage as migration
 from app.services.documents import content_path
 from app.services.notice_candidate_storage import (
-    generate_and_store_notice_candidates, read_candidate_set, save_candidate_decision,
+    _candidate, generate_and_store_notice_candidates, read_candidate_set, save_candidate_decision,
 )
 from app.services.notice_candidate_validation import CandidateValidationError
 from app.services.notice_source_snapshot import SourceSnapshotError
@@ -386,3 +387,74 @@ def test_same_line_multiple_aliases_rejected_without_losing_quotes(stored_setup)
     with pytest.raises(CandidateValidationError, match='^CANDIDATE_REFERENCE_DUPLICATE$'):
         publish(stored_setup, complete=lambda request, timeout: model(request))
     assert counts(stored_setup[1])['notice_candidate_sets'] == 0
+
+
+def test_reference_conversion_preserves_text_equal_to_a_local_alias(stored_setup):
+    model = Model()
+    content_aliases = []
+
+    def complete(request, timeout):
+        payload = json.loads(model(request))
+        if request.phase == 'content':
+            alias = json.loads(request.user)['blocks'][0]['id']
+            content_aliases.append(alias)
+            payload['title'] = alias
+            payload['summary'] = alias
+            payload['tasks'][0]['title'] = alias
+        return json.dumps(payload, ensure_ascii=False)
+
+    result = publish(stored_setup, complete=complete)
+    assert len(content_aliases) == len(result['candidates']) == 2
+    assert {item['candidate']['analysis']['title'] for item in result['candidates']} == set(content_aliases)
+    for item in result['candidates']:
+        candidate = item['candidate']
+        analysis = candidate['analysis']
+        alias = analysis['title']
+        assert analysis['summary'] == alias
+        assert analysis['tasks'][0]['title'] == alias
+        stable_ref = candidate['source_refs'][0]
+        assert analysis['tasks'][0]['evidence_ids'] == [stable_ref]
+        assert set(analysis['tasks'][0]['evidence_quotes']) == {stable_ref}
+    assert restore(stored_setup, result) == result
+
+
+def test_reference_conversion_covers_nested_rules_semantics_and_dates_without_changing_values():
+    alias, stable = 'block:rf014-example', 'src:stable'
+    evidence = {'evidence_ids': [alias], 'evidence_quotes': {alias: alias}}
+    leaf = {'op': 'eq', 'field': 'profile.major', 'value': alias, 'evidence': [alias]}
+    analysis = {
+        'title': alias, 'summary': alias, 'questions': [alias], 'review_reasons': [alias],
+        'rules': [{'label': alias, **deepcopy(evidence), 'ast': {
+            'op': 'and', 'evidence': [alias], 'args': [leaf, {
+                'op': 'not', 'args': [deepcopy(leaf)]}]}}],
+        'materials': [{'title': alias, **deepcopy(evidence)}],
+        'tasks': [{'title': alias, **deepcopy(evidence)}],
+        'audience': {'value': alias, **deepcopy(evidence)},
+        'submission': {'value': alias, **deepcopy(evidence)},
+        'external_references': [{'value': alias, **deepcopy(evidence)}],
+    }
+    item = {'preview_id': 'one', 'kind': 'case', 'title': alias, 'course_id': None,
+            'source_refs': [{'source_id': 'source', 'document_id': 'document',
+                             'document_revision': 1, 'line_id': 'line', 'quote': alias}],
+            'content_refs': [{'local_ref': alias, 'source_ref_index': 0}],
+            'analysis': analysis, 'dates': [{'id': 'date:one', 'quote': alias,
+                                            'evidence_ids': [alias]}], 'review_reasons': [alias]}
+    snapshot = {'refs': {stable: {'source_id': 'source', 'document_id': 'document',
+                                'document_revision': 1, 'line_id': 'line'}}}
+    before = deepcopy(item)
+    result = _candidate(item, snapshot)
+    expected = deepcopy(before)
+    expected_analysis = expected['analysis']
+    entries = [*expected_analysis['rules'], *expected_analysis['materials'],
+               *expected_analysis['tasks'], expected_analysis['audience'],
+               expected_analysis['submission'], *expected_analysis['external_references']]
+    for entry in entries:
+        entry['evidence_ids'] = [stable]
+        entry['evidence_quotes'] = {stable: alias}
+    ast = expected_analysis['rules'][0]['ast']
+    ast['evidence'] = ast['args'][0]['evidence'] = ast['args'][1]['args'][0]['evidence'] = [stable]
+    assert result['analysis'] == expected_analysis
+    assert result['dates'] == [{'id': 'date:one', 'quote': alias, 'evidence_ids': [stable]}]
+    assert result['quoted_sources'] == [{'source_ref': stable, 'quote': alias}]
+    assert result['title'] == alias and result['review_reasons'] == [alias]
+    assert item == before
