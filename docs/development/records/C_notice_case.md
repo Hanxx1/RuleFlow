@@ -557,6 +557,18 @@ B最终字段消费回核及H06双表实际联调未完成，H08依赖A组织真
 
 **本轮提交授权补记：**用户随后明确要求“提交并推送”。本次仅提交上述引用转换修复、两项回归测试和本记录，共三个文件，沿 `feat/RF-015-candidate-persistence` 推送。沿用本轮176项定向回归及静态检查结果，业务代码未再修改；提交号和推送状态以Git回执为准。提供PR DES，不创建或合并PR；前述未提交状态为开发阶段快照。
 
+#### 2026-12-01 续：未支持条件的依据引用持久化修复
+
+1. **任务信息** — C，RF-015。用户要求先推进最高优先级任务，继续候选存储收口。成功 fetch 后 main 为 `caff096`，复用干净工作区 `RuleFlow-RF015-persistence` / `feat/RF-015-candidate-persistence`，本地与远端任务基线均为 `b18fff8`。本轮为模块内部问题修复，保留本地，未提交、推送或合并；RF-015 整卡未验收。
+2. **技术实现** — `server/app/services/notice_candidate_storage.py::_candidate` 补齐 `analysis.unsupported_conditions` 的既定引用转换，将 evidence_ids 和 evidence_quotes 的键保存为集合稳定 source ref。新增 `server/tests/test_notice_candidate_storage.py::test_unsupported_condition_refs_survive_publication_and_restore`，通过合成模型、真实导入、生成、发布及恢复检查引用可追溯、普通文本不被替换和资格保持 UNKNOWN。
+3. **设计与关键决策** — 复用既有按字段转换逻辑；未支持条件同样需要真实来源引用，不能将临时模型别名保存为可追溯依据。条件值及引文正文保留原样。本轮未修改 DDL、迁移摘要、公共 API/Provider、资格引擎、前端或 B/D 模块，无新增依赖。
+4. **遇到的问题及解决** — 代码走读发现该字段已在内容校验中接受并核验，但存储转换列表遗漏。先运行新增回归，实际得到 1 failed、33 deselected：持久化 evidence_ids 仍为 block:rf014 别名。补齐字段后相关回归通过，未删除或跳过失败断言。
+5. **测试与验证** — Windows，复用 `../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8`，隔离账户/SQLite/合成原件，无真实模型。修复后执行 `-m pytest server/tests/test_notice_candidate_storage.py server/tests/test_candidate_migration_startup.py server/tests/test_notice_candidate_service.py server/tests/test_notice_candidate_generation.py server/tests/test_notice_candidate_content.py -q -p no:cacheprovider --basetemp=.runtime/rf015-unsupported-green --tb=short --disable-warnings`：**177 passed，5 项既有弃用警告，14.63 秒，退出 0**。`scripts/check-api-contract.py` 匹配原基准；`scripts/check-docs.py` 297 个本地目标、`scripts/check-paths.py`、`node scripts/check-demo.mjs` 8 份副本及 `git diff --check` 均通过。未运行全量后端、前端、真实模型或设备测试。
+6. **运行证据** — 本轮实际 RED/GREEN 命令回执及新增测试源码；合成临时数据位于忽略目录 `.runtime/rf015-unsupported-red` 和 `.runtime/rf015-unsupported-green`。新提交与 APK 不适用。请保留原始 Codex 会话分享链接或导出，工作记录不替代原始证据。
+7. **未完成与限制** — 修复只影响后续生成保存，不自动改写历史候选。RF-015 公共结构合入仍由 A/B 安排评审；公开候选入口、真实 Provider、预算/幂等及 RF-016/24、D 的 v22 联验继续按既有依赖推进。本次开工授权不视为提交、推送或合入授权。
+
+**提交授权补记（2026-12-02）：**用户明确要求“提交并推送”。本次仅提交上述未支持条件的引用转换修复、新增回归测试及本记录，共三个文件，沿 `feat/RF-015-candidate-persistence` 推送。提交前重新 fetch 并核对实际 diff，沿用业务代码未变的177项相关回归及静态检查结果，不将旧结果写成本轮重跑。提供可直接用于 PR 的 DES，不创建或合并 PR。最终提交及推送状态以 Git 回执为准，上方未提交状态保留为开发阶段快照。
+
 ## 2026-11-22｜远端同步、进度复核与下一阶段建议
 
 ### 1. 任务信息

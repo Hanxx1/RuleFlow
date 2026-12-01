@@ -418,6 +418,37 @@ def test_reference_conversion_preserves_text_equal_to_a_local_alias(stored_setup
     assert restore(stored_setup, result) == result
 
 
+def test_unsupported_condition_refs_survive_publication_and_restore(stored_setup):
+    model = Model()
+    expected = []
+
+    def complete(request, timeout):
+        payload = json.loads(model(request))
+        if request.phase == 'content':
+            block = json.loads(request.user)['blocks'][0]
+            expected.append((block['id'], block['text']))
+            payload['unsupported_conditions'] = [{
+                'value': block['id'], 'inferred': False,
+                'evidence_ids': [block['id']],
+                'evidence_quotes': {block['id']: block['text']},
+            }]
+        return json.dumps(payload, ensure_ascii=False)
+
+    result = publish(stored_setup, complete=complete)
+    assert len(expected) == len(result['candidates']) == 2
+    by_alias = dict(expected)
+    for item in result['candidates']:
+        candidate = item['candidate']
+        condition = candidate['analysis']['unsupported_conditions'][0]
+        stable = candidate['source_refs'][0]
+        assert condition['value'] in by_alias
+        assert condition['evidence_ids'] == [stable]
+        assert condition['evidence_quotes'] == {stable: by_alias[condition['value']]}
+        assert stable in result['source_snapshot']['refs']
+        assert candidate['eligibility'] == 'UNKNOWN'
+    assert restore(stored_setup, result) == result
+
+
 def test_reference_conversion_covers_nested_rules_semantics_and_dates_without_changing_values():
     alias, stable = 'block:rf014-example', 'src:stable'
     evidence = {'evidence_ids': [alias], 'evidence_quotes': {alias: alias}}

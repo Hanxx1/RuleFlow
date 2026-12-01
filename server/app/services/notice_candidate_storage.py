@@ -135,7 +135,7 @@ def _candidate(item, snapshot):
     # Only schema-defined reference positions contain aliases. Ordinary text,
     # quote values and AST comparison values must retain their exact content.
     analysis = dict(item['analysis'])
-    for field in ('rules', 'materials', 'tasks', 'external_references'):
+    for field in ('rules', 'materials', 'tasks', 'external_references', 'unsupported_conditions'):
         if field in analysis:
             analysis[field] = [rewrite_evidence(value) for value in analysis[field]]
     for field in ('audience', 'submission'):
