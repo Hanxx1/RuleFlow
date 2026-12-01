@@ -38,23 +38,23 @@ const sampleMaterials: CourseMaterial[] = [
   {documentId: 'offline', title: '离线资料', status: 'pending_offline'},
 ];
 
-export function createSampleCourseMaterialClient(): CourseMaterialClient {
+export function createSampleCourseMaterialClient(sampleOwner = 'offline'): CourseMaterialClient {
   const links = new Map<string, Set<string>>([
-    ['offline:sample-current', new Set(['guide', 'changed', 'unindexed', 'missing', 'unknown', 'offline'])],
-    ['offline:sample-previous', new Set(['guide', 'seminar'])],
+    [sampleOwner + ':sample-current', new Set(['guide', 'changed', 'unindexed', 'missing', 'unknown', 'offline'])],
+    [sampleOwner + ':sample-previous', new Set(['guide', 'seminar'])],
   ]);
   const listed = (ownerId: string, courseId: string) => sampleMaterials.filter(item =>
     links.get(ownerId + ':' + courseId)?.has(item.documentId));
   return {
     async list(ownerId, courseId) { return listed(ownerId, courseId); },
-    async available(ownerId) { return ownerId === 'offline' ? sampleMaterials : []; },
+    async available(ownerId) { return ownerId === sampleOwner ? sampleMaterials : []; },
     async search(ownerId, courseId, query) {
       const term = query.trim().toLowerCase();
       return term ? listed(ownerId, courseId).filter(item => item.status === 'valid' &&
         [item.title, item.excerpt].some(value => value?.toLowerCase().includes(term))) : [];
     },
     async link(ownerId, courseId, documentId) {
-      if (ownerId !== 'offline' || !sampleMaterials.some(item => item.documentId === documentId && item.status === 'valid')) {
+      if (ownerId !== sampleOwner || !sampleMaterials.some(item => item.documentId === documentId && item.status === 'valid')) {
         throw Error('资料待核对');
       }
       const key = ownerId + ':' + courseId;

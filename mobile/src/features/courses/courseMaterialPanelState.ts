@@ -1,75 +1,69 @@
-import {ref, watch} from 'vue';
-import type {CourseMaterial, CourseMaterialClient, MaterialStatus} from './courseMaterialClient';
+import {computed, onScopeDispose, ref, watch} from 'vue';
+import type {CourseMaterial, CourseMaterialClient} from './courseMaterialClient';
+export {courseMaterialLabels as materialStatusLabels} from './courseMaterialReadState';
 
-export const materialStatusLabels: Record<MaterialStatus, string> = {
-  valid: '有效', document_changed: '已更新 · 待核对', index_missing: '索引缺失 · 待核对',
-  original_missing: '原件缺失 · 待核对', index_version_unknown: '旧索引版本未知 · 待核对',
-  unauthorized: '无权读取', pending_offline: '离线 · 待核对',
-};
+type Context = {ownerId: string; courseId: string; revision: number; enabled: boolean;
+  unavailable: boolean; client?: CourseMaterialClient};
 
-export function useCourseMaterialPanel(props: {ownerId: string; courseId: string; client?: CourseMaterialClient}) {
-  const items = ref<CourseMaterial[]>([]);
-  const choices = ref<CourseMaterial[]>([]);
-  const hits = ref<CourseMaterial[]>([]);
-  const query = ref('');
-  const selected = ref('');
-  const removing = ref('');
-  const message = ref('');
-  const loading = ref(false);
-  let generation = 0;
+// C's reader owns lists and search; this state only manages associations.
+export function useCourseMaterialPanel(props: Context, read: {
+  items: () => CourseMaterial[]; ready: () => boolean; refresh: () => Promise<void>;
+}) {
+  const candidates = ref<CourseMaterial[]>([]), selected = ref(''), removing = ref('');
+  const message = ref(''), loading = ref(false), choosing = ref(false);
+  let generation = 0, alive = true;
+  const available = computed(() => !!props.client && props.enabled && !props.unavailable &&
+    !!props.ownerId && props.ownerId !== 'offline' && !!props.courseId);
+  const choices = computed(() => candidates.value.filter(item =>
+    !read.items().some(link => link.documentId === item.documentId)));
+  const writable = computed(() => available.value && read.ready() && !loading.value);
 
-  async function refresh() {
-    const request = ++generation;
-    items.value = []; choices.value = []; hits.value = [];
-    selected.value = ''; removing.value = ''; query.value = ''; message.value = '';
-    if (!props.client) { message.value = '课程资料待接入账户服务，当前待核对。'; return; }
-    loading.value = true;
+  async function refreshChoices() {
+    const request = generation;
+    candidates.value = []; selected.value = ''; choosing.value = false;
+    if (!alive || !available.value) return;
+    const {client, ownerId} = props;
+    choosing.value = true; message.value = '';
     try {
-      const [nextItems, nextChoices] = await Promise.all([
-        props.client.list(props.ownerId, props.courseId), props.client.available(props.ownerId),
-      ]);
-      if (request !== generation) return;
-      items.value = nextItems;
-      choices.value = nextChoices.filter(choice => choice.status === 'valid' &&
-        !nextItems.some(item => item.documentId === choice.documentId));
+      const rows = await client!.available(ownerId);
+      if (!alive || request !== generation) return;
+      if (!Array.isArray(rows)) throw Error('invalid choices');
+      const seen = new Set<string>();
+      candidates.value = rows.filter(item => item?.status === 'valid').map(item => {
+        if (typeof item.documentId !== 'string' || !item.documentId.trim() ||
+            typeof item.title !== 'string' || seen.has(item.documentId)) throw Error('invalid choice');
+        seen.add(item.documentId);
+        return {documentId:item.documentId, title:item.title, status:'valid' as const};
+      });
     } catch {
-      if (request === generation) message.value = '课程资料暂不能核验，请稍后重试。';
-    } finally {
-      if (request === generation) loading.value = false;
-    }
-  }
-
-  async function search() {
-    const request = ++generation;
-    const term = query.value.trim();
-    hits.value = [];
-    if (!term || !props.client) return;
-    loading.value = true;
-    try {
-      const result = await props.client.search(props.ownerId, props.courseId, term);
-      if (request === generation) hits.value = result;
-    } catch {
-      if (request === generation) message.value = '检索暂不能核验，请稍后重试。';
-    } finally {
-      if (request === generation) loading.value = false;
-    }
+      if (alive && request === generation) message.value = '可关联资料暂时无法读取，请重试。';
+    } finally { if (alive && request === generation) choosing.value = false; }
   }
 
   async function update(link: boolean, documentId: string) {
-    if (!props.client) return;
-    const request = ++generation;
-    loading.value = true;
+    if (!writable.value || !props.client) return;
+    if (link ? !choices.value.some(item => item.documentId === documentId) :
+      removing.value !== documentId || !read.items().some(item => item.documentId === documentId)) return;
+    const request = generation;
+    const {client, ownerId, courseId} = props;
+    loading.value = true; message.value = '';
     try {
-      if (link) await props.client.link(props.ownerId, props.courseId, documentId);
-      else await props.client.unlink(props.ownerId, props.courseId, documentId);
-      if (request === generation) await refresh();
+      if (link) await client.link(ownerId, courseId, documentId);
+      else await client.unlink(ownerId, courseId, documentId);
+      if (!alive || request !== generation) return;
+      removing.value = ''; selected.value = '';
+      await read.refresh();
+      if (alive && request === generation) await refreshChoices();
     } catch {
-      if (request === generation) message.value = '资料关联未完成，请核对后重试。';
-    } finally {
-      if (request === generation) loading.value = false;
-    }
+      if (alive && request === generation) message.value = '关联操作暂未确认完成，请刷新资料核对后再试。';
+    } finally { if (alive && request === generation) loading.value = false; }
   }
 
-  watch(() => [props.ownerId, props.courseId, props.client], refresh, {immediate: true});
-  return {items, choices, hits, query, selected, removing, message, loading, search, update};
+  watch(() => [props.ownerId, props.courseId, props.client, props.enabled, props.unavailable, props.revision], () => {
+    ++generation; candidates.value = []; selected.value = ''; removing.value = '';
+    message.value = ''; loading.value = false; choosing.value = false;
+    void refreshChoices();
+  }, {immediate:true, flush:'sync'});
+  onScopeDispose(() => {alive = false; ++generation; candidates.value = []; selected.value = ''; removing.value = '';});
+  return {choices, selected, removing, message, loading, choosing, writable, refreshChoices, update};
 }
