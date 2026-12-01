@@ -8,6 +8,6 @@ import './style.css';
 createApp(App).use(createPinia()).use(router).mount('#app');
 // Native APK assets already work offline; a web cache must not pin old APK pages.
 if('serviceWorker' in navigator){
-  if(!Capacitor.isNativePlatform())navigator.serviceWorker.register('/sw.js').catch(()=>{});
-  else navigator.serviceWorker.getRegistrations().then(registrations=>Promise.all(registrations.filter(item=>item.scope===location.origin+'/').map(item=>item.unregister()))).catch(()=>{});
+  if(Capacitor.isNativePlatform())navigator.serviceWorker.getRegistrations().then(registrations=>Promise.all(registrations.filter(item=>item.scope===location.origin+'/').map(item=>item.unregister()))).catch(()=>{});
+  else if(import.meta.env.PROD)navigator.serviceWorker.register('/sw.js',{updateViaCache:'none'}).catch(()=>{});
 }

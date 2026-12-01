@@ -1,10 +1,10 @@
-# 知事 RuleFlow
+# 有绪 CampusWeave
 
 现有通知理解、证据追溯、资料与任务计划软件的保守工程整理版本。采用 Vue 3 / TypeScript / Pinia / Capacitor、FastAPI 和 SQLite。不是重新开发的产品；来源见 [docs/development/PROVENANCE.md](docs/development/PROVENANCE.md)。
 
 ## 当前边界
 
-Web 与后端核心测试、Web 构建有本次验证记录。Android 原生分享源码保留，Capacitor sync 已验证；本机缺少 SDK，未生成或验收 APK。iOS 分享扩展与鸿蒙仍是待完成/待设备验收的工程基线。真实在线 LLM、Docker、Windows 发布包不在本次已通过范围。
+Web、Android 构建和 Integration 接入见 [客户端构建与联调](docs/development/client-integration.md)。原有工程整理的验证结果见 [整理验收报告](docs/testing/REFACTOR_REPORT.md)。iOS 分享扩展与鸿蒙仍需设备验收。
 
 ## 干净安装（Windows PowerShell，从仓库根开始）
 
@@ -34,7 +34,7 @@ npm.cmd --prefix mobile run dev -- --host 127.0.0.1
 
 开发模式默认使用新工程自己的 server/data；不复制旧数据库或上传资料。`.env.example` 仅说明变量，**Python 不会自动加载它**；可以在当前终端设置 `$env:变量名`，或显式使用 Uvicorn 的 `--env-file`。根模板中的密钥示例必须替换，不能作为生产凭据使用。
 
-前端默认连接 127.0.0.1:8000。需要改地址时，在 mobile/.env.local 设置 `VITE_API_BASE`，重新启动开发服务/重新构建。真机中的 127.0.0.1 是手机本身，需配置可访问的后端地址或明确使用 adb reverse。VITE_ 配置会打包进入客户端，严禁填写秘密。
+电脑浏览器默认连接 `http://127.0.0.1:8000`。Web 云端联调、模拟器和真机地址、CORS 配置及环境变量优先级见 [客户端构建与联调](docs/development/client-integration.md)。
 
 ## 检查和生产 Web 预览
 
@@ -55,15 +55,12 @@ node scripts/test-harmony-rules.mjs
 
 ## Android
 
-安装与现有 Gradle 8.2.1 / AGP 8.2.1 兼容的 JDK 和 Android SDK；配置 JAVA_HOME、ANDROID_HOME/ANDROID_SDK_ROOT，或 mobile/android/local.properties 的 sdk.dir。Gradle 使用项目 Wrapper，不需要全局 Gradle。不要提交 local.properties、签名密钥和 SDK。
-
 ```powershell
-./scripts/build-android.ps1
-# 如需编译 instrumentation 测试包：
-./scripts/build-android.ps1 -WithTests
+.\scripts\build-android.ps1 -Environment Integration
+.\scripts\build-android.ps1 -Environment Local
 ```
 
-脚本执行 Web 构建、Capacitor sync、Wrapper 构建，任何一步失败都不会继续复制旧 APK。输出为 deliverables/Zhishi-RuleFlow-debug.apk（忽略）。SDK 未配置会明确停止，不自动安装 SDK。原生插件名、applicationId 和分享协议未改变。编译通过也不能代替真机分享验收。
+命令分别构建云端联调版和模拟器本地后端版 Debug APK，输出均为 `deliverables/CampusWeave-debug.apk`。工具链准备、无参数构建、自定义地址、测试包和安装方式见 [客户端构建与联调](docs/development/client-integration.md)。
 
 ## 目录与扩展边界
 
