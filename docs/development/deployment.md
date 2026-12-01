@@ -6,6 +6,15 @@
 4. 将移动端 `VITE_API_BASE` 指向正式 HTTPS API 后重新构建三端包；不得把密钥打入客户端。
 5. 生产注册验证/密码重置必须接 SMTP；未接入时保持注册关闭或由受控管理员发放账号。
 
+## Integration 内部联调账户
+
+SMTP 尚未接入时，服务器管理员可在 Integration 实例上为每位联调成员单独创建一个新账户。先确认运行版本已包含 `app.create_test_account`，并从现有服务定义核对运行用户、工作目录、Python 环境及 SQLite 路径。以同一服务用户、同一实例配置在交互终端中运行：
+
+- 直接运行 Python 的实例，在包含 `app/` 的服务端目录使用该实例的 Python 执行 `python -m app.create_test_account`。如配置由服务管理器注入，按现有运维方式提供相同的 `DATABASE_PATH`、`DEMO_MODE` 和 `APP_ENV`。
+- 使用容器的实例，在实际 API 容器里执行 `docker exec -it <api-container> python -m app.create_test_account`。若实际使用 Compose，从正确的部署项目执行 `docker compose exec <api-service> python -m app.create_test_account`，服务名以部署配置为准。
+
+核对命令显示的数据库与运行模式，输入新测试邮箱和两次隐藏密码，再输入 `CREATE` 确认。每次执行只创建一个已验证的新账户。使用长期可辨认的内部测试邮箱和独立随机密码，通过团队认可的一对一安全渠道交付给账号使用者，由其走正常登录入口。禁止在命令参数、管道、工单、群聊或日志中传递密码。工具拒绝非交互终端、Demo、内存库、未初始化库和已经存在的邮箱（含未验证及已删除账户）。公开注册及密码重置继续使用原流程。
+
 ## 单实例停写备份与隔离恢复（RF-051）
 
 使用 Python 3.11+ 标准库，从仓库根目录运行。以下路径是执行脚本的维护环境可见的文件系统路径。`/data` 表示已挂载的正式数据卷；容器内路径需要先在维护环境中提供对应挂载。Compose 默认布局为 `ruleflow.db`、`document_uploads/` 和 `vault_uploads/`。若服务设置了 `DOCUMENT_UPLOAD_ROOT`，给 backup 追加 `--document-root /实际挂载目录`。工具不加载服务的 .env。确认输入均对应同一正式实例，Demo 和本机 Workspace 单独管理。

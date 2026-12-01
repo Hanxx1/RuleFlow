@@ -343,3 +343,16 @@ def apply_migrations(connection: sqlite3.Connection) -> None:
     if 18 not in applied and 'cases' in tables:
         connection.execute('CREATE TABLE IF NOT EXISTS case_attachment_links(owner_id TEXT NOT NULL,case_id TEXT NOT NULL,url TEXT NOT NULL,title TEXT NOT NULL,evidence_id TEXT NOT NULL,PRIMARY KEY(owner_id,case_id,url))')
         _record(connection,18,'case_attachment_links','retain discovered links as evidence, never auto-fetch')
+
+    if 19 not in applied and 'tasks' in tables:
+        connection.execute("""CREATE TABLE IF NOT EXISTS schedule_draft_successors(
+            parent_id TEXT PRIMARY KEY REFERENCES schedule_drafts(id) ON DELETE CASCADE,
+            child_id TEXT NOT NULL UNIQUE REFERENCES schedule_drafts(id) ON DELETE CASCADE)""")
+        _record(connection,19,'schedule_draft_successors','one immutable successor per edited draft')
+
+    if 20 not in applied and {"cases", "tasks", "materials"}.issubset(tables):
+        # A missing row means pending, including items created before migration 20.
+        connection.execute("""CREATE TABLE IF NOT EXISTS schedule_item_completions(
+            item_id TEXT PRIMARY KEY REFERENCES schedule_items(id) ON DELETE CASCADE,
+            owner_id TEXT NOT NULL)""")
+        _record(connection, 20, 'schedule_item_completion', 'owner-scoped completion of individual schedule items')

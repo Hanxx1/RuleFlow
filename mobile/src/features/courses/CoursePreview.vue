@@ -6,14 +6,13 @@ import {commonRequirements,createCourse,requirementStates,updateCourseProfile,up
 import {createSamples} from './demoModel';
 import CourseRestorePreview from './CourseRestorePreview.vue';
 import CourseDeletePreview from './CourseDeletePreview.vue';
-import CourseMaterialsPanel from './CourseMaterialsPanel.vue';
-import {createSampleCourseMaterialClient} from './courseMaterialClient';
+import CourseMaterialReadPanel from './CourseMaterialReadPanel.vue';
+import type {CourseMaterialReader} from './courseMaterialReadState';
 import {useAccountStore} from '../../stores/account';
 import {emptyWorkspace,loadWorkspace,saveWorkspace,indexedWorkspace,type Workspace} from '../../services/clientWorkspace';
-const props=withDefaults(defineProps<{integrated?:boolean}>(),{integrated:false});
+const props=withDefaults(defineProps<{integrated?:boolean;materialReader?:CourseMaterialReader}>(),{integrated:false});
 const account=props.integrated?useAccountStore():null;
 const owner=computed(()=>account?.user?.id||'offline');
-const sampleMaterialClient=props.integrated?undefined:createSampleCourseMaterialClient();
 const workspace=ref<Workspace|null>(null),loading=ref(props.integrated),saving=ref(false),changedElsewhere=ref(false);
 let generation=0,alive=true,originalTitle='';
 const courses=ref(props.integrated?[]:createSamples()),selected=ref(''),term=ref('全部学期'),tab=ref('总览'),error=ref(''),message=ref('');
@@ -112,8 +111,8 @@ async function addCustom(){if(saving.value)return;const label=custom.value.trim(
         </article>
         <form class="panel editor" @submit.prevent="addCustom"><label>本课程自定义字段<input v-model="custom" maxlength="60" placeholder="例如：课堂展示"></label><button class="button button--secondary" type="submit">添加字段</button></form>
       </section>
-      <CourseMaterialsPanel v-else-if="tab==='资料'" :owner-id="owner" :course-id="course.id" :client="sampleMaterialClient" />
-      <section v-else class="panel"><h2>课程任务</h2><p>课程任务待接入已有 Task 能力，本样例未查询任务，不能视为没有任务。</p></section>
+      <CourseMaterialReadPanel v-else-if="tab==='资料'" class="panel" :owner-id="owner" :course-id="course.id" :revision="workspace?.revision??0" :enabled="integrated&&!!account?.signedIn" :unavailable="loading||saving||changedElsewhere" :reader="materialReader" />
+      <section v-else class="panel"><h2>课程任务</h2><p>课程任务待接入已有 Task 能力，当前未查询任务，不能视为没有任务。</p></section>
     </template>
     </fieldset>
   </div>

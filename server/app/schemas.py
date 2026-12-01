@@ -51,13 +51,34 @@ class ScheduleCandidatesIn(SchedulePreviewIn):
     preferred_hour: int = Field(default=9, ge=0, le=23, strict=True)
 
 
-class DraftCommitIn(BaseModel):consent:bool=False;calendar_revision:int|None=Field(default=None,ge=0)
+class DraftCommitIn(BaseModel):
+    consent: bool = False
+    calendar_revision: int | None = Field(default=None, ge=0)
+    revision: int | None = Field(default=None, ge=1, strict=True)
+
+
+class DraftRecalculateIn(BaseModel):
+    model_config = {'extra': 'forbid'}
+    revision: int = Field(ge=1, strict=True)
+    calendar_revision: int | None = Field(default=None, ge=0)
+
+
+class DraftSegmentEditIn(DraftRecalculateIn):
+    task_id: str
+    segment_index: int = Field(ge=1, strict=True)
+    starts_at: str
+    fixed: bool = Field(strict=True)
 
 class AttachmentImportIn(BaseModel):index:int=Field(ge=0,le=9);consent:bool=False
 
 class TaskPlanningIn(BaseModel):duration_minutes:int=Field(ge=1,le=1440,strict=True);splittable:bool=False;min_chunk_minutes:int=Field(default=30,ge=30,le=240,strict=True);max_chunk_minutes:int=Field(default=60,ge=30,le=240,strict=True);importance:float=Field(default=0,ge=0,le=1);preference:float=Field(default=0,ge=0,le=1)
 
 class ScheduleSeriesIn(ScheduleItemIn):count:int=Field(ge=2,le=13,strict=True);every_weeks:int=Field(default=1,ge=1,le=4,strict=True);timezone:str='Asia/Shanghai'
+
+class ScheduleCompletionIn(BaseModel):
+    model_config = {'extra': 'forbid'}
+    completed: bool = Field(strict=True)
+
 
 class ScheduleLockIn(BaseModel):locked:bool
 
