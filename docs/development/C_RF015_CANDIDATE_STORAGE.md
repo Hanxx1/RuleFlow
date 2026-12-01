@@ -6,7 +6,11 @@
 
 `server/app/db_migrations/v021_candidate_storage.py` 导出 `VERSION=21`、`NAME='candidate_storage'`、`SQL`、`CHECKSUM` 和 `apply(connection)`；旁置 `021_candidate_storage.sql` 与归档 21 DDL 文本一致。CHECKSUM 为读取后统一 LF 的 SQL 文本 UTF-8 SHA-256，Git 在 Windows 转换 CRLF 不改变摘要。最终编号及运行器加载适配由 A 核定，模块路径与这些导出不预定为整个项目的加载规范。
 
-`apply` 只在已有事务且 FK ON 的同一连接逐条 execute DDL，不开启/提交事务、不登记台账、不使用 executescript、不猜测已应用版本。A 的运行器负责 1–20 前置、BEGIN IMMEDIATE、版本/名称/摘要检查、重复跳过、FK/完整性检查、登记与提交/回滚。**本 PR 不修改 `bootstrap.py` 或旧 `migrations.py`；当前默认启动仍到 v20，运行器接入前不能在产品入口调用存储服务。**
+`apply` 只在已有事务且 FK ON 的同一连接逐条 execute DDL，不开启/提交事务、不登记台账、不使用 executescript、不猜测已应用版本。A 的运行器负责 1–20 前置、BEGIN IMMEDIATE、版本/名称/摘要检查、重复跳过、FK/完整性检查、登记与提交/回滚。
+
+2026-12-01 接入补记：#74 已合入 main，本分支同步基线 `caff096`，新增 `server/app/schema_upgrades/v021_candidate_storage.py`，以 `MIGRATION = Migration(requires=(20,), statements=STATEMENTS)` 注册。`STATEMENTS` 与旧 payload.apply 共用逐条 SQL 解析结果，多行触发器保持完整，归档 DDL 不变。默认 `bootstrap.database()` 现在实际完成 1–21；auth 单独初始化仍只创建认证阶段的 1–2。C 没有另改公共运行器、bootstrap 或旧迁移实现。
+
+payload 的 `CHECKSUM` 仍表示 SQL 文本摘要；**正式台账摘要由 #74 运行器按版本、名称、依赖、SQL 和检查定义计算**，两者用途不同，不能将 payload.CHECKSUM 手工写入台账。重复启动由运行器核对正式摘要并跳过已应用版本；摘要/名称不匹配则停止，禁止覆写既有台账。
 
 两表与三个触发器采用归档方案：集合/原始候选不可更新，人工决策初始 null/0，修改必须逐次递增。旧批次 `case_id`、`result_json`、分析历史、Document 和 Evidence 无回填或覆写。21 初始为空，候选不引用存活 Source/Document 外键，输入删除后仍可读取历史。
 
@@ -36,8 +40,10 @@ Demo reset 仅补候选→集合的 owner 清理顺序，位于旧批次删除�
 
 ## 验证与合入边界
 
-新增 `server/tests/test_notice_candidate_storage.py`：真实隔离导入、完整发布/恢复、不可变约束、原件摘要、来源删除/变更、跨 owner 拒绝、失败来源、旧批次保值、无 Case/Task/Evidence 写入、CAS、文件库重开、双连接竞争和故障回滚。单独验证迁移 payload 回滚、FK/事务前提与归档 SQL 一致；不模拟 A 的正式运行器为已完成。
+新增 `server/tests/test_notice_candidate_storage.py`：真实隔离导入、完整发布/恢复、不可变约束、原件摘要、来源删除/变更、跨 owner 拒绝、失败来源、旧批次保值、无 Case/Task/Evidence 写入、CAS、文件库重开、双连接竞争和故障回滚。业务测试现在依赖真实默认初始化，不再手工应用 payload；payload 回滚仍在真正仅初始化到 v20 的隔离库验证。
 
-执行结果及命令见 [C 工作记录的 RF-015 续记](records/C_notice_case.md)。旧库 v18/v20→27 的归档联合实验保留原作者证据，本轮没有将归档 SQL 实验冒称为 A 正式运行器验收。后续需 A 接入后补空库/旧库、重复启动、名称/摘要冲突和失败恢复联合测试。
+新增 `server/tests/test_candidate_migration_startup.py` 的 7 项真实注册/启动测试：文件及内存空库、非空合成 v20 升级、重复启动/文件重开、原件下载与旧批次保值、台账登记失败完整回滚并重试、正式名称/摘要冲突拒绝、保存候选和人工决策后重开恢复。v20 由未变更的旧初始化创建，构造时仅禁用 v21+ 调用，不以删新表伪造旧库。公共运行器的故障注入测试使用独立空注册目录，保证其测试替身不与正式 v21 冲突，原断言保留。
 
-无公开 HTTP 路由、OpenAPI 变更、前端或 Android 修改；未跑真实模型和真机。RF-016/迁移24 等 D 的22及共享确认，27共享附件另行安排；不生成正式 Case/Task/Evidence。#63 保留，课程资料不混入本 PR。合入由 A/B 确认公共结构后安排。
+执行结果及命令见 [C 工作记录的 RF-015 续记](records/C_notice_case.md)。旧库 v18/v20→27 的归档联合实验保留原作者证据；本轮实际验证正式运行器到 v21，未纳入 D 的 v22，不将其称为 21/22 联合验收。
+
+无公开 HTTP 路由、OpenAPI 变更、前端或 Android 新增修改；未跑真实模型和真机。RF-016/迁移24 等 D 的22及共享确认，27共享附件另行安排；不生成正式 Case/Task/Evidence。#63 已随最新主线合入，本 PR 相对 main 不重复加入课程资料改动。合入由 A/B 确认公共结构后安排。

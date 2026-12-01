@@ -9,7 +9,7 @@ import ClientCalendarPanel from '../../components/ClientCalendarPanel.vue';
 import {loadWorkspace} from '../../services/clientWorkspace';
 import {expandCourses} from '../../services/timetable';
 
-import {androidReminders,isReminderEnabled,saveReminder} from '../../core/native/reminders';
+import {androidReminders,isReminderEnabled,saveReminder,updateSegmentReminder} from '../../core/native/reminders';
 const remind=ref(false),reminderReady=ref(true);
 const props=defineProps<{caseId:string;tasks:any[]}>();
 const account=useAccountStore();
@@ -70,8 +70,11 @@ async function toggleCompletion(item:{id:string;completed?:boolean}){
     if(result?.id!==item.id||result.completed!==completed)throw Error('片段状态未确认，请重试');
     const current=items.value.find(row=>row.id===item.id);
     if(current)current.completed=result.completed;
+    const reminder=updateSegmentReminder(owner,item.id,completed);
     // Navigation can start a list read before this write is acknowledged.
     if(loading.value)await load();
+    const notice=await reminder;
+    if(notice && owner===account.user?.id)message.value=notice;
   }catch(e:any){
     if(owner===account.user?.id)error.value=e?.message||'片段状态保存失败，请重试';
   }finally{working.value=false}

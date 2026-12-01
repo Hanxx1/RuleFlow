@@ -14,15 +14,25 @@ SQL = Path(__file__).with_name('021_candidate_storage.sql').read_text(encoding='
 CHECKSUM = hashlib.sha256(SQL.encode('utf-8')).hexdigest()
 
 
-def apply(connection: sqlite3.Connection) -> None:
-    """Apply once inside the runner's existing FK-on write transaction."""
-    if not connection.in_transaction or connection.execute('PRAGMA foreign_keys').fetchone()[0] != 1:
-        raise RuntimeError('candidate migration requires an active FK-on transaction')
+def _statements() -> tuple[str, ...]:
+    statements = []
     pending = ''
     for line in SQL.splitlines(keepends=True):
         pending += line
         if sqlite3.complete_statement(pending):
-            connection.execute(pending)
+            statements.append(pending)
             pending = ''
     if pending.strip():
         raise RuntimeError('incomplete candidate migration payload')
+    return tuple(statements)
+
+
+STATEMENTS = _statements()
+
+
+def apply(connection: sqlite3.Connection) -> None:
+    """Apply once inside the runner's existing FK-on write transaction."""
+    if not connection.in_transaction or connection.execute('PRAGMA foreign_keys').fetchone()[0] != 1:
+        raise RuntimeError('candidate migration requires an active FK-on transaction')
+    for statement in STATEMENTS:
+        connection.execute(statement)

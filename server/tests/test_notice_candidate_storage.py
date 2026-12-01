@@ -22,9 +22,6 @@ from test_notice_candidate_generation import Model
 @pytest.fixture
 def stored_setup(setup):
     kwargs, connection, *rest = setup
-    connection.execute('BEGIN IMMEDIATE')
-    migration.apply(connection)
-    connection.commit()
     return kwargs, connection, rest
 
 
@@ -262,8 +259,17 @@ def test_immutable_schema_rejects_snapshot_changes_and_revision_jumps(stored_set
     assert restore(stored_setup, result) == result
 
 
-def test_payload_rollback_leaves_v20_data_and_ledger_unchanged(setup):
-    _, connection, *_ = setup
+def test_payload_rollback_leaves_v20_data_and_ledger_unchanged(tmp_path, monkeypatch):
+    from app import auth, bootstrap
+    monkeypatch.setattr(auth, 'DB', tmp_path / 'payload-v20.sqlite')
+    with monkeypatch.context() as legacy:
+        legacy.setattr(bootstrap, 'apply_schema_upgrades', lambda connection: None)
+        bootstrap.database()
+    with closing(auth.conn()) as connection:
+        _assert_payload_rollback(connection)
+
+
+def _assert_payload_rollback(connection):
     before = list(connection.iterdump())
     connection.execute('BEGIN IMMEDIATE')
     migration.apply(connection)

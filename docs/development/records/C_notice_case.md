@@ -533,6 +533,18 @@ B最终字段消费回核及H06双表实际联调未完成，H08依赖A组织真
 
 **交付补记（2026-12-01）：**上述8文件实现提交 `16a63a36df4c7ff023381ea666d3b3ab5f00bea1` 已推送 `feat/RF-015-candidate-persistence`，已建立 [草稿PR #72](https://github.com/Hanxx1/RuleFlow/pull/72)，未合并。PR DES已包含实际改动、298项验证、A运行器接入和A/B合入门槛；#63未变更。本补记仅更新真实交付状态，产品代码未再改变，不重复产品测试。
 
+#### 2026-12-01 续：21号迁移接入正式运行器与启动验收
+
+1. **任务信息** — C，RF-015。用户要求优先接好21并验证空库、v20升级和重复启动，D的22另行负责。只读远端核实 [#73](https://github.com/Hanxx1/RuleFlow/pull/73) 为本分支、head `5bdee0d`；#74公共运行器已合入main。fetch后在干净的原工作区 `RuleFlow-RF015-persistence` / `feat/RF-015-candidate-persistence` 执行 `git merge --no-commit --no-ff origin/main`，基线 `caff096`，自动合并无冲突。当前仅本地接入与验证完成，主线同步及新增改动均未提交、未推送，#73未更新、未合并；RF-015整卡未验收。
+2. **技术实现** — 新增 `server/app/schema_upgrades/v021_candidate_storage.py`，按#74的 `Migration` 定义注册 `requires=(20,)`；既有payload抽出共用 `STATEMENTS`，六条完整SQL（含三个触发器）与归档DDL一致。业务持久化测试改为消费真实bootstrap，不再手工应用payload。新增 `test_candidate_migration_startup.py` 七项测试；公共运行器测试仅加独立注册目录的fixture前置隔离，保留原断言。更新 [接入说明](../C_RF015_CANDIDATE_STORAGE.md)。公共bootstrap/运行器/旧迁移、mobile和scripts相对main无改动，不加入22。
+3. **设计与关键决策** — 采用A已合入的模块发现规范，避免维护第二个启动入口。SQL文本摘要与正式台账摘要分别保留：正式摘要覆盖版本/名称/依赖/语句/检查，本次实际值为 `85ede3d7ac198e513e35676dffc0ec67c97fecc0f7034dd7930e3f99cc125b8c`。非空v20由原初始化（仅暂禁v21+）及真实API合成导入产生，不以删21新表伪造；验证全部旧表行、前20条台账、批次结果及原件hash。重复启动不改任何dump；台账插入失败整版回滚后可重试。
+4. **遇到的问题及解决** — 首次沙箱fetch失败，正常本机权限成功。首轮定向61通过、2错误：合成邮箱example.invalid不被校验接受，修正为example.com；第二轮62通过、1失败为快照按repr排序与台账按版本排序不一致，统一比较顺序后通过，保留全部数据断言。首次全量672通过、14失败、6跳过，14项均为备份工具 `OUTPUT_IN_REPOSITORY`：实际探测发现 `C:/Users/Logic/.git`，默认用户Temp位于其下。未修改备份安全检查，改用Public Documents下新建随机测试临时目录，仅给测试进程设置TEMP/TMP，完整重跑通过。
+5. **测试与验证** — Windows、既有 `../RuleFlow/.runtime/c-venv/Scripts/python.exe`，合成账户/原件及临时SQLite，无真实模型或私人库。最终完整命令：`python -X utf8 -m pytest server/tests -q -p no:cacheprovider --tb=short --disable-warnings`，**686 passed、6 skipped、5 warnings，53.20秒，退出0**。覆盖文件/内存空库初始化到21、非空20→21、旧数据/引用/原件保值、重复启动、候选及CAS决策重开恢复、真实payload/登记失败回滚与恢复、正式名称/摘要冲突拒绝，以及全部后端回归；跳过项按既有显式在线模型开关保留，未删除或新增skip来取绿灯。`check-api-contract.py`通过，指纹 `57fdbabc46aa98c2bac5380aab0ce2b9798c4451abea73fdc9ba0d7230e99546`；最终文档检查297目标通过（未查外链）、路径检查和8份Demo副本检查通过，diff空白检查通过。
+6. **运行证据** — 本会话真实命令回执、七项新增启动测试、原31项存储测试和公共运行器测试；迁移发现探针实际输出version=21/name=candidate_storage/statements=6/requires=(20,)及上述台账摘要。最新main同步待本地提交，未产生新commit或PR变更；历史#72状态不替代本轮已核实的#73。原始Codex会话分享链接/导出待用户保留；无APK。
+7. **未完成与限制** — 等用户确认提交推送后更新#73，独立评审后再合入；22未拉入或联验，不代表21/22联合通过。未接公开候选API、真实Provider或正式确认写入；RF-016/24、预算/幂等、27共享附件仍按原公共依赖推进。未执行前端、Android、真机或真实模型验收。
+
+**提交授权补记：**用户随后明确要求“提交并推送”。本次沿原 `feat/RF-015-candidate-persistence` 分支提交主线 `caff096` 同步及上述21号迁移接入、七项启动测试、测试注册隔离和本人记录，推送以更新#73，不合入main。提交前核对暂存差异及空白检查；生产代码与前节686通过/6跳过的全量验证版本一致，不重复产品测试。另提供可直接用于PR的DES，未自行改写远端PR描述或发布评论。最终commit及推送状态以Git回执为准，前述未提交状态保留为开发阶段快照。
+
 ## 2026-11-22｜远端同步、进度复核与下一阶段建议
 
 ### 1. 任务信息
@@ -980,6 +992,57 @@ Windows，Node／现有 Vitest、Vue 与 Edge。实际执行：
 仅完成 CM-002 输入保护切片，不实现自动保存、进程回收恢复或跨标签页草稿同步；浏览器原生离开提醒受平台限制。真实账号登录／退出链和 Android 返回键／系统终止未验。CM-003 实际删除／恢复、CM-004 资料及 CM-006 Task／时间仍依赖对应公共契约与 B/D 实码，不将本次 UI 修复记为课程全链完成。不修改其他成员记录；本轮改动保留本地等待评审及提交授权。
 
 提交授权补记：用户随后明确要求“提交并推送”。本次仅提交课程页面、草稿保护模块及其 8 项测试、浏览器回归脚本、课程 README 和本记录，共 6 个文件，沿 `fix/CM-002-unsaved-course-edits` 推送。原 RF-014 文档工作区和 `RuleFlow` 任务表改动均排除；提供 PR DES，不创建或合并 PR。前述未提交状态为开发阶段快照，最终 commit 与推送状态以 Git 回执为准。提交前复核实际 diff，业务代码未再修改，沿用本节已记录的 316 项前端测试、构建和浏览器结果，未重复执行产品测试。
+
+### 2026-11-30 续：课程资料只读消费接入切片
+
+#### 1. 任务信息
+
+C；用户要求“开始推进”CM 真实业务接入。本轮基线为 fetch 后 `origin/main` `ea07cb6`，独立工作区 `RuleFlow-CM002-material-query`，分支 `feat/CM-002-material-query-consumer`。状态：C 侧可注入客户端的只读消费与界面已实现、自测通过；生产默认客户端和真实后端链未接，CM-002/004 整卡未完成。未提交、推送、创建 PR 或合并，原工作区未提交修改保留。
+
+#### 2. 技术实现
+
+新增 `mobile/src/features/courses/courseMaterialReadState.ts`、`CourseMaterialReadPanel.vue` 及同名测试文件；修改 `CoursePreview.vue` 资料分区，新增可选 `materialReader` 页面内部依赖。只消费 B 分支 `feat/CM-004-course-materials-core` / `68b098a` 的 list/search 形状；按稳定课程 ID 读取，区分未查询、读取中、空列表、失败与重试，显示资料／索引失效状态。上下文变化同步清空结果并使旧异步请求失效；检索输入变化也清除旧命中，无权资料不保留私有标题／正文。新增 `scripts/test-course-material-reader-browser.cjs`，更新课程 README。没有默认样例客户端，没有业务写入、公共 HTTP／DTO／数据库／迁移／公共 AI／Android 或 B/D 模块改动；未新增项目依赖。
+
+#### 3. 设计与关键决策
+
+B 的课程资料服务尚未接正式认证路由／迁移，不能调用全库搜索后过滤来声称课程授权已落实。因此本切片完成 C 拥有的读取／交互适配，保持现有主应用“未接入”事实；B 客户端可按结构注入，正式装配仍待公共方案确认。页面 owner 仅为消费上下文，认证和课程／Document 版本核验归服务端。Workspace revision 只用于本机失效，不冒充 B 的 scope_revision。前端额外拒绝不在已核验课程列表中的命中，不能代替后端授权；来源文字仅待核对，未构造正式 EvidenceRef。
+
+#### 4. 遇到的问题及解决
+
+沙箱创建依赖 junction 拒绝，正常权限创建后新增测试通过；复用的旧依赖缺少 main 已声明的 local-notifications、cfb、pdf-lib、pdfjs-dist、tesseract.js，初次生产构建失败。核验并移除本任务 junction，保持原依赖目录，按现有锁文件执行 `npm.cmd --prefix mobile ci --ignore-scripts --no-audit --no-fund`，安装239个包，未改清单／lockfile，最终构建通过。浏览器首次因沙箱 Edge 启动失败，随后正常权限 Edge 无法读取沙箱 Vite，首屏超时；将服务与浏览器放在同一本机权限环境后验证通过。Vite HMR WebSocket 仍被浏览器本机网络策略阻止，但测试 HTTP 模块加载和页面交互正常；未修改浏览器安全设置。
+
+#### 5. 测试与验证
+
+Windows，既有 Node、Vitest、Vue、bundled Playwright 和 Edge。实际执行：
+
+- `npm.cmd --prefix mobile test -- src/features/courses/courseMaterialReadState.test.ts src/features/courses/CourseMaterialReadPanel.test.ts`：**2 文件21项通过**，其中状态测试18项、组件文本测试3项。
+- 完整依赖安装后 `npm.cmd --prefix mobile test -- src/features/courses src/services/clientWorkspace.test.ts src/services/timetable.test.ts`：**10 文件85项通过**。覆盖课程档案／保存／草稿保护／备份预览／混合样例及本切片，不是全项目前端测试。
+- `npm.cmd --prefix mobile run build`：vue-tsc 和 Web 生产构建通过，515 modules；有既有 Vite CJS 和大 chunk 提示。
+- `node scripts/test-course-material-reader-browser.cjs`（`COURSE_TEST_BASE=http://127.0.0.1:5187`，`PLAYWRIGHT_MODULE` 指向本机 bundled Playwright）：**通过**。真实 Vue 组件＋合成注入客户端，检查列表／检索、无权内容隐藏、空结果、失败／重试、账号切换迟到响应、课程记录失效及320/390/1280px无横向溢出；无 pageerror。已查看390px截图。
+- 同一服务运行 `node scripts/test-course-draft-browser.cjs .runtime/course-material-reader/draft-regression`：**通过**；真实 IndexedDB 合成课程新增／保存／刷新、未保存输入保护、版本冲突保留与重读、路由离开保护、账号切换及独立样例窄屏回归。
+- `node scripts/check-demo.mjs`：8份样例副本一致。`scripts/check-docs.py`：274个本地链接／图片目标通过，未查外链。`git diff --check`、新增文件逐一 `git diff --no-index --check` 和浏览器脚本 `node --check`：通过。
+
+以上没有真实课程资料 HTTP、服务端认证／迁移、真实模型、完整后端或 Android 验收，不沿用 B 的领域服务测试计作本轮通过。
+
+#### 6. 运行证据
+
+实际源码、测试和浏览器脚本，以及本次 Codex 会话命令回执；本机截图 `.runtime/course-material-reader/materials-390.png`、`draft-regression/courses-mobile.png`、`draft-regression/courses-desktop.png` 已生成，均为合成数据且未提交。基线 `ea07cb6`，无本轮 commit／PR／APK。原始 Codex 会话分享链接或导出待用户保留。
+
+#### 7. 未完成与限制
+
+主应用尚无 materialReader 装配，默认不会访问真实资料，不能宣称真实查询已上线。需要 B／A 确认认证客户端、课程登记及 list/search URL、scope_revision／Document 版本反馈、正式迁移和合入顺序；后续回到同一组件完成真实账号联调。当前只读 surface 不含关联、解绑、停用、恢复或回执写入，未替代 B 的完整客户端；不代写 D 的 Task／时间能力。CM-003确认写入、CM-006、CM-007正式执行仍按各自契约接入；本轮未修改其决策状态。
+
+提交授权补记（2026-11-30）：用户明确要求“提交并推送”。本次仅提交上述课程页接入、只读组件／状态模块及其21项测试、浏览器脚本、课程README和本人记录共8个文件，推送 `feat/CM-002-material-query-consumer`。提交前复核差异，生产代码未再修改，沿用本节85项相关回归、Web构建、浏览器和静态检查结果；最终提交号及推送状态以Git回执为准。提供PR DES，不创建或合并PR；真实HTTP客户端／迁移／账号联调继续待接。
+
+#### PR #63 撤权后的列表缓存修复（2026-11-30）
+
+1. **任务信息** — C；按用户对 [PR #63](https://github.com/Hanxx1/RuleFlow/pull/63) 的可复现反馈，仅修复先可读、后搜索返回无权时仍展示旧标题的问题。基于 `a840024`，沿用 `feat/CM-002-material-query-consumer`；用户已授权独立提交推送，提交号以本次 Git 回执为准，待独立复核，不合并。
+2. **技术实现** — `courseMaterialReadState.ts` 在搜索得到合法的 `unauthorized` 记录后，先用去除私有标题、摘要和依据的受限记录替换列表同 ID 的缓存，再拒绝该搜索结果；其他资料不受影响。新增状态回归，并在既有浏览器脚本加入无需手动刷新即移除原标题及“当前版本已核验”的断言。
+3. **设计与关键决策** — 列表读取后权限仍可能撤销，明确无权反馈必须使列表缓存立即失效，不能只拒绝搜索命中。保留既有身份、课程、请求代次检查；不扩展与 B 重叠组件，不增加 API、DTO、迁移或正式客户端。
+4. **遇到的问题及解决** — 新增回归在修复前实际失败：缓存仍为 `valid`，含旧标题、摘要和依据（18 passed、1 failed）。沙箱 esbuild 读取配置被拒，以正常本机权限运行测试；未改断言取绿灯。浏览器仍出现既有本机策略阻断 Vite HMR WebSocket 提示，HTTP 加载与用例正常，无 pageerror。
+5. **测试与验证** — `npm.cmd --prefix mobile test -- src/features/courses src/services/clientWorkspace.test.ts src/services/timetable.test.ts`：10 文件 **86 passed**。`npm.cmd --prefix mobile run build`：vue-tsc 与 Web 构建通过（515 modules，既有 CJS／大 chunk 提示）。以本机 bundled Playwright、Edge 和回环 Vite 执行 `node scripts/test-course-material-reader-browser.cjs .runtime/course-material-reader/pr63-revocation`：通过，含撤权后旧标题与核验状态消失、无权响应不展示、320/390/1280px 和原列表／检索／身份失效回归。全部使用合成注入客户端，不代表真实 HTTP 认证联调；未执行完整前端、后端或 Android 测试。
+6. **运行证据** — 本次测试命令回执、状态用例与浏览器脚本、PR #63。截图和服务日志位于忽略目录 `.runtime/course-material-reader/pr63-revocation/` 与 `.runtime/course-material-reader/vite-pr63*.log`，不提交。原始 Codex 会话分享／导出待保留。
+7. **未完成与限制** — 正式 API、DTO、迁移及统一组件方案继续由 A/B 协调；本轮仅修复已明确反馈的缓存撤权问题，不宣称真实课程资料接入完成，无 APK。
 
 ## 当前进度与下一工作入口（2026-11-10 历史快照）
 
