@@ -1,5 +1,37 @@
 # 有绪 CampusWeave｜成员 C 开发工作记录
 
+## RF-050｜内部知识索引版本真实性核验（2026-12-01）
+
+### 1. 任务信息
+
+C；用户要求开始最近优先级开发。fetch后main仍为 `caff096`，公共决策Q10及RF-016/迁移24无新确认，按此前说明转做不提前实施迁移的RF-050内部核验。独立工作区 `RuleFlow-RF050-index`、分支 `feat/RF-050-index-verification`，本切片已实现与定向自测，保留本地；未提交、推送、创建或合并PR。RF-050整卡未完成，不把本次开工当作共享结构或接口批准。
+
+### 2. 技术实现
+
+新增 `server/app/services/knowledge_index_verification.py`：冻结的IndexMetadata/IndexVerification和 `verify_knowledge_index`，按owner查Document后流式核实际原件字节数/SHA-256、Document revision、建索引元数据身份与算法，再沿用chunk_lines重建预期片段，逐项比对索引序号、正文、行ID、页码和算法版本；通过前重核原件。缺元数据不根据现状回填旧历史。新增 `server/tests/test_knowledge_index_verification.py` 38项测试及 [内部核验说明](../RF050_INDEX_VERIFICATION.md)。未改已有知识库服务、路由、数据库/迁移、Provider、前端或B/D模块，无新增依赖。
+
+### 3. 设计与关键决策
+
+服务是只读内部入口，可信宿主提供认证身份、原件根目录和同连接metadata reader；未注册默认元数据仓库。回调不得写入、提交或联网，也不能使用客户端/模型提供的版本。通过SAVEPOINT维持单一DB读取视图并保留外层事务；所有检查通过才返回可用版本，失败不暴露原件路径/正文或修复数据。固定内部状态/原因不是正式HTTP或CM-004 DTO。解析内容仍信任原解析器，不代表重新OCR或语义正确；SQLite快照不锁定磁盘字节，返回后的写操作仍需重核。
+
+### 4. 遇到的问题及解决
+
+无特殊运行问题。实现检查中补充成功返回前的第二次原件核验，测试模拟首次probe后原件变化，确保不返回有效版本。新元数据测试只注入已知刚构建合成索引的记录，未为旧索引创建真实台账或安装拟议迁移25。公共确认依赖如实保留，未更改团队决策表。
+
+### 5. 测试与验证
+
+Windows，复用 `../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8`，真实知识库文本导入API、合成账户、隔离内存SQLite与临时原件，不访问真实资料/模型。先运行新增文件34项通过，补版本与资源预算测试后最终命令为 `-m pytest server/tests/test_knowledge_index_verification.py server/tests/test_knowledge_service.py server/tests/test_knowledge_api.py server/tests/test_document_api.py server/tests/test_document_lines.py server/tests/test_form_context.py server/tests/test_notice_source_snapshot.py -q -p no:cacheprovider --tb=short --disable-warnings`：**95 passed、5项既有弃用警告，17.85秒，退出0**，其中新增38项。覆盖真实字节/片段、无元数据、跨owner、错身份/算法/时间记录、Document版本与hash、缺索引/原件/行、篡改引用/正文、核验中原件变化、资源上限、读取不写库及外层事务/异常清理；既有知识检索、正式摘录挂接/删除和来源原件接口回归保留。OpenAPI仍匹配基准 `57fdbabc46aa98c2bac5380aab0ce2b9798c4451abea73fdc9ba0d7230e99546`，路径与8份Demo副本检查通过，新增三个文件逐一空白检查通过，仅既有LF/CRLF提示。未运行完整后端、前端、浏览器、Android或正式元数据仓库联调；不沿用其他任务数字作为本轮结果。
+
+### 6. 运行证据
+
+本轮真实命令回执、38项新增测试与模块/说明。测试文件使用pytest隔离临时库及合成原件，无真实账户资料、密钥、新commit/PR或APK；没有生成正式元数据台账。原始Codex会话分享链接或导出待用户保留，工作记录不替代原始交互证据。
+
+### 7. 未完成与限制
+
+迁移25、建索引/重索引同事务保存元数据、正式读取器、课程资料状态适配和范围过滤检索均未实现。A/B须先确认对应结构、编号及启用范围，B/C共同核对CM-004回调与状态，不能把本函数直接当已批准的公共客户端；所有旧索引仍按未知历史处理。本切片不会自动使现有知识库API返回版本状态。RF-016依赖的v21/v22/迁移24及公共确认另行推进，未接管D/B任务。提交推送须用户授权。
+
+**提交授权补记：**用户随后明确要求“提交并推送”。本次仅提交上述内部只读核验模块、38项测试、内部接入说明和本人记录，共四个文件，推送 `feat/RF-050-index-verification`。生产代码未再修改，沿用本节95项定向回归及静态检查结果；最终提交号和远端状态以Git回执为准。提供PR DES，不创建、编辑或合并PR，前述未提交状态保留为开发阶段快照。
+
 ## RF-023｜资格提示与本机资料读取修复（2026-11-30）
 
 ### 1. 任务信息
@@ -521,6 +553,78 @@ B最终字段消费回核及H06双表实际联调未完成，H08依赖A组织真
 6. **运行证据** — 用户本会话的协调指令、[D 结构意见](https://github.com/Hanxx1/RuleFlow/pull/31#issuecomment-7091645977)、[#35](https://github.com/Hanxx1/RuleFlow/pull/35) 和 [C 给 D 的答复](https://github.com/Hanxx1/RuleFlow/pull/31#issuecomment-7119992978)。仅发布本次获授权的协调评论，未提交／推送本地修改，无新 APK；原始 Codex 会话分享／导出待保留。
 7. **未完成与限制** — D 回核实际 DDL、互斥约束、相互外键写入顺序和回滚；B 核引用消费；随后 A/B 审共享迁移归属、编号和合入顺序，D 回填唯一公共表。本地未切分支／更新主线，生产源码依据远端 compare 核查，无未推送工作被覆盖。
 
+### 2026-12-01 续：迁移21候选持久化独立送审
+
+1. **任务信息** — C，RF-015。用户已转达统一迁移方案和旧库实验通过，明确授权先做候选持久化、暂定21并准备PR；公共运行器由A负责，正式确认等D共享结构，公共结构由A/B确认后合入，#63保留。禁用不可达代理并在本机权限fetch后基线 `origin/main=cdccb2f`（含#71），建立独立工作区 `RuleFlow-RF015-persistence`、分支 `feat/RF-015-candidate-persistence`。状态：候选基础实现及定向自测通过，按本次授权准备提交推送和草稿PR，不合并；具体提交/PR以本节对应Git历史和本会话回执为准，RF-015整卡未验收。
+2. **技术实现** — 新增 `server/app/db_migrations/v021_candidate_storage.py`、旁置SQL及包入口，仅提供迁移payload，SQL与归档21一致，导出版本/名称/规范化SQL摘要和apply；不修改bootstrap、旧迁移或实现公共运行器。新增 `notice_candidate_storage.py`，复用内部预览，发布前/生成后/写锁内核来源及真实原件hash，一次插入完整不可变集合/候选；来源alias转稳定src引用，人工核对单独CAS保存；支持owner隔离、历史读取和过期待核对。Demo reset只补两表清理顺序。新增31项测试及 [接入说明](../C_RF015_CANDIDATE_STORAGE.md)。旧batch.case_id/result_json和正式Case/Task/Evidence不写入，原件不复制。
+3. **设计与关键决策** — 按统一方案拆21与24，不等待D实现21，也不接管D或A模块。运行器拥有写事务/台账/重复跳过，payload只逐条execute。JSON固定UTF-8/排序/紧凑/null/禁NaN；摘要覆盖全快照。保存决策包括ignore均为可修改草稿，不冒充终态回执；source_text无假行，Document使用真实行和实际字节hash。重复分析产生新版本，不声称具备RF-009的持久AI幂等。同一行多alias若会丢失引文字典，明确拒绝。仅内部入口，公开API/Provider未另行接入。
+4. **遇到的问题及解决** — 默认fetch代理不可达、沙箱绕代理DNS失败，本机权限单次fetch成功，未改全局网络配置。两次沙箱pytest停在首个测试初始化；faulthandler显示Windows asyncio socketpair/accept阻塞，均中止，改本机权限后隔离测试通过，不计作测试通过。一次测试命令误列不存在的 `test_source_snapshot.py`，收集失败且零测试；修正为实际 `test_notice_source_snapshot.py` 后运行通过。核对中补失败来源门禁与同一行多alias拒绝，无放宽断言或跳过失败。
+5. **测试与验证** — Windows、复用 `../RuleFlow/.runtime/c-venv/Scripts/python.exe`（Python3.12.14），合成账户、临时内存/文件SQLite与合成原件，未用真实模型或私人库。最终实际命令：`python -m pytest server/tests/test_notice_candidate_storage.py server/tests/test_notice_candidate_service.py server/tests/test_notice_candidate_generation.py server/tests/test_notice_candidate_preview.py server/tests/test_notice_candidate_validation.py server/tests/test_notice_candidate_content.py server/tests/test_notice_migration_baseline.py server/tests/test_notice_source_snapshot.py server/tests/test_source_handoff_boundaries.py server/tests/test_notice_handoff_baseline.py server/tests/test_review_api.py server/tests/test_review_service.py server/tests/test_review_deadline_evidence.py server/tests/test_demo_seed_evidence.py -q -p no:cacheprovider`，**298 passed、5既有弃用警告，14.67秒，退出0**。包含31项新增持久化测试，双连接竞争发布版本1/2、CAS一成功一冲突、重开恢复、来源变化/缺失/越权、部分插入回滚、payload回滚与FK前提、旧批次保值及owner清理。`check-api-contract.py`、`check-paths.py`、`node scripts/check-demo.mjs`（8份）均通过；`check-docs.py`核295个本地目标通过，外链未查；`git diff --check`通过。未运行完整后端、前端或Android测试。
+6. **运行证据** — 本会话真实命令回执、新增测试源码、迁移payload及接入说明；提交/草稿PR可由本节对应Git历史追溯，不预填编号。只读核#63仍open、head为 `54b327b56d0b206bb14a621f2ddbc88be56d25a4`，未变更该PR。旧库18/20→27实验为 [A归档证据](../shared-migration-review/experiment-results.txt)，本轮不重复计为自己的正式运行器测试。原始Codex会话分享链接/导出待用户保留；无APK。
+7. **未完成与限制** — 默认启动仍到20；A需接入21模块并补正式运行器的重复初始化/摘要冲突/旧库/回滚联验，最终编号/加载规范由A核定。公开API、真实Provider、预算和持久调用回执未接；函数返回不明时不可自动重跑模型。RF-016/迁移24等待D的22和公共确认，27另排；本轮没有正式Case/Task/Evidence或课程执行。原件须在受控目录防带外覆写，正式确认须再次核验。合入仍待A/B公共评审；#63及课程资料由用户另外协调。
+
+**交付补记（2026-12-01）：**上述8文件实现提交 `16a63a36df4c7ff023381ea666d3b3ab5f00bea1` 已推送 `feat/RF-015-candidate-persistence`，已建立 [草稿PR #72](https://github.com/Hanxx1/RuleFlow/pull/72)，未合并。PR DES已包含实际改动、298项验证、A运行器接入和A/B合入门槛；#63未变更。本补记仅更新真实交付状态，产品代码未再改变，不重复产品测试。
+
+#### 2026-12-01 续：21号迁移接入正式运行器与启动验收
+
+1. **任务信息** — C，RF-015。用户要求优先接好21并验证空库、v20升级和重复启动，D的22另行负责。只读远端核实 [#73](https://github.com/Hanxx1/RuleFlow/pull/73) 为本分支、head `5bdee0d`；#74公共运行器已合入main。fetch后在干净的原工作区 `RuleFlow-RF015-persistence` / `feat/RF-015-candidate-persistence` 执行 `git merge --no-commit --no-ff origin/main`，基线 `caff096`，自动合并无冲突。当前仅本地接入与验证完成，主线同步及新增改动均未提交、未推送，#73未更新、未合并；RF-015整卡未验收。
+2. **技术实现** — 新增 `server/app/schema_upgrades/v021_candidate_storage.py`，按#74的 `Migration` 定义注册 `requires=(20,)`；既有payload抽出共用 `STATEMENTS`，六条完整SQL（含三个触发器）与归档DDL一致。业务持久化测试改为消费真实bootstrap，不再手工应用payload。新增 `test_candidate_migration_startup.py` 七项测试；公共运行器测试仅加独立注册目录的fixture前置隔离，保留原断言。更新 [接入说明](../C_RF015_CANDIDATE_STORAGE.md)。公共bootstrap/运行器/旧迁移、mobile和scripts相对main无改动，不加入22。
+3. **设计与关键决策** — 采用A已合入的模块发现规范，避免维护第二个启动入口。SQL文本摘要与正式台账摘要分别保留：正式摘要覆盖版本/名称/依赖/语句/检查，本次实际值为 `85ede3d7ac198e513e35676dffc0ec67c97fecc0f7034dd7930e3f99cc125b8c`。非空v20由原初始化（仅暂禁v21+）及真实API合成导入产生，不以删21新表伪造；验证全部旧表行、前20条台账、批次结果及原件hash。重复启动不改任何dump；台账插入失败整版回滚后可重试。
+4. **遇到的问题及解决** — 首次沙箱fetch失败，正常本机权限成功。首轮定向61通过、2错误：合成邮箱example.invalid不被校验接受，修正为example.com；第二轮62通过、1失败为快照按repr排序与台账按版本排序不一致，统一比较顺序后通过，保留全部数据断言。首次全量672通过、14失败、6跳过，14项均为备份工具 `OUTPUT_IN_REPOSITORY`：实际探测发现 `C:/Users/Logic/.git`，默认用户Temp位于其下。未修改备份安全检查，改用Public Documents下新建随机测试临时目录，仅给测试进程设置TEMP/TMP，完整重跑通过。
+5. **测试与验证** — Windows、既有 `../RuleFlow/.runtime/c-venv/Scripts/python.exe`，合成账户/原件及临时SQLite，无真实模型或私人库。最终完整命令：`python -X utf8 -m pytest server/tests -q -p no:cacheprovider --tb=short --disable-warnings`，**686 passed、6 skipped、5 warnings，53.20秒，退出0**。覆盖文件/内存空库初始化到21、非空20→21、旧数据/引用/原件保值、重复启动、候选及CAS决策重开恢复、真实payload/登记失败回滚与恢复、正式名称/摘要冲突拒绝，以及全部后端回归；跳过项按既有显式在线模型开关保留，未删除或新增skip来取绿灯。`check-api-contract.py`通过，指纹 `57fdbabc46aa98c2bac5380aab0ce2b9798c4451abea73fdc9ba0d7230e99546`；最终文档检查297目标通过（未查外链）、路径检查和8份Demo副本检查通过，diff空白检查通过。
+6. **运行证据** — 本会话真实命令回执、七项新增启动测试、原31项存储测试和公共运行器测试；迁移发现探针实际输出version=21/name=candidate_storage/statements=6/requires=(20,)及上述台账摘要。最新main同步待本地提交，未产生新commit或PR变更；历史#72状态不替代本轮已核实的#73。原始Codex会话分享链接/导出待用户保留；无APK。
+7. **未完成与限制** — 等用户确认提交推送后更新#73，独立评审后再合入；22未拉入或联验，不代表21/22联合通过。未接公开候选API、真实Provider或正式确认写入；RF-016/24、预算/幂等、27共享附件仍按原公共依赖推进。未执行前端、Android、真机或真实模型验收。
+
+**提交授权补记：**用户随后明确要求“提交并推送”。本次沿原 `feat/RF-015-candidate-persistence` 分支提交主线 `caff096` 同步及上述21号迁移接入、七项启动测试、测试注册隔离和本人记录，推送以更新#73，不合入main。提交前核对暂存差异及空白检查；生产代码与前节686通过/6跳过的全量验证版本一致，不重复产品测试。另提供可直接用于PR的DES，未自行改写远端PR描述或发布评论。最终commit及推送状态以Git回执为准，前述未提交状态保留为开发阶段快照。
+
+#### 2026-12-01 续：引用转换保留普通文本
+
+1. **任务信息** — C，RF-015。用户要求开始最近模块开发，继续最近的候选持久化切片。开工前工作区干净；fetch 后 main 仍为 `caff096`，本任务本地及远端分支均为 `8941f17`。复用 `RuleFlow-RF015-persistence` / `feat/RF-015-candidate-persistence`，本轮修复保留本地，未提交、推送或合并；RF-015 整卡尚未验收。
+2. **技术实现** — `server/app/services/notice_candidate_storage.py::_candidate` 原递归替换所有字符串和字典键，导致恰好等于局部引用别名的标题、摘要及规则值被改成来源引用。改为仅转换既定的 evidence_ids、evidence_quotes 的键和规则 AST evidence，覆盖规则、材料、任务、语义字段和日期。`server/tests/test_notice_candidate_storage.py` 新增两项回归：实际生成/发布/恢复链保留文本，以及嵌套规则、语义字段、引文和日期引用转换且输入不变。
+3. **设计与关键决策** — 引用身份与普通文字按已存在字段语义处理，不按字符串相等猜测用途。引文值、AST 比较值及自由文本保持原样；不修改 AST 操作符、资格逻辑、DDL、台账摘要、公共 API/Provider、前端或 B/D 模块，无新依赖。
+4. **遇到的问题及解决** — 沙箱 fetch 代理不可达，正常本机权限 fetch 成功。首次测试在 fixture 临时目录创建阶段报 WinError 3，未执行业务；创建忽略目录并在正常本机权限复跑后，新增链路测试真实复现 1 failed（标题由 block 别名变为 src）。修复后该测试通过，扩展断言后定向回归通过，未删断言或跳过失败。
+5. **测试与验证** — Windows，复用 `../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8`，合成模型、账户和隔离 SQLite。最终执行 `-m pytest server/tests/test_notice_candidate_storage.py server/tests/test_candidate_migration_startup.py server/tests/test_notice_candidate_service.py server/tests/test_notice_candidate_generation.py server/tests/test_notice_candidate_content.py -q -p no:cacheprovider --basetemp=.runtime/rf015-reference-regression --tb=short --disable-warnings`：**176 passed，5 项既有弃用警告**。`scripts/check-api-contract.py` 匹配原基准；`scripts/check-docs.py` 297 个本地目标、`scripts/check-paths.py`、`node scripts/check-demo.mjs` 8 份副本和 `git diff --check` 通过。本轮未重跑全量后端、前端或真实模型，不沿用上轮全量数字作为本轮结果。
+6. **运行证据** — 本轮命令回执及上述两项新增测试；测试临时数据位于忽略目录 `.runtime/rf015-reference-*`，无真实资料、新 commit 或 APK。请保留本次原始 Codex 会话分享链接或导出，工作记录不替代原始证据。
+7. **未完成与限制** — 修复仅适用于后续生成保存，不自动重写历史候选。公开候选入口、真实 Provider、预算/幂等及 RF-016 确认事务仍依原公共边界推进；未拉入 D 的 v22。公共结构合入与 PR 评审由 A/B 安排，未将本次普通开工指令视为新增公共协议获批或提交授权。
+
+**本轮提交授权补记：**用户随后明确要求“提交并推送”。本次仅提交上述引用转换修复、两项回归测试和本记录，共三个文件，沿 `feat/RF-015-candidate-persistence` 推送。沿用本轮176项定向回归及静态检查结果，业务代码未再修改；提交号和推送状态以Git回执为准。提供PR DES，不创建或合并PR；前述未提交状态为开发阶段快照。
+
+#### 2026-12-01 续：未支持条件的依据引用持久化修复
+
+1. **任务信息** — C，RF-015。用户要求先推进最高优先级任务，继续候选存储收口。成功 fetch 后 main 为 `caff096`，复用干净工作区 `RuleFlow-RF015-persistence` / `feat/RF-015-candidate-persistence`，本地与远端任务基线均为 `b18fff8`。本轮为模块内部问题修复，保留本地，未提交、推送或合并；RF-015 整卡未验收。
+2. **技术实现** — `server/app/services/notice_candidate_storage.py::_candidate` 补齐 `analysis.unsupported_conditions` 的既定引用转换，将 evidence_ids 和 evidence_quotes 的键保存为集合稳定 source ref。新增 `server/tests/test_notice_candidate_storage.py::test_unsupported_condition_refs_survive_publication_and_restore`，通过合成模型、真实导入、生成、发布及恢复检查引用可追溯、普通文本不被替换和资格保持 UNKNOWN。
+3. **设计与关键决策** — 复用既有按字段转换逻辑；未支持条件同样需要真实来源引用，不能将临时模型别名保存为可追溯依据。条件值及引文正文保留原样。本轮未修改 DDL、迁移摘要、公共 API/Provider、资格引擎、前端或 B/D 模块，无新增依赖。
+4. **遇到的问题及解决** — 代码走读发现该字段已在内容校验中接受并核验，但存储转换列表遗漏。先运行新增回归，实际得到 1 failed、33 deselected：持久化 evidence_ids 仍为 block:rf014 别名。补齐字段后相关回归通过，未删除或跳过失败断言。
+5. **测试与验证** — Windows，复用 `../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8`，隔离账户/SQLite/合成原件，无真实模型。修复后执行 `-m pytest server/tests/test_notice_candidate_storage.py server/tests/test_candidate_migration_startup.py server/tests/test_notice_candidate_service.py server/tests/test_notice_candidate_generation.py server/tests/test_notice_candidate_content.py -q -p no:cacheprovider --basetemp=.runtime/rf015-unsupported-green --tb=short --disable-warnings`：**177 passed，5 项既有弃用警告，14.63 秒，退出 0**。`scripts/check-api-contract.py` 匹配原基准；`scripts/check-docs.py` 297 个本地目标、`scripts/check-paths.py`、`node scripts/check-demo.mjs` 8 份副本及 `git diff --check` 均通过。未运行全量后端、前端、真实模型或设备测试。
+6. **运行证据** — 本轮实际 RED/GREEN 命令回执及新增测试源码；合成临时数据位于忽略目录 `.runtime/rf015-unsupported-red` 和 `.runtime/rf015-unsupported-green`。新提交与 APK 不适用。请保留原始 Codex 会话分享链接或导出，工作记录不替代原始证据。
+7. **未完成与限制** — 修复只影响后续生成保存，不自动改写历史候选。RF-015 公共结构合入仍由 A/B 安排评审；公开候选入口、真实 Provider、预算/幂等及 RF-016/24、D 的 v22 联验继续按既有依赖推进。本次开工授权不视为提交、推送或合入授权。
+
+**提交授权补记（2026-12-02）：**用户明确要求“提交并推送”。本次仅提交上述未支持条件的引用转换修复、新增回归测试及本记录，共三个文件，沿 `feat/RF-015-candidate-persistence` 推送。提交前重新 fetch 并核对实际 diff，沿用业务代码未变的177项相关回归及静态检查结果，不将旧结果写成本轮重跑。提供可直接用于 PR 的 DES，不创建或合并 PR。最终提交及推送状态以 Git 回执为准，上方未提交状态保留为开发阶段快照。
+
+#### 2026-12-02 续：#73 两项复审修复
+
+1. **任务信息** — C，RF-015。按用户要求仅处理 [#73 最新复审](https://github.com/Hanxx1/RuleFlow/pull/73#issuecomment-7332791992) 的多短引保存和 v21 测试兼容问题。复用干净工作区 `RuleFlow-RF015-persistence` / `feat/RF-015-candidate-persistence`，基线及远端 PR head 均为 `70fd8e3`；成功 fetch 后 main 为 `2efecac`。本轮修复与测试完成，未提交、推送或合并。
+2. **技术实现** — `_candidate` 仅拒绝相同稳定来源与相同短引的完全重复对。遇同一来源多短引，复用已有候选 JSON 的 `content_refs`（local_ref → source_ref_index）和 `quoted_sources` 保存对应关系；分析内保留已有候选局部别名，来源选择仍使用原稳定 `src:` ID。无多短引时保持既有输出。v21 测试按版本筛选定义并读取自身 name/checksum，旧数据比较投影旧列；新增合成后续迁移回归。
+3. **设计与关键决策** — 不改 DDL、摘要、运行器或共享接口，无新引用系统/依赖。局部别名仅用于候选内短引绑定，正式确认仍须解析为正式 Evidence。只读核对 D 远端 `origin/feat/RF-038-task-evidence-migration` 的 `test_v022_task_evidence_scope.py::old_database`：双方用暂禁升级的真实 legacy bootstrap 创建 v20，并用旧列投影验证保值；本轮对齐该夹具口径，未宣称与 D 人工沟通或共同验收。
+4. **遇到的问题及解决** — 沙箱下凭据/fetch 及测试临时目录受限；正常本机权限读取评论/fetch 成功。首次沙箱测试无结果，已中止，不计入通过；采用工作区忽略目录设置 TEMP/TMP 后定向测试通过。未修改测试断言来绕过失败。
+5. **测试与验证** — Windows，复用 `../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8`，合成模型、隔离 SQLite/原件。设置 TEMP/TMP 为 `.runtime/review-temp` 后执行 `-m pytest server/tests/test_notice_candidate_storage.py server/tests/test_candidate_migration_startup.py server/tests/test_migration_runner.py server/tests/test_notice_candidate_service.py server/tests/test_notice_candidate_content.py -q -p no:cacheprovider --basetemp=.runtime/rf015-review-final2 --tb=short --disable-warnings`：**162 passed，5 项既有警告，12.94 秒，退出 0**。覆盖文档行/纯文本同来源多短引保存恢复及人工决策、完全重复零写入拒绝、普通文本/短引/嵌套 AST 比较值保留、v20 升级/重复启动及后续迁移存在时 v21 台账验证。`git diff --check` 通过。未运行全量后端、前端、真机或真实模型。
+6. **运行证据** — 本会话实际命令回执与上述测试源码；临时数据位于忽略目录 `.runtime/rf015-review-*`。无本轮新 commit 或 APK；请保留原始 Codex 会话分享链接/导出。
+7. **未完成与限制** — D 的真实 v22 未拉入本分支，后续迁移测试使用合成探针，不作为 21/22 联验。未重写旧候选、扩展公开入口或提前实现确认通用机制。修改保留本地待用户确认提交推送，#73 远端尚未更新，合入仍需增量复审。
+
+**本轮提交授权补记：**用户明确要求“提交并推送，更新远端”。仅提交上述两项复审修复、对应测试和本人记录，共四个文件，沿原 `feat/RF-015-candidate-persistence` 分支推送以更新 #73。提交前核对最终 diff；业务及测试代码与本轮162项通过的版本一致，本次不重复运行。提供增量修复 PR DES，不合并 PR；实际提交号与推送结果以 Git 回执为准，上述未提交状态保留为开发阶段快照。
+
+#### 2026-12-02 续：最新主线同步与候选存储收口验证
+
+1. **任务信息** — C，RF-015。用户要求依次开始优先链路开发；成功 fetch 后 main 为 `2efecac`，任务 head 为 `4ccb26e`。复用 `RuleFlow-RF015-persistence` / `feat/RF-015-candidate-persistence`，执行 `git merge --no-commit --no-ff origin/main` 自动合并，无冲突。合并及本次文档保留本地，未创建提交、推送或合并远端 PR。
+2. **技术实现** — 同步最新主线的构建和索引核验增量；未新增候选业务代码。纠正 `C_RF015_CANDIDATE_STORAGE.md` 对同来源多短引仍被拒绝的过期说明，使其与 `4ccb26e` 实现一致。
+3. **设计与关键决策** — 复用已存在的候选存储及 v21 注册，不重复实现，不提前引入 D 的 v22 或迁移24。RF-014 正式预览接入独立使用最新 main 工作区，避免混入本分支。
+4. **遇到的问题及解决** — 默认 fetch 代理不可达，正常本机权限 fetch 成功。首次沙箱 pytest 无输出，已中止；改用本机权限及隔离临时目录得到真实结果。
+5. **测试与验证** — Windows，既有 `../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8 -m pytest --rootdir=. --basetemp=.runtime/rf015-closeout-local server/tests/test_notice_candidate_storage.py server/tests/test_candidate_migration_startup.py server/tests/test_migration_runner.py -q -p no:cacheprovider --tb=short`：**70 passed，5项既有弃用警告**。覆盖同来源多短引、恢复与决策 CAS、竞争写入、旧库升级及故障回滚；未运行本分支全量后端、真实模型或设备测试。
+6. **运行证据** — 本会话命令回执、既有测试源码及忽略目录 `.runtime/rf015-closeout-local`；本轮无新 commit／APK。原始 Codex 会话分享或导出待用户保留。
+7. **未完成与限制** — RF-015 整卡及 PR 合入仍待独立评审。本地保留未提交的 main 合并；正式 HTTP 候选落库、RF-016、迁移24和真实 v21/v22 联验未实施，不把70项定向结果写作全链验收。
+
+**提交授权补记（2026-12-02）：**用户明确要求本轮“提交并推送”。成功fetch后main仍为`2efecac`，RF-015远端仍为`4ccb26e`，未出现外部更新。完成此前保留的main合并，并纳入本轮同来源多短引说明纠正与收口记录；main既有构建／索引及其他成员记录仅随历史同步，不作为C本轮新增修改。代码与70项通过版本一致，不重复运行产品测试；文档304个本地目标、暂存／工作区diff检查已通过。本轮提交／推送SHA以Git回执为准，提供PR DES，不合并PR。后续共享方案随独立RF-014接入说明交付，未提前实施RF-016。
+
 ## 2026-11-22｜远端同步、进度复核与下一阶段建议
 
 ### 1. 任务信息
@@ -968,6 +1072,57 @@ Windows，Node／现有 Vitest、Vue 与 Edge。实际执行：
 仅完成 CM-002 输入保护切片，不实现自动保存、进程回收恢复或跨标签页草稿同步；浏览器原生离开提醒受平台限制。真实账号登录／退出链和 Android 返回键／系统终止未验。CM-003 实际删除／恢复、CM-004 资料及 CM-006 Task／时间仍依赖对应公共契约与 B/D 实码，不将本次 UI 修复记为课程全链完成。不修改其他成员记录；本轮改动保留本地等待评审及提交授权。
 
 提交授权补记：用户随后明确要求“提交并推送”。本次仅提交课程页面、草稿保护模块及其 8 项测试、浏览器回归脚本、课程 README 和本记录，共 6 个文件，沿 `fix/CM-002-unsaved-course-edits` 推送。原 RF-014 文档工作区和 `RuleFlow` 任务表改动均排除；提供 PR DES，不创建或合并 PR。前述未提交状态为开发阶段快照，最终 commit 与推送状态以 Git 回执为准。提交前复核实际 diff，业务代码未再修改，沿用本节已记录的 316 项前端测试、构建和浏览器结果，未重复执行产品测试。
+
+### 2026-11-30 续：课程资料只读消费接入切片
+
+#### 1. 任务信息
+
+C；用户要求“开始推进”CM 真实业务接入。本轮基线为 fetch 后 `origin/main` `ea07cb6`，独立工作区 `RuleFlow-CM002-material-query`，分支 `feat/CM-002-material-query-consumer`。状态：C 侧可注入客户端的只读消费与界面已实现、自测通过；生产默认客户端和真实后端链未接，CM-002/004 整卡未完成。未提交、推送、创建 PR 或合并，原工作区未提交修改保留。
+
+#### 2. 技术实现
+
+新增 `mobile/src/features/courses/courseMaterialReadState.ts`、`CourseMaterialReadPanel.vue` 及同名测试文件；修改 `CoursePreview.vue` 资料分区，新增可选 `materialReader` 页面内部依赖。只消费 B 分支 `feat/CM-004-course-materials-core` / `68b098a` 的 list/search 形状；按稳定课程 ID 读取，区分未查询、读取中、空列表、失败与重试，显示资料／索引失效状态。上下文变化同步清空结果并使旧异步请求失效；检索输入变化也清除旧命中，无权资料不保留私有标题／正文。新增 `scripts/test-course-material-reader-browser.cjs`，更新课程 README。没有默认样例客户端，没有业务写入、公共 HTTP／DTO／数据库／迁移／公共 AI／Android 或 B/D 模块改动；未新增项目依赖。
+
+#### 3. 设计与关键决策
+
+B 的课程资料服务尚未接正式认证路由／迁移，不能调用全库搜索后过滤来声称课程授权已落实。因此本切片完成 C 拥有的读取／交互适配，保持现有主应用“未接入”事实；B 客户端可按结构注入，正式装配仍待公共方案确认。页面 owner 仅为消费上下文，认证和课程／Document 版本核验归服务端。Workspace revision 只用于本机失效，不冒充 B 的 scope_revision。前端额外拒绝不在已核验课程列表中的命中，不能代替后端授权；来源文字仅待核对，未构造正式 EvidenceRef。
+
+#### 4. 遇到的问题及解决
+
+沙箱创建依赖 junction 拒绝，正常权限创建后新增测试通过；复用的旧依赖缺少 main 已声明的 local-notifications、cfb、pdf-lib、pdfjs-dist、tesseract.js，初次生产构建失败。核验并移除本任务 junction，保持原依赖目录，按现有锁文件执行 `npm.cmd --prefix mobile ci --ignore-scripts --no-audit --no-fund`，安装239个包，未改清单／lockfile，最终构建通过。浏览器首次因沙箱 Edge 启动失败，随后正常权限 Edge 无法读取沙箱 Vite，首屏超时；将服务与浏览器放在同一本机权限环境后验证通过。Vite HMR WebSocket 仍被浏览器本机网络策略阻止，但测试 HTTP 模块加载和页面交互正常；未修改浏览器安全设置。
+
+#### 5. 测试与验证
+
+Windows，既有 Node、Vitest、Vue、bundled Playwright 和 Edge。实际执行：
+
+- `npm.cmd --prefix mobile test -- src/features/courses/courseMaterialReadState.test.ts src/features/courses/CourseMaterialReadPanel.test.ts`：**2 文件21项通过**，其中状态测试18项、组件文本测试3项。
+- 完整依赖安装后 `npm.cmd --prefix mobile test -- src/features/courses src/services/clientWorkspace.test.ts src/services/timetable.test.ts`：**10 文件85项通过**。覆盖课程档案／保存／草稿保护／备份预览／混合样例及本切片，不是全项目前端测试。
+- `npm.cmd --prefix mobile run build`：vue-tsc 和 Web 生产构建通过，515 modules；有既有 Vite CJS 和大 chunk 提示。
+- `node scripts/test-course-material-reader-browser.cjs`（`COURSE_TEST_BASE=http://127.0.0.1:5187`，`PLAYWRIGHT_MODULE` 指向本机 bundled Playwright）：**通过**。真实 Vue 组件＋合成注入客户端，检查列表／检索、无权内容隐藏、空结果、失败／重试、账号切换迟到响应、课程记录失效及320/390/1280px无横向溢出；无 pageerror。已查看390px截图。
+- 同一服务运行 `node scripts/test-course-draft-browser.cjs .runtime/course-material-reader/draft-regression`：**通过**；真实 IndexedDB 合成课程新增／保存／刷新、未保存输入保护、版本冲突保留与重读、路由离开保护、账号切换及独立样例窄屏回归。
+- `node scripts/check-demo.mjs`：8份样例副本一致。`scripts/check-docs.py`：274个本地链接／图片目标通过，未查外链。`git diff --check`、新增文件逐一 `git diff --no-index --check` 和浏览器脚本 `node --check`：通过。
+
+以上没有真实课程资料 HTTP、服务端认证／迁移、真实模型、完整后端或 Android 验收，不沿用 B 的领域服务测试计作本轮通过。
+
+#### 6. 运行证据
+
+实际源码、测试和浏览器脚本，以及本次 Codex 会话命令回执；本机截图 `.runtime/course-material-reader/materials-390.png`、`draft-regression/courses-mobile.png`、`draft-regression/courses-desktop.png` 已生成，均为合成数据且未提交。基线 `ea07cb6`，无本轮 commit／PR／APK。原始 Codex 会话分享链接或导出待用户保留。
+
+#### 7. 未完成与限制
+
+主应用尚无 materialReader 装配，默认不会访问真实资料，不能宣称真实查询已上线。需要 B／A 确认认证客户端、课程登记及 list/search URL、scope_revision／Document 版本反馈、正式迁移和合入顺序；后续回到同一组件完成真实账号联调。当前只读 surface 不含关联、解绑、停用、恢复或回执写入，未替代 B 的完整客户端；不代写 D 的 Task／时间能力。CM-003确认写入、CM-006、CM-007正式执行仍按各自契约接入；本轮未修改其决策状态。
+
+提交授权补记（2026-11-30）：用户明确要求“提交并推送”。本次仅提交上述课程页接入、只读组件／状态模块及其21项测试、浏览器脚本、课程README和本人记录共8个文件，推送 `feat/CM-002-material-query-consumer`。提交前复核差异，生产代码未再修改，沿用本节85项相关回归、Web构建、浏览器和静态检查结果；最终提交号及推送状态以Git回执为准。提供PR DES，不创建或合并PR；真实HTTP客户端／迁移／账号联调继续待接。
+
+#### PR #63 撤权后的列表缓存修复（2026-11-30）
+
+1. **任务信息** — C；按用户对 [PR #63](https://github.com/Hanxx1/RuleFlow/pull/63) 的可复现反馈，仅修复先可读、后搜索返回无权时仍展示旧标题的问题。基于 `a840024`，沿用 `feat/CM-002-material-query-consumer`；用户已授权独立提交推送，提交号以本次 Git 回执为准，待独立复核，不合并。
+2. **技术实现** — `courseMaterialReadState.ts` 在搜索得到合法的 `unauthorized` 记录后，先用去除私有标题、摘要和依据的受限记录替换列表同 ID 的缓存，再拒绝该搜索结果；其他资料不受影响。新增状态回归，并在既有浏览器脚本加入无需手动刷新即移除原标题及“当前版本已核验”的断言。
+3. **设计与关键决策** — 列表读取后权限仍可能撤销，明确无权反馈必须使列表缓存立即失效，不能只拒绝搜索命中。保留既有身份、课程、请求代次检查；不扩展与 B 重叠组件，不增加 API、DTO、迁移或正式客户端。
+4. **遇到的问题及解决** — 新增回归在修复前实际失败：缓存仍为 `valid`，含旧标题、摘要和依据（18 passed、1 failed）。沙箱 esbuild 读取配置被拒，以正常本机权限运行测试；未改断言取绿灯。浏览器仍出现既有本机策略阻断 Vite HMR WebSocket 提示，HTTP 加载与用例正常，无 pageerror。
+5. **测试与验证** — `npm.cmd --prefix mobile test -- src/features/courses src/services/clientWorkspace.test.ts src/services/timetable.test.ts`：10 文件 **86 passed**。`npm.cmd --prefix mobile run build`：vue-tsc 与 Web 构建通过（515 modules，既有 CJS／大 chunk 提示）。以本机 bundled Playwright、Edge 和回环 Vite 执行 `node scripts/test-course-material-reader-browser.cjs .runtime/course-material-reader/pr63-revocation`：通过，含撤权后旧标题与核验状态消失、无权响应不展示、320/390/1280px 和原列表／检索／身份失效回归。全部使用合成注入客户端，不代表真实 HTTP 认证联调；未执行完整前端、后端或 Android 测试。
+6. **运行证据** — 本次测试命令回执、状态用例与浏览器脚本、PR #63。截图和服务日志位于忽略目录 `.runtime/course-material-reader/pr63-revocation/` 与 `.runtime/course-material-reader/vite-pr63*.log`，不提交。原始 Codex 会话分享／导出待保留。
+7. **未完成与限制** — 正式 API、DTO、迁移及统一组件方案继续由 A/B 协调；本轮仅修复已明确反馈的缓存撤权问题，不宣称真实课程资料接入完成，无 APK。
 
 ## 当前进度与下一工作入口（2026-11-10 历史快照）
 
