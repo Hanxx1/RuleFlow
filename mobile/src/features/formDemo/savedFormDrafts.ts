@@ -1,6 +1,6 @@
 import {scenarioFields,scenarios,type Field,type FormValues,type Scenario} from './scenarios'
 import {validPositions,type StoredPositions} from './genericDraftMapping'
-import {draftIdentity} from './savedDraftSession'
+import {beginDraftRevocation,completeDraftRevocation,draftIdentity,getPendingDraftRevocation} from './savedDraftSession'
 
 export const draftRetentionDays = 7
 export const draftRetentionMs = draftRetentionDays * 24 * 60 * 60 * 1000
@@ -20,9 +20,9 @@ export type SavedFormDraft = {
   key:string; scenarioId:string; revision:number; values:FormValues; savedAt:number
 }
 export type DraftReference = {batchId:string; sourceId:string; documentId:string; documentRevision:number; sha256:string; positions?:StoredPositions}
-export type DraftState = {epoch:number; revision:number; records:SavedFormDraft[]}
+export type DraftState = {epoch:number; revision:number; records:SavedFormDraft[]; completedRevocations?:string[]}
 export type DraftSession = {owner:string; epoch:number}
-export type DraftOperation = {type:'open'|'logout'} | ({epoch:number; batch:string} & (
+export type DraftOperation = {type:'open'} | {type:'logout'; revocationId:string} | ({epoch:number; batch:string} & (
   {type:'read'|'clear'} |
   {type:'save'; key:string; scenarioId:string; values:FormValues; revision:number}
 ))
@@ -31,7 +31,16 @@ export class DraftRevisionConflict extends Error {
   constructor() { super('草稿已被其他页面更新、清除或已到期。当前输入仍在，请重新读取保存状态。') }
 }
 export class DraftSessionExpired extends Error {
-  constructor() { super('该账号的草稿会话已结束。请重新登录后再保存或读取草稿。') }
+  constructor(message='该账号的草稿会话已结束。请重新登录后再保存或读取草稿。') { super(message) }
+}
+
+export class DraftRevocationPending extends DraftSessionExpired {
+  constructor(message='上次退出时未能清理本机草稿，草稿暂不可用。请检查浏览器存储后重新登录。') { super(message) }
+}
+
+function pendingRevocation(owner:string) {
+  try { return getPendingDraftRevocation(owner) }
+  catch { throw new DraftRevocationPending('本机草稿清理状态无法确认，草稿暂不可用。请检查浏览器存储后重新登录。') }
 }
 
 export function readDraftReference(key:string): DraftReference | undefined {
@@ -80,9 +89,13 @@ export function validateDraftValues(scenario:Scenario | undefined,values:FormVal
 }
 
 export function applyDraftOperation(previous:DraftState | undefined,operation:DraftOperation,now:number) {
-  const original = previous ?? {epoch:0,revision:0,records:[]}
+  const original:DraftState = previous ?? {epoch:0,revision:0,records:[]}
   if (operation.type==='logout') {
-    return {state:{epoch:original.epoch+1,revision:0,records:[]}}
+    const completed = original.completedRevocations ?? []
+    if (completed.includes(operation.revocationId)) return {state:original}
+    // Keep older IDs too: a delayed retry can arrive after another independent logout.
+    return {state:{epoch:original.epoch+1,revision:0,records:[],
+      completedRevocations:[...completed,operation.revocationId]},revoked:true}
   }
   const active = original.records.filter(draft=>now<draft.savedAt+draftRetentionMs)
   const state = active.length===original.records.length ? original : {...original,records:active}
@@ -132,6 +145,7 @@ async function transact(owner:string,operation:DraftOperation) {
       let failure: unknown
       read.onsuccess = ()=>{
         try {
+          if (operation.type!=='logout' && pendingRevocation(owner)!==null) throw new DraftRevocationPending()
           result = applyDraftOperation(read.result,operation,Date.now())
           if (read.result!==result.state && (read.result || result.state.epoch || result.state.records.length)) {
             store.put(result.state,owner)
@@ -148,6 +162,11 @@ async function transact(owner:string,operation:DraftOperation) {
 }
 
 export async function openDraftSession(owner:string) {
+  const revocationId = pendingRevocation(owner)
+  if (revocationId!==null) {
+    try { await revokeDraftSessions(owner,revocationId) }
+    catch { throw new DraftRevocationPending() }
+  }
   return (await transact(owner,{type:'open'})).state.epoch
 }
 
@@ -165,9 +184,10 @@ export async function clearFormDrafts(session:DraftSession,batch:string) {
   await transact(session.owner,{type:'clear',epoch:session.epoch,batch})
 }
 
-export async function revokeDraftSessions(owner:string) {
-  const {state} = await transact(owner,{type:'logout'})
-  if (typeof BroadcastChannel==='undefined') return
+export async function revokeDraftSessions(owner:string,revocationId=beginDraftRevocation(owner)) {
+  const {state,revoked} = await transact(owner,{type:'logout',revocationId})
+  completeDraftRevocation(owner,revocationId)
+  if (!revoked || typeof BroadcastChannel==='undefined') return
   // The transaction guards old tabs even if they miss this notification.
   try {
     const channel = new BroadcastChannel(channelName)
