@@ -379,14 +379,54 @@ def test_owner_cleanup_orders_candidates_before_batches(stored_setup):
     assert connection.execute('SELECT count(*) FROM import_batches').fetchone()[0] == 0
 
 
-def test_same_line_multiple_aliases_rejected_without_losing_quotes(stored_setup):
+@pytest.mark.parametrize('text_source', [False, True])
+def test_same_source_multiple_quotes_survive_restore_and_decision(stored_setup, text_source):
+    if text_source:
+        connection = stored_setup[1]
+        connection.execute('DELETE FROM source_documents')
+        connection.execute("UPDATE import_sources SET kind='text',metadata_json='{}',extracted_text='请填写奖学金申请表。'")
+        connection.commit()
     model = Model({'requires_course_context': False, 'candidates': [{
         'title': '奖学金', 'source_refs': [
             {'ref': 'block:input-1-1', 'quote': '填写'},
             {'ref': 'block:input-1-1', 'quote': '申请表'}]}]})
+
+    def complete(request, timeout):
+        payload = json.loads(model(request))
+        if request.phase == 'content':
+            blocks = json.loads(request.user)['blocks']
+            evidence = {'evidence_ids': [block['id'] for block in blocks],
+                        'evidence_quotes': {block['id']: block['text'] for block in blocks}}
+            payload['tasks'][0].update(deepcopy(evidence))
+            payload['unsupported_conditions'] = [{'value': blocks[0]['id'], **deepcopy(evidence)}]
+        return json.dumps(payload, ensure_ascii=False)
+
+    result = publish(stored_setup, complete=complete)
+    candidate = result['candidates'][0]['candidate']
+    stable, = candidate['source_refs']
+    assert stable in result['source_snapshot']['refs']
+    assert candidate['quoted_sources'] == [
+        {'source_ref': stable, 'quote': '填写'}, {'source_ref': stable, 'quote': '申请表'}]
+    aliases = {entry['local_ref']: candidate['quoted_sources'][entry['source_ref_index']]
+               for entry in candidate['content_refs']}
+    assert len(aliases) == 2
+    for entry in [candidate['analysis']['tasks'][0], candidate['analysis']['unsupported_conditions'][0]]:
+        assert set(entry['evidence_ids']) == set(aliases)
+        assert entry['evidence_quotes'] == {alias: quote['quote'] for alias, quote in aliases.items()}
+    assert restore(stored_setup, result) == result
+    assert decide(stored_setup, result)['decision']['source_refs'] == [stable]
+    assert restore(stored_setup, result)['candidates'][0]['candidate'] == candidate
+
+
+def test_identical_source_quotes_are_rejected_without_writes(stored_setup):
+    model = Model({'requires_course_context': False, 'candidates': [{
+        'title': '奖学金', 'source_refs': [
+            {'ref': 'block:input-1-1', 'quote': '填写'},
+            {'ref': 'block:input-1-1', 'quote': '填写'}]}]})
+    before = list(stored_setup[1].iterdump())
     with pytest.raises(CandidateValidationError, match='^CANDIDATE_REFERENCE_DUPLICATE$'):
         publish(stored_setup, complete=lambda request, timeout: model(request))
-    assert counts(stored_setup[1])['notice_candidate_sets'] == 0
+    assert list(stored_setup[1].iterdump()) == before
 
 
 def test_reference_conversion_preserves_text_equal_to_a_local_alias(stored_setup):
@@ -449,7 +489,8 @@ def test_unsupported_condition_refs_survive_publication_and_restore(stored_setup
     assert restore(stored_setup, result) == result
 
 
-def test_reference_conversion_covers_nested_rules_semantics_and_dates_without_changing_values():
+@pytest.mark.parametrize('shared_source', [False, True])
+def test_reference_conversion_covers_nested_rules_semantics_and_dates_without_changing_values(shared_source):
     alias, stable = 'block:rf014-example', 'src:stable'
     evidence = {'evidence_ids': [alias], 'evidence_quotes': {alias: alias}}
     leaf = {'op': 'eq', 'field': 'profile.major', 'value': alias, 'evidence': [alias]}
@@ -472,20 +513,27 @@ def test_reference_conversion_covers_nested_rules_semantics_and_dates_without_ch
                                             'evidence_ids': [alias]}], 'review_reasons': [alias]}
     snapshot = {'refs': {stable: {'source_id': 'source', 'document_id': 'document',
                                 'document_revision': 1, 'line_id': 'line'}}}
+    if shared_source:
+        item['source_refs'].append(item['source_refs'][0] | {'quote': 'another quote'})
+        item['content_refs'].append({'local_ref': 'block:other', 'source_ref_index': 1})
     before = deepcopy(item)
     result = _candidate(item, snapshot)
+    reference = alias if shared_source else stable
     expected = deepcopy(before)
     expected_analysis = expected['analysis']
     entries = [*expected_analysis['rules'], *expected_analysis['materials'],
                *expected_analysis['tasks'], expected_analysis['audience'],
                expected_analysis['submission'], *expected_analysis['external_references']]
     for entry in entries:
-        entry['evidence_ids'] = [stable]
-        entry['evidence_quotes'] = {stable: alias}
+        entry['evidence_ids'] = [reference]
+        entry['evidence_quotes'] = {reference: alias}
     ast = expected_analysis['rules'][0]['ast']
-    ast['evidence'] = ast['args'][0]['evidence'] = ast['args'][1]['args'][0]['evidence'] = [stable]
+    ast['evidence'] = ast['args'][0]['evidence'] = ast['args'][1]['args'][0]['evidence'] = [reference]
     assert result['analysis'] == expected_analysis
-    assert result['dates'] == [{'id': 'date:one', 'quote': alias, 'evidence_ids': [stable]}]
-    assert result['quoted_sources'] == [{'source_ref': stable, 'quote': alias}]
+    assert result['dates'] == [{'id': 'date:one', 'quote': alias, 'evidence_ids': [reference]}]
+    assert result['quoted_sources'] == [{'source_ref': stable, 'quote': ref['quote']}
+                                       for ref in item['source_refs']]
+    if shared_source:
+        assert result['content_refs'] == item['content_refs']
     assert result['title'] == alias and result['review_reasons'] == [alias]
     assert item == before

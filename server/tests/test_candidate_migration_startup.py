@@ -26,13 +26,14 @@ def snapshot(connection):
 
 
 def assert_v21(connection):
-    assert [row[0] for row in ledger(connection)] == list(range(1, 22))
-    upgrade, = runner._load_upgrades()
+    assert [row[0] for row in ledger(connection) if row[0] <= 21] == list(range(1, 22))
+    upgrade, = [item for item in runner._load_upgrades() if item.version == 21]
     assert (upgrade.version, upgrade.name) == (21, 'candidate_storage')
     assert upgrade.migration.requires == (20,)
     assert upgrade.migration.statements == payload.STATEMENTS
     assert ''.join(upgrade.migration.statements) == payload.SQL
-    assert ledger(connection)[-1][1:3] == ('candidate_storage', upgrade.checksum)
+    row = connection.execute('SELECT name,checksum FROM schema_migrations WHERE version=21').fetchone()
+    assert tuple(row) == ('candidate_storage', upgrade.checksum)
     assert connection.execute('PRAGMA foreign_keys').fetchone()[0] == 1
     assert connection.execute('PRAGMA foreign_key_check').fetchall() == []
     assert connection.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
@@ -93,18 +94,24 @@ def v20(tmp_path, monkeypatch):
     with closing(auth.conn()) as connection:
         assert [row[0] for row in ledger(connection)] == list(range(1, 21))
         before = snapshot(connection)
+        # Match D's old-column projection: later rebuilds may append columns.
+        columns = {table: [row[1] for row in connection.execute(f'PRAGMA table_info("{table}")')]
+                   for table in before}
         assert before['import_batches'] and before['source_documents'] and before['evidence_lines']
         assert 'notice_candidate_sets' not in before
-    return path, before, headers, original, raw, batch, response.json()['data']
+    return path, before, headers, original, raw, batch, response.json()['data'], columns
 
 
 def test_populated_v20_upgrade_preserves_all_old_rows_and_original_access(v20):
-    path, before, headers, original, raw, batch, analyzed = v20
+    path, before, headers, original, raw, batch, analyzed, columns = v20
     bootstrap.database()
     with closing(auth.conn()) as connection:
         assert_v21(connection)
         after = snapshot(connection)
-        assert {table: after[table] for table in before if table != 'schema_migrations'} == {
+        projected = {table: sorted((tuple(row) for row in connection.execute(
+            'SELECT ' + ','.join(f'"{column}"' for column in names) + f' FROM "{table}"')), key=repr)
+            for table, names in columns.items() if table != 'schema_migrations'}
+        assert projected == {
             table: values for table, values in before.items() if table != 'schema_migrations'}
         assert sorted(ledger(connection)[:20], key=repr) == before['schema_migrations']
         assert after['notice_candidate_sets'] == after['notice_candidates'] == []
@@ -117,6 +124,19 @@ def test_populated_v20_upgrade_preserves_all_old_rows_and_original_access(v20):
     response = client.get('/api/v1/documents/' + original['document_id'] + '/content', headers=headers)
     assert response.status_code == 200
     assert hashlib.sha256(response.content).digest() == hashlib.sha256(raw).digest()
+
+
+def test_v21_checks_allow_a_later_migration(v20, monkeypatch):
+    # Synthetic successor only: do not import or implement D's v22 here.
+    upgrades = runner._load_upgrades()
+    successor = runner._Upgrade(upgrades[-1].version + 1, 'successor_probe',
+        runner.Migration(statements=('CREATE TABLE successor_probe(id INTEGER)',),
+                         requires=(21,)), 'synthetic-successor-checksum')
+    monkeypatch.setattr(runner, '_load_upgrades', lambda: (*upgrades, successor))
+    test_populated_v20_upgrade_preserves_all_old_rows_and_original_access(v20)
+    with closing(auth.conn()) as connection:
+        assert connection.execute('SELECT name FROM schema_migrations WHERE version=?',
+                                  (successor.version,)).fetchone()[0] == 'successor_probe'
 
 
 def test_ledger_write_failure_rolls_back_real_payload_and_retry_succeeds(v20):

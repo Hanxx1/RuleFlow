@@ -569,6 +569,18 @@ B最终字段消费回核及H06双表实际联调未完成，H08依赖A组织真
 
 **提交授权补记（2026-12-02）：**用户明确要求“提交并推送”。本次仅提交上述未支持条件的引用转换修复、新增回归测试及本记录，共三个文件，沿 `feat/RF-015-candidate-persistence` 推送。提交前重新 fetch 并核对实际 diff，沿用业务代码未变的177项相关回归及静态检查结果，不将旧结果写成本轮重跑。提供可直接用于 PR 的 DES，不创建或合并 PR。最终提交及推送状态以 Git 回执为准，上方未提交状态保留为开发阶段快照。
 
+#### 2026-12-02 续：#73 两项复审修复
+
+1. **任务信息** — C，RF-015。按用户要求仅处理 [#73 最新复审](https://github.com/Hanxx1/RuleFlow/pull/73#issuecomment-7332791992) 的多短引保存和 v21 测试兼容问题。复用干净工作区 `RuleFlow-RF015-persistence` / `feat/RF-015-candidate-persistence`，基线及远端 PR head 均为 `70fd8e3`；成功 fetch 后 main 为 `2efecac`。本轮修复与测试完成，未提交、推送或合并。
+2. **技术实现** — `_candidate` 仅拒绝相同稳定来源与相同短引的完全重复对。遇同一来源多短引，复用已有候选 JSON 的 `content_refs`（local_ref → source_ref_index）和 `quoted_sources` 保存对应关系；分析内保留已有候选局部别名，来源选择仍使用原稳定 `src:` ID。无多短引时保持既有输出。v21 测试按版本筛选定义并读取自身 name/checksum，旧数据比较投影旧列；新增合成后续迁移回归。
+3. **设计与关键决策** — 不改 DDL、摘要、运行器或共享接口，无新引用系统/依赖。局部别名仅用于候选内短引绑定，正式确认仍须解析为正式 Evidence。只读核对 D 远端 `origin/feat/RF-038-task-evidence-migration` 的 `test_v022_task_evidence_scope.py::old_database`：双方用暂禁升级的真实 legacy bootstrap 创建 v20，并用旧列投影验证保值；本轮对齐该夹具口径，未宣称与 D 人工沟通或共同验收。
+4. **遇到的问题及解决** — 沙箱下凭据/fetch 及测试临时目录受限；正常本机权限读取评论/fetch 成功。首次沙箱测试无结果，已中止，不计入通过；采用工作区忽略目录设置 TEMP/TMP 后定向测试通过。未修改测试断言来绕过失败。
+5. **测试与验证** — Windows，复用 `../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8`，合成模型、隔离 SQLite/原件。设置 TEMP/TMP 为 `.runtime/review-temp` 后执行 `-m pytest server/tests/test_notice_candidate_storage.py server/tests/test_candidate_migration_startup.py server/tests/test_migration_runner.py server/tests/test_notice_candidate_service.py server/tests/test_notice_candidate_content.py -q -p no:cacheprovider --basetemp=.runtime/rf015-review-final2 --tb=short --disable-warnings`：**162 passed，5 项既有警告，12.94 秒，退出 0**。覆盖文档行/纯文本同来源多短引保存恢复及人工决策、完全重复零写入拒绝、普通文本/短引/嵌套 AST 比较值保留、v20 升级/重复启动及后续迁移存在时 v21 台账验证。`git diff --check` 通过。未运行全量后端、前端、真机或真实模型。
+6. **运行证据** — 本会话实际命令回执与上述测试源码；临时数据位于忽略目录 `.runtime/rf015-review-*`。无本轮新 commit 或 APK；请保留原始 Codex 会话分享链接/导出。
+7. **未完成与限制** — D 的真实 v22 未拉入本分支，后续迁移测试使用合成探针，不作为 21/22 联验。未重写旧候选、扩展公开入口或提前实现确认通用机制。修改保留本地待用户确认提交推送，#73 远端尚未更新，合入仍需增量复审。
+
+**本轮提交授权补记：**用户明确要求“提交并推送，更新远端”。仅提交上述两项复审修复、对应测试和本人记录，共四个文件，沿原 `feat/RF-015-candidate-persistence` 分支推送以更新 #73。提交前核对最终 diff；业务及测试代码与本轮162项通过的版本一致，本次不重复运行。提供增量修复 PR DES，不合并 PR；实际提交号与推送结果以 Git 回执为准，上述未提交状态保留为开发阶段快照。
+
 ## 2026-11-22｜远端同步、进度复核与下一阶段建议
 
 ### 1. 任务信息

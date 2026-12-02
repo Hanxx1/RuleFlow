@@ -107,11 +107,14 @@ def _candidate(item, snapshot):
         if len(matches) != 1:
             _reject('CANDIDATE_SOURCE_INVALID')
         stable.append(matches[0])
-    # Two quote aliases for the same line cannot safely collapse into the
-    # evidence_quotes dictionary: reject instead of silently losing a quote.
-    if len(set(stable)) != len(stable):
+    # Source identity excludes the quote. Only identical source/quote pairs
+    # are duplicates; distinct quotes must keep their own content bindings.
+    pairs = [(key, ref['quote']) for key, ref in zip(stable, item['source_refs'], strict=True)]
+    if len(set(pairs)) != len(pairs):
         _reject('CANDIDATE_REFERENCE_DUPLICATE')
-    aliases = {entry['local_ref']: stable[entry['source_ref_index']] for entry in item['content_refs']}
+    shared_source = len(set(stable)) != len(stable)
+    aliases = {entry['local_ref']: (entry['local_ref'] if shared_source
+               else stable[entry['source_ref_index']]) for entry in item['content_refs']}
 
     def rewrite_ast(node):
         result = dict(node)
@@ -142,13 +145,18 @@ def _candidate(item, snapshot):
         if analysis.get(field) is not None:
             analysis[field] = rewrite_evidence(analysis[field])
 
-    return {'candidate_key': item['preview_id'], 'kind': item['kind'], 'title': item['title'],
+    result = {'candidate_key': item['preview_id'], 'kind': item['kind'], 'title': item['title'],
             'course_id': item['course_id'], 'eligibility': 'UNKNOWN',
             'source_refs': list(dict.fromkeys(stable)),
             'quoted_sources': [{'source_ref': key, 'quote': ref['quote']}
                                for key, ref in zip(stable, item['source_refs'], strict=True)],
             'analysis': analysis, 'dates': [rewrite_evidence(value) for value in item['dates']],
             'review_reasons': item['review_reasons']}
+    if shared_source:
+        # Reuse the preview's local_ref -> quote index mapping in candidate JSON.
+        # These aliases remain candidate-local, never formal Evidence IDs.
+        result['content_refs'] = [dict(entry) for entry in item['content_refs']]
+    return result
 
 
 def generate_and_store_notice_candidates(open_connection, *, owner_id, batch_id,
