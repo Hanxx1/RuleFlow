@@ -1,5 +1,37 @@
 # 有绪 CampusWeave｜成员 C 开发工作记录
 
+## RF-050｜内部知识索引版本真实性核验（2026-12-01）
+
+### 1. 任务信息
+
+C；用户要求开始最近优先级开发。fetch后main仍为 `caff096`，公共决策Q10及RF-016/迁移24无新确认，按此前说明转做不提前实施迁移的RF-050内部核验。独立工作区 `RuleFlow-RF050-index`、分支 `feat/RF-050-index-verification`，本切片已实现与定向自测，保留本地；未提交、推送、创建或合并PR。RF-050整卡未完成，不把本次开工当作共享结构或接口批准。
+
+### 2. 技术实现
+
+新增 `server/app/services/knowledge_index_verification.py`：冻结的IndexMetadata/IndexVerification和 `verify_knowledge_index`，按owner查Document后流式核实际原件字节数/SHA-256、Document revision、建索引元数据身份与算法，再沿用chunk_lines重建预期片段，逐项比对索引序号、正文、行ID、页码和算法版本；通过前重核原件。缺元数据不根据现状回填旧历史。新增 `server/tests/test_knowledge_index_verification.py` 38项测试及 [内部核验说明](../RF050_INDEX_VERIFICATION.md)。未改已有知识库服务、路由、数据库/迁移、Provider、前端或B/D模块，无新增依赖。
+
+### 3. 设计与关键决策
+
+服务是只读内部入口，可信宿主提供认证身份、原件根目录和同连接metadata reader；未注册默认元数据仓库。回调不得写入、提交或联网，也不能使用客户端/模型提供的版本。通过SAVEPOINT维持单一DB读取视图并保留外层事务；所有检查通过才返回可用版本，失败不暴露原件路径/正文或修复数据。固定内部状态/原因不是正式HTTP或CM-004 DTO。解析内容仍信任原解析器，不代表重新OCR或语义正确；SQLite快照不锁定磁盘字节，返回后的写操作仍需重核。
+
+### 4. 遇到的问题及解决
+
+无特殊运行问题。实现检查中补充成功返回前的第二次原件核验，测试模拟首次probe后原件变化，确保不返回有效版本。新元数据测试只注入已知刚构建合成索引的记录，未为旧索引创建真实台账或安装拟议迁移25。公共确认依赖如实保留，未更改团队决策表。
+
+### 5. 测试与验证
+
+Windows，复用 `../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8`，真实知识库文本导入API、合成账户、隔离内存SQLite与临时原件，不访问真实资料/模型。先运行新增文件34项通过，补版本与资源预算测试后最终命令为 `-m pytest server/tests/test_knowledge_index_verification.py server/tests/test_knowledge_service.py server/tests/test_knowledge_api.py server/tests/test_document_api.py server/tests/test_document_lines.py server/tests/test_form_context.py server/tests/test_notice_source_snapshot.py -q -p no:cacheprovider --tb=short --disable-warnings`：**95 passed、5项既有弃用警告，17.85秒，退出0**，其中新增38项。覆盖真实字节/片段、无元数据、跨owner、错身份/算法/时间记录、Document版本与hash、缺索引/原件/行、篡改引用/正文、核验中原件变化、资源上限、读取不写库及外层事务/异常清理；既有知识检索、正式摘录挂接/删除和来源原件接口回归保留。OpenAPI仍匹配基准 `57fdbabc46aa98c2bac5380aab0ce2b9798c4451abea73fdc9ba0d7230e99546`，路径与8份Demo副本检查通过，新增三个文件逐一空白检查通过，仅既有LF/CRLF提示。未运行完整后端、前端、浏览器、Android或正式元数据仓库联调；不沿用其他任务数字作为本轮结果。
+
+### 6. 运行证据
+
+本轮真实命令回执、38项新增测试与模块/说明。测试文件使用pytest隔离临时库及合成原件，无真实账户资料、密钥、新commit/PR或APK；没有生成正式元数据台账。原始Codex会话分享链接或导出待用户保留，工作记录不替代原始交互证据。
+
+### 7. 未完成与限制
+
+迁移25、建索引/重索引同事务保存元数据、正式读取器、课程资料状态适配和范围过滤检索均未实现。A/B须先确认对应结构、编号及启用范围，B/C共同核对CM-004回调与状态，不能把本函数直接当已批准的公共客户端；所有旧索引仍按未知历史处理。本切片不会自动使现有知识库API返回版本状态。RF-016依赖的v21/v22/迁移24及公共确认另行推进，未接管D/B任务。提交推送须用户授权。
+
+**提交授权补记：**用户随后明确要求“提交并推送”。本次仅提交上述内部只读核验模块、38项测试、内部接入说明和本人记录，共四个文件，推送 `feat/RF-050-index-verification`。生产代码未再修改，沿用本节95项定向回归及静态检查结果；最终提交号和远端状态以Git回执为准。提供PR DES，不创建、编辑或合并PR，前述未提交状态保留为开发阶段快照。
+
 ## RF-023｜资格提示与本机资料读取修复（2026-11-30）
 
 ### 1. 任务信息
