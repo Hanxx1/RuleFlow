@@ -1064,6 +1064,18 @@ Windows，既有 Node、Vitest、Vue、bundled Playwright 和 Edge。实际执�
 
 **提交授权补记（2026-12-02）：**用户明确要求“提交并推送”。再次fetch后main仍为`2efecac`；提交范围仅内部资料版本核验模块、23项新增测试、接入方案及本记录，共四文件，推送`feat/CM-004-material-verification`。业务和测试代码未再修改，沿用本节76项通过结果，不写成本轮重跑；补记后的文档检查302个本地目标通过。提供PR DES，不创建或合并PR；正式HTTP/迁移/B服务适配仍待具体公共范围确认。最终SHA与推送状态以本次Git回执为准，上方未授权/未提交为开发阶段快照。请保留原始Codex会话分享链接或导出。
 
+### 2026-12-02 续：CM-004 B/C资料列表与检索组合验证
+
+1. **任务信息** — C；用户明确要求“开始推进”前述B/C组合验证。fetch后main仍`2efecac`，B分支仍`b770bc5`；从已推送C提交`4a0693a`建独立工作区`RuleFlow-CM004-composition`、分支`feat/CM-004-material-composition`。本轮完成显式组合实验、诊断和可转达结论，未提交/推送/创建PR；正式课程资料链未验收。
+2. **技术实现** — 新增`server/tests/cm004_composition_checks.py`18项，固定读取B的完整SHA `b770bc5a9b43318147972c3c2abf273b1519b9f8` 中两个资料/检索模块到pytest临时目录；私有加载并绑定B同提交检索依赖。测试子类仅覆写verify调用C内部完整核验，其余领域流程复用B；另用未覆写B验证两处状态诊断。新增[组合验证说明](../CM004_COMPOSITION_CHECKS.md)，仅更新本人原CM-002/004记录，未改生产代码/API/迁移/前端/B/D模块，无新依赖。
+3. **设计与关键决策** — 尚未合入的B Git对象不成为默认测试依赖：文件采用显式命令收集，缺指定对象报错，无自动fetch或skip。完整verifier是测试接缝，不是B正式实现；领域草案表仅在隔离SQLite初始化。元数据仅注入测试中实际观察到的新索引记录，课程范围/权限仍由B处理；不拿全库命中做前端范围过滤。
+4. **遇到的问题及解决** — 真实复现B双回调状态损失：字节改变返回pending_verification而非document_changed，全部片段丢失返回index_version_unknown而非index_missing。拟议测试接缝保留C完整状态，未越界修改B；两个诊断断言明确仅描述现状，不冒充产品验收。最初建分支名test/后在未修改文件前调整为feat/CM-004-material-composition，遵循本地类型命名。运行无特殊环境失败；使用已验证正常本机权限和本次独立临时目录。
+5. **测试与验证** — Windows、既有`../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8`。首轮显式组合15 passed、5 warnings；增加SQL容量范围、幂等/stale及回执故障回滚三项后最终命令：`-m pytest server/tests/cm004_composition_checks.py server/tests/test_course_material_verification.py server/tests/test_knowledge_index_verification.py server/tests/test_knowledge_service.py server/tests/test_knowledge_api.py server/tests/test_document_api.py server/tests/test_document_lines.py -q -p no:cacheprovider --basetemp=.runtime/cm004-composition-final --tb=short --disable-warnings`：**94 passed、5项既有警告、15.15秒、退出0**，含18项组合实验（2项为现状诊断）。真实导入/合成账户/临时原件及隔离库验证实际行引用、同owner课外及跨owner隔离、空范围/无命中、5001条课外片段不占本课容量、多课共享解绑、失效不检索、同键复放/冲突、stale零写入和真实触发器注入的事务回滚。OpenAPI原指纹、8份Demo副本、路径及diff检查通过；未跑完整后端、正式HTTP/迁移、前端/浏览器或Android。
+6. **运行证据** — 本次实际命令回执、18项组合检查、固定B源码SHA和组合说明；忽略目录`.runtime/cm004-composition-first`、`.runtime/cm004-composition-final`仅含测试临时资料，不提交。无真实私人资料/密钥、新commit/PR或APK。原始Codex会话分享或导出待保留。
+7. **未完成与限制** — 主应用无新增装配；未实现正式建索引元数据、课程关系迁移、认证客户端或默认服务接缝；18项包含测试子类和注入元数据，不是完整生产链。B回核完整核验依赖及pending_verification投影，A协调具体接口和连续迁移顺序后才能正式改公共范围；技术结论见说明，不代记团队接受。此前提交授权仅覆盖4a0693a，不沿用到本轮，改动保留本地。
+
+**本轮提交授权补记（2026-12-02）：**用户明确要求“提交并推送”。仅提交组合检查脚本、组合验证说明和本人记录三文件，沿`feat/CM-004-material-composition`推送；前置为已推送的`4a0693a`，评审合入先核验模块、后组合验证，或以核验分支作为本PR比较基线。测试脚本未修改，沿用本节94项通过结果，不写成本轮重跑；提交前补跑文档/空白检查。提供PR DES，不创建或合并PR；公共接缝/HTTP/迁移批准仍独立处理，最终提交号及推送状态以Git回执为准。上方未授权/未提交保留为开发阶段快照。
+
 ## 当前进度与下一工作入口（2026-11-10 历史快照）
 
 本节只索引下方原任务记录，不新建平行验收结论。当时安排为：**暂停 CM 开发，先完成 C 的近期 RF 工作**；后续已恢复 CM 页面开发，最新进展见上方 CM-002 的 11-12 补记。团队任务编号、分工、检查点及验收标准保持原约定。
