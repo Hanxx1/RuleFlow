@@ -32,7 +32,7 @@ Demo reset 仅补候选→集合的 owner 清理顺序，位于旧批次删除�
 
 每个 ref 为 `src:` 加规范化身份数组的 SHA-256，身份顺序为 source_id、kind、document_id、document_revision、document_sha256、line_id、text_sha256。快照另存与生成器同规则的脱敏行 `analysis_content_hash`。规范化 JSON 为 UTF-8、键排序、紧凑分隔符、保留 null、禁止 NaN。集合摘要覆盖整份快照。
 
-候选分析、规则 AST、日期和引文中的内部 alias 转成稳定来源 ref，仍然不是正式 EvidenceRef。为避免两个不同引文 alias 折叠为同一字典键而丢失依据，同一候选对同一行的多 alias 暂拒绝；可以用包含所需内容的单条引文重新分析。资格始终 UNKNOWN，内容仍需用户核对，不因存储而获得执行权限。
+候选分析、规则 AST、日期和引文中的内部 alias 通常转成稳定来源 ref，仍然不是正式 EvidenceRef。同一候选对同一行引用不同短引时，保留候选内局部 alias，通过 `content_refs` 的 source_ref_index 定位 `quoted_sources` 中的稳定来源及具体短引，避免字典键折叠丢失依据；仅完全相同的来源/短引对被拒绝。局部 alias 不可直接用于正式执行，RF-016 仍须转换正式 Evidence。资格始终 UNKNOWN，内容仍需用户核对，不因存储而获得执行权限。
 
 人工决策字段为 `action`（create_case/link_case/ignore）、`title`、`source_refs`、可选 `target_case_id`。非 ignore 必须选该候选原有引用；link_case 目标必须是同 owner 已有 Case。拒绝重复引用、未知字段、资格结论或执行状态。保存只代表核对草稿；**ignore 也没有终态回执，可继续修改**。正式确认门禁、目标 Review 版本和终态锁定留给 RF-016/迁移24，不以本草稿代替最终确认协议。
 
