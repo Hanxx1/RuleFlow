@@ -2,10 +2,14 @@ import {createApp,effectScope,ssrContextKey} from 'vue';
 import {expect,it,vi} from 'vitest';
 import TimetableView from './TimetableView.vue';
 import {emptyWorkspace,loadWorkspace,saveWorkspace} from '../services/clientWorkspace';
+import {api} from '../core/http';
+import {requirePrivacyReview} from '../services/privacyGuard';
 import {courseConflicts,parseTimetableText} from '../services/timetable';
-import {applyImport,hasImportChange,previewImport} from '../services/timetableImport';
+import {applyImport,chooseMeeting,hasImportChange,previewImport} from '../services/timetableImport';
 
-vi.mock('../stores/account',()=>({useAccountStore:()=>({user:{id:'owner'}})}));
+vi.mock('../core/http',()=>({api:vi.fn()}));
+vi.mock('../services/privacyGuard',()=>({requirePrivacyReview:vi.fn()}));
+vi.mock('../stores/account',()=>({useAccountStore:()=>({user:{id:'owner'},signedIn:true})}));
 vi.mock('../services/clientWorkspace',async importOriginal=>({
   ...await importOriginal<typeof import('../services/clientWorkspace')>(),
   loadWorkspace:vi.fn(),saveWorkspace:vi.fn(),
@@ -47,7 +51,10 @@ it('previews before saving, ignores an identical reimport, and retains correctio
     expect(saveWorkspace).toHaveBeenCalledTimes(1);
     page.text.value=moved;
     page.parse();
-    expect(page.rows.value.map((r:any)=>r.kind)).toEqual(['changed','missing']);
+    expect(page.rows.value.map((r:any)=>r.kind)).toEqual(['ambiguous','missing']);
+    await page.confirmImport();
+    expect(saveWorkspace).toHaveBeenCalledTimes(1);
+    page.resolveMeeting(page.rows.value[0],id);
     expect(stored.courses[0].weekday).toBe(1);
     await page.confirmImport();
     expect(stored.courses).toHaveLength(2);
@@ -63,7 +70,7 @@ it('preserves manual edits when both the source and user changed the same time i
   const [course]=parse(first);
   course.startTime='07:45';
   const rows=previewImport([course],parse(moved));
-  expect(applyImport([course],rows)[0]).toMatchObject({weekday:3,startTime:'07:45',endTime:'10:00'});
+  expect(applyImport([course],[chooseMeeting(rows[0],course.id)])[0]).toMatchObject({weekday:3,startTime:'07:45',endTime:'10:00'});
 });
 
 it('leaves ambiguous same-name meetings untouched and matches exact meetings regardless of order',()=>{
@@ -72,7 +79,12 @@ it('leaves ambiguous same-name meetings untouched and matches exact meetings reg
   expect(ambiguous[0].kind).toBe('ambiguous');
   expect(applyImport(saved,ambiguous)).toEqual(saved);
   const rows=previewImport(saved,parse(moved+'\n'+first));
-  expect(rows.find(row=>row.kind==='changed')?.before?.id).toBe(saved[1].id);
+  expect(rows.find(row=>row.kind==='ambiguous')?.options?.map(option=>option.course.id)).toEqual([saved[1].id]);
+  const added=applyImport(saved,[chooseMeeting(ambiguous[0],'new')]);
+  expect(added).toHaveLength(3);
+  expect(added.slice(0,2)).toEqual(saved);
+  const alternate=previewImport(saved,parse(moved.replace('周三','周四')))[0];
+  expect(()=>applyImport(saved,[chooseMeeting(ambiguous[0],saved[0].id),chooseMeeting(alternate,saved[0].id)])).toThrow('只能替换一次');
 });
 
 it('detects a week-15 conflict after reimport while preserving a manual time and week-16 cancellation', () => {
@@ -93,7 +105,9 @@ it('detects a week-15 conflict after reimport while preserving a manual time and
   const parsed = parseTimetableText([weekly, unknownPeriod].join('\n'), '2026-09-07', '2027-01-10');
   expect(parsed.unparsed).toEqual([unknownPeriod]);
   const changes = previewImport(saved, parsed.courses);
-  expect(changes.map(row => row.kind)).toEqual(['changed', 'missing']);
+  expect(changes.map(row => row.kind)).toEqual(['ambiguous', 'missing']);
+  expect(applyImport(saved,changes)).toEqual(saved);
+  changes[0]=chooseMeeting(changes[0],saved[0].id);
   expect(courseConflicts(saved)).toEqual([]);
 
   const confirmed = applyImport(saved, changes);
@@ -105,3 +119,87 @@ it('detects a week-15 conflict after reimport while preserving a manual time and
   expect(confirmed[1]).toEqual(saved[1]);
   expect(courseConflicts(confirmed).map(hit => hit.starts_at)).toEqual(['2026-12-16T09:00:00+08:00']);
 });
+
+function deferred<T>(){
+  let resolve!:(value:T)=>void, reject!:(error:Error)=>void;
+  const promise=new Promise<T>((yes,no)=>{resolve=yes;reject=no});
+  return {promise,resolve,reject};
+}
+
+async function withPage(run:(page:any)=>Promise<void>){
+  vi.resetAllMocks();
+  const stored=emptyWorkspace('owner');
+  stored.courses=parse(first);
+  vi.mocked(loadWorkspace).mockResolvedValue(stored);
+  vi.mocked(saveWorkspace).mockImplementation(async input=>({...input,revision:input.revision+1}));
+  const scope=effectScope(),app=createApp({});
+  app.provide(ssrContextKey,{});
+  const page=app.runWithContext(()=>scope.run(()=>(TimetableView as any).setup({}, {expose:()=>{}})));
+  try{await page.reload();await run(page)}finally{scope.stop()}
+}
+
+it('captures confirmed values before delayed storage and isolates failed manual edits',()=>withPage(async page=>{
+  page.text.value=second;page.parse();
+  const pending=deferred<void>();
+  vi.mocked(saveWorkspace).mockImplementationOnce(async input=>{await pending.promise;return {...input,revision:1}});
+  const saving=page.confirmImport();
+  page.rows.value[0].draft.startTime='14:00';
+  pending.resolve();await saving;
+  expect(page.data.value.courses[1].startTime).toBe('13:00');
+  const initial=JSON.parse(JSON.stringify(page.data.value.courses));
+  const rejectNext=()=>vi.mocked(saveWorkspace).mockRejectedValueOnce(Error('disk full'));
+  rejectNext();await page.cancelDate(page.data.value.courses[0],{target:{value:'2026-09-14'}});
+  rejectNext();await page.remove(initial[0].id);
+  rejectNext();page.form.value.title='未保存';await page.add();
+  rejectNext();await page.demo();
+  expect(page.data.value.courses).toEqual(initial);
+  await page.remove(initial[1].id);
+  expect(vi.mocked(saveWorkspace).mock.lastCall?.[0].courses).toEqual([initial[0]]);
+}));
+
+it('binds privacy confirmation to the selected file and never uploads a replacement silently',()=>withPage(async page=>{
+  const guard=deferred<any>();
+  vi.mocked(requirePrivacyReview).mockReturnValueOnce(guard.promise);
+  const a=new File(['A'],'a.pdf'),b=new File(['B'],'b.pdf');
+  page.file.value=a;page.consent.value=true;
+  const upload=page.upload();
+  expect(requirePrivacyReview).toHaveBeenCalledWith('',[a],'',true);
+  page.file.value=b;
+  expect(page.consent.value).toBe(false);
+  guard.resolve({});await upload;
+  expect(api).not.toHaveBeenCalled();
+}));
+
+it.each(['success','failure'])('ignores a late %s after a newer file preview',outcome=>withPage(async page=>{
+  const old=deferred<any>();
+  vi.mocked(api).mockReturnValueOnce(old.promise).mockResolvedValueOnce({lines:[{text:second}]});
+  page.file.value=new File(['A'],'a.pdf');page.consent.value=true;
+  const a=page.upload();
+  await vi.waitFor(()=>expect(api).toHaveBeenCalledTimes(1));
+  const init=vi.mocked(api).mock.calls[0][1]!;
+  expect(((init.body as FormData).get('file') as File).name).toBe('a.pdf');
+  page.file.value=new File(['B'],'b.pdf');page.consent.value=true;
+  await page.upload();
+  expect(init.signal?.aborted).toBe(true);
+  if(outcome==='success')old.resolve({lines:[{text:first}]});else old.reject(Error('stale'));
+  await a;
+  expect(page.text.value).toBe(second);
+  expect(page.rows.value[0].source.title).toBe('课程乙');
+  expect(page.error.value).toBe('');
+}));
+
+it.each(['text','cancel','semester','consent'])('invalidates file parsing on %s change',change=>withPage(async page=>{
+  const pending=deferred<any>();
+  vi.mocked(api).mockReturnValueOnce(pending.promise);
+  page.file.value=new File(['A'],'a.pdf');page.consent.value=true;
+  const upload=page.upload();
+  await vi.waitFor(()=>expect(api).toHaveBeenCalledTimes(1));
+  if(change==='text')page.text.value=second;
+  if(change==='cancel')page.clearPreview();
+  if(change==='semester')page.semesterEnd.value='2027-01-17';
+  if(change==='consent')page.consent.value=false;
+  expect(vi.mocked(api).mock.calls[0][1]?.signal?.aborted).toBe(true);
+  pending.resolve({lines:[{text:first}]});await upload;
+  expect(page.text.value).toBe(change==='text'?second:'');
+  expect(page.rows.value).toHaveLength(0);
+}));

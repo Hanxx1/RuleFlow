@@ -6,7 +6,7 @@ function sameRule(a:Course,b:Course){
   return fields.every(field=>a[field]===b[field]);
 }
 type Kind='added'|'changed'|'unchanged'|'ambiguous'|'missing';
-export type ImportRow={kind:Kind; source:Course; before?:Course; draft:Course};
+export type ImportRow={kind:Kind; source:Course; before?:Course; draft:Course; options?:Stored[]};
 type Stored={course:Course; source:Course};
 
 function matched(source:Course,{course,source:baseline}:Stored):ImportRow {
@@ -34,7 +34,7 @@ export function previewImport(saved:Course[],incoming:Course[]):ImportRow[]{
     if(course.semesterStart!==semesterStart || course.semesterEnd!==semesterEnd)continue;
     // Existing imports already retain the original source line, including legacy records.
     const source=parseTimetableText(course.evidence.text,semesterStart,semesterEnd).courses[0];
-    if(source && source.title===course.title)available.push({course,source});
+    available.push({course,source:source?.title===course.title ? source : course});
   }
   const rows:ImportRow[]=[];
   for(const title of new Set([...incoming.map(c=>c.title),...available.map(s=>s.source.title)])){
@@ -51,14 +51,30 @@ export function previewImport(saved:Course[],incoming:Course[]):ImportRow[]{
         remaining.splice(remaining.indexOf(matches[0]),1);
       }else unmatched.push(c);
     }
-    if(unmatched.length===1 && remaining.length===1){
-      rows.push(matched(unmatched[0],remaining[0]));
-    }else{
-      for(const c of unmatched)rows.push({kind:remaining.length?'ambiguous':'added',source:c,draft:{...c}});
+    const hasExistingTitle=available.some(item=>item.course.title===title);
+    for(const source of unmatched){
+      rows.push({
+        kind:hasExistingTitle?'ambiguous':'added',
+        source, draft:{...source},
+        options:hasExistingTitle ? remaining : undefined,
+      });
+    }
+    if(!unmatched.length){
       for(const old of remaining)rows.push({kind:'missing',source:old.source,before:old.course,draft:old.course});
     }
   }
   return rows;
+}
+
+// An unresolved row leaves every saved meeting untouched.
+export function chooseMeeting(row:ImportRow,choice:string):ImportRow {
+  const {source,options}=row;
+  if(!options)throw Error('此课次无需选择');
+  if(!choice)return {kind:'ambiguous',source,options,draft:{...source}};
+  if(choice==='new')return {kind:'added',source,options,draft:{...source}};
+  const target=options.find(item=>item.course.id===choice);
+  if(!target)throw Error('请重新选择要替换的课次');
+  return {...matched(source,target),kind:'changed',options};
 }
 
 export function hasImportChange(row:ImportRow){
@@ -67,7 +83,10 @@ export function hasImportChange(row:ImportRow){
 }
 export function applyImport(saved:Course[],rows:ImportRow[]){
   const next=[...saved];
+  const targets=new Set<string>();
   for(const row of rows.filter(hasImportChange)){
+    if(targets.has(row.draft.id))throw Error('同一课次只能替换一次，请重新选择');
+    targets.add(row.draft.id);
     validateCourse(row.draft);
     const index=next.findIndex(c=>c.id===row.draft.id);
     if(index<0)next.push(row.draft);
