@@ -1,5 +1,37 @@
 # 有绪 CampusWeave｜成员 C 开发工作记录
 
+## RF-019｜补充通知差异核对内部实现（2026-12-02）
+
+### 1. 任务信息
+
+C；用户在RF-016共享方案尚未确认时，明确要求开始所建议的RF-019差异纯函数切片。已读本地／仓库规则、README、团队归属与任务卡，成功fetch核对main仍为`2efecac`；新建独立工作区 `RuleFlow-RF019-diff`、分支 `feat/RF-019-notice-diff`。状态：内部比较与回归实现，未提交／推送／创建PR，RF-019整卡未完成。
+
+### 2. 技术实现
+
+新增 `server/app/services/notice_analysis_diff.py`，内部快照构造 `snapshot_notice_analysis`、纯比较 `compare_notice_analyses` 及冻结JSON结果。比较条件／未支持条件、材料、步骤和日期；区分新增／移除观察、内容变化、依据变化、核对原因变化及不可靠配对；保留双方原始项、短引与提供文本摘要、明确人工修正及UNKNOWN。新增 `server/tests/test_notice_analysis_diff.py` 和说明 `docs/development/RF019_NOTICE_DIFF.md`。未修改正式入口、现有Review/Provider、数据库、共享Schema、前端、B/D模块或Android，无新增依赖。
+
+### 3. 设计与关键决策
+
+只比较已授权宿主提供的同owner／Case递增版本，不声称字段相等就是授权；完整数组缺失直接拒绝，防止误报全部删除。提示键仅为精确label／title／日期role，不当业务ID；先精确多重集合匹配，重复组剩余项一律ambiguous，重命名不模糊合并。依据变化与内容变化分开；来源缺失／错误短引保留待核对。日期复用既有提取器重核有界原句，ISO可解析不等于有原文依据。人工值只复制保留，不制定自动覆盖政策；结果固定applied:false，不使Review／草稿失效，不改有效截止或Task状态。
+
+### 4. 遇到的问题及解决
+
+首轮29 passed、2 failed，失败为测试helper重复传入revision；修正测试调用后36项通过，未放松产品断言。随后发现“短引存在但日期value被改写”尚未标记；新增真实Review／人工截止用例断言得到1 failed，补复用extract_dates核对后相关回归128项通过。启动前纠正走读时AST校验函数所在模块为ai而非rules，未修改已有校验器。其余最终补测结果见下节实际回执。
+
+### 5. 测试与验证
+
+Windows，既有 `../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8`；全为合成资料、隔离账户／SQLite，无真实模型。`-m pytest --rootdir=. --basetemp=.runtime/rf019-regression server/tests/test_notice_analysis_diff.py server/tests/test_date_candidates.py server/tests/test_review_service.py server/tests/test_analysis_retry.py server/tests/test_notice_candidate_content.py server/tests/test_ai.py -q -p no:cacheprovider --tb=short`：**128 passed、5项既有弃用警告**。含当时36项新增测试、真实上传／Review和确认入口，比较前后DB dump一致，人工截止2026-12-15及done任务保留。之后新增4项review原因／日期原句一致性回归，以相同六文件及 `--basetemp=.runtime/rf019-final` 最终运行：**132 passed、5项既有弃用警告，其中40项新增**。`scripts/check-api-contract.py` 保持main原基线 `57fdbabc46aa98c2bac5380aab0ce2b9798c4451abea73fdc9ba0d7230e99546`；`scripts/check-docs.py` **300个本地链接／图片目标通过**（不含外链），`scripts/check-paths.py`、8份Demo副本及 `git diff --check` 通过。未运行全量后端、前端、真实模型或设备测试。
+
+### 6. 运行证据
+
+本会话实际命令回执、新增测试源码；合成临时数据在忽略目录 `.runtime/rf019-first`、`.runtime/rf019-green`、`.runtime/rf019-date-red`、`.runtime/rf019-regression`、`.runtime/rf019-final`。本轮尚无commit／PR／APK。原始Codex会话分享或导出待用户保留，开发记录不能替代原始证据。
+
+### 7. 未完成与限制
+
+当前仅内部四类观察比较，不比较整份通知语义；没有正式历史数据适配器、页面／API、用户采纳、有效要求更新或B/D失效联动。快照真实性、历史完整性、来源授权和实际原件版本由未来可信宿主负责；本函数不核文件字节／数据库版本，也不能撤销原要求。RF-016／020及消费者版本契约、人工覆盖和关联Review保全仍需团队确认；本切片未提前批准或实现这些共享改动。工作保留本地等待评审及提交授权。
+
+**提交授权补记（2026-12-02）：**用户明确要求提交并推送本轮RF-019。再次成功fetch后核对main仍为`2efecac`，提交范围仅内部比较模块、40项新增测试、实现说明及本人记录，共4个文件；业务和测试代码未再修改，沿用上述132项通过及原契约检查结果，不把既有结果写成本次重跑。提交前复核diff并实跑文档／空白检查，提交及远端SHA以本次Git回执为准。提供可直接用于PR的DES，不自行创建或合并PR；本次提交授权不代表正式差异采纳／跨模块失效方案获批。
+
 ## RF-050｜内部知识索引版本真实性核验（2026-12-01）
 
 ### 1. 任务信息
