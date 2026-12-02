@@ -1052,6 +1052,18 @@ Windows，既有 Node、Vitest、Vue、bundled Playwright 和 Edge。实际执�
 6. **运行证据** — 本次测试命令回执、状态用例与浏览器脚本、PR #63。截图和服务日志位于忽略目录 `.runtime/course-material-reader/pr63-revocation/` 与 `.runtime/course-material-reader/vite-pr63*.log`，不提交。原始 Codex 会话分享／导出待保留。
 7. **未完成与限制** — 正式 API、DTO、迁移及统一组件方案继续由 A/B 协调；本轮仅修复已明确反馈的缓存撤权问题，不宣称真实课程资料接入完成，无 APK。
 
+### 2026-12-02 续：CM-004 真实资料版本核验接入准备
+
+1. **任务信息** — C；用户要求优先检查CM后明确“开始”，按建议推进CM-002/004课程资料真实接入。正常本机权限fetch成功，main仍为`2efecac`；新建独立工作区`RuleFlow-CM004-verification`、分支`feat/CM-004-material-verification`。本轮完成内部版本核验适配及公共接入评审方案，未提交、推送或创建PR；正式课程资料链与整卡未验收。
+2. **技术实现** — 新增`server/app/services/course_material_verification.py`，`inspect_course_material_version`按owner读取Document、比较课程关系保存的revision/hash，再调用RF-050真实原件/元数据/片段核验；只对valid返回版本，同一SAVEPOINT内读取，保留外层事务。新增`server/tests/test_course_material_verification.py`共23项；新增[接入方案](../CM004_VERIFICATION_INTEGRATION.md)。未修改B服务、公共知识检索、API/OpenAPI、迁移、前端、Android或D模块，无新依赖。
+3. **设计与关键决策** — 先完成C内部可独立验证的版本门禁。课程归属及关系授权仍由可信宿主/B负责，不把owner查Document误写成课程授权。旧索引无建索引元数据保持未知，坏关联/解析未就绪使用内部pending_verification；该状态不是已批准UI/HTTP DTO。核查B远端`b770bc5`后发现双回调会丢失完整核验原因，且主线页面不接受pending_verification、主线search尚无document_ids过滤；将B/C适配、迁移/元数据、正式URL/DTO、原件保护及装配范围写入具体提案，未代记团队确认。
+4. **遇到的问题及解决** — 首轮沙箱61项均在临时目录setup阶段报WinError 3，未执行业务；创建忽略目录并按批准的正常本机权限复跑，既有38项通过、新增23项因测试夹具错误读取account返回值的id而setup失败。改用实际导入Document.owner_id，不改产品账户格式；最终六文件回归通过。新增文件空白检查仅有既有Git LF/CRLF提示，no-index退出1代表存在新增差异，未发现空白错误。
+5. **测试与验证** — Windows、既有`../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8`，实际命令：`-m pytest server/tests/test_course_material_verification.py server/tests/test_knowledge_index_verification.py server/tests/test_knowledge_service.py server/tests/test_knowledge_api.py server/tests/test_document_api.py server/tests/test_document_lines.py -q -p no:cacheprovider --basetemp=.runtime/cm004-verification-final --tb=short --disable-warnings`：**76 passed、5 warnings、9.70秒、退出0**，含新增23项。真实文本导入API/合成账户/隔离SQLite/临时原件，覆盖版本、字节/片段、缺原件/索引/元数据、越权零文件/metadata访问、异常清理和外层事务保留；读取前后dump与字节不变。OpenAPI匹配原指纹`57fdbabc46aa98c2bac5380aab0ce2b9798c4451abea73fdc9ba0d7230e99546`，8份Demo副本及路径检查通过，文档301个本地目标通过（不含外链）；新增三个文件逐一空白检查及原跟踪diff检查完成。未运行完整后端、B组合服务、正式路由/迁移、前端/浏览器、真实账号、模型或Android测试。
+6. **运行证据** — 本轮实际命令回执、新增23项测试源码、内部模块与接入说明。合成临时数据在忽略目录`.runtime/cm004-verification-tests`及`.runtime/cm004-verification-final`；无真实校园资料/密钥、提交、PR或APK。原始Codex会话分享链接或导出待用户保留，工作记录不能替代原始证据。
+7. **未完成与限制** — 主应用仍无真实客户端装配；本函数未调用B服务、不登记课程范围或检查课程成员关系，不提供检索/关联/解绑，不建正式索引元数据台账。HTTP URL/DTO、最终连续迁移编号及与B事务/原件保护的接入范围需A/B协调确认后实施，具体见方案；不将“开始”当作具体公共协议签认。B/D能力沿既有主责推进，CM-003/006/007未新增实现；未获提交推送授权，保留本地。
+
+**提交授权补记（2026-12-02）：**用户明确要求“提交并推送”。再次fetch后main仍为`2efecac`；提交范围仅内部资料版本核验模块、23项新增测试、接入方案及本记录，共四文件，推送`feat/CM-004-material-verification`。业务和测试代码未再修改，沿用本节76项通过结果，不写成本轮重跑；补记后的文档检查302个本地目标通过。提供PR DES，不创建或合并PR；正式HTTP/迁移/B服务适配仍待具体公共范围确认。最终SHA与推送状态以本次Git回执为准，上方未授权/未提交为开发阶段快照。请保留原始Codex会话分享链接或导出。
+
 ## 当前进度与下一工作入口（2026-11-10 历史快照）
 
 本节只索引下方原任务记录，不新建平行验收结论。当时安排为：**暂停 CM 开发，先完成 C 的近期 RF 工作**；后续已恢复 CM 页面开发，最新进展见上方 CM-002 的 11-12 补记。团队任务编号、分工、检查点及验收标准保持原约定。
