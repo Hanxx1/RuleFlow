@@ -294,6 +294,19 @@ Windows，复用 `../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8`，从�
 6. **运行证据** — 本会话实际 Git/pytest/文档命令回执及 PR #60；准确新提交 SHA 与 CI 运行链接待推送后在本会话提供，原始 Codex 分享/导出待保留。测试仅隔离 SQLite、合成来源与注入模型，无 APK。
 7. **未完成与限制** — 等待独立评审与最终复核；未声称 RF-014 整卡验收。正式识别兼容方案、RF-015 迁移/共享附件和课程 API/DTO 仍由 A 协调。同步 main 引入的其他成员历史提交不作为本轮新增修改计功，也未代写其他成员记录。
 
+#### 2026-12-02 续：RF-014 受控多事项预览 HTTP 与页面接入
+
+1. **任务信息** — C；用户要求依次开始开发，并在本次公共范围确认中明确选择“已确认 RF-014 上述接入范围”。成功fetch核对 `origin/main=2efecac`，从最新main创建 `RuleFlow-RF014-live-preview`／`feat/RF-014-live-preview`。状态：真实调用装配及合成回归完成，未提交／推送／创建PR，RF-014整卡未验收。RF-015复用原工作区收口；RF-016／迁移24及v22顺序未获本次新增确认。
+2. **技术实现** — 新增 `server/app/api/notice_candidates.py`，main仅挂载router；现有 `ai.py` 增加 `complete_notice_json` 单次受限传输，保留旧complete_json/analyze。新增 `CandidatePreviewPanel.vue`、`candidatePreview.ts` 及两文件测试，装配现有ImportSourcesView；显式选择来源／授权、依据与原句、资格UNKNOWN、取消／身份／版本变化丢弃结果。新增两份后端测试、浏览器脚本和 `RF014_LIVE_PREVIEW.md`，`.env.example` 新增默认关闭开关。有意更新OpenAPI指纹，仅新增已确认路径和输入schema。无DDL、依赖、Android或B/D业务修改。
+3. **设计与关键决策** — 独立预览接口不触发旧单Case分析；受控开关默认关闭，production/prod拒绝开启。复用内部快照及隐私／引用校验，模型调用前释放读连接；认证owner只从会话取，所有成功／错误no-store且不回显原始异常。每次HTTP无隐藏重试，限制超时、token、响应字节及完整结束；前端取消不能撤销远端费用，不自动重放该POST。RF-009/010未完成前不宣称持久幂等或全局预算。
+4. **遇到的问题及解决** — 首次后端测试因新工作区 `.runtime` 父目录不存在出现30项setup errors，创建忽略目录后30项通过。首次复用旧node_modules时新增页13项通过但构建缺少主线新增包（通知、CFB、PDF、OCR）；改为链接已有完整依赖目录后构建通过，未改包版本／锁文件。最初worktree相对路径建在RuleFlow内，发现后用git worktree move移至当前同级目录。直接setup测试曾产生onBeforeUnmount无组件警告，改用同作用域销毁清理，后续定向复测见命令回执。
+5. **测试与验证** — Windows，既有Python环境；`-m pytest --rootdir=. --basetemp=.runtime/rf014-regression server/tests/test_notice_candidate_http.py server/tests/test_notice_candidate_transport.py server/tests/test_notice_candidate_service.py server/tests/test_notice_candidate_generation.py server/tests/test_notice_candidate_preview.py server/tests/test_notice_candidate_validation.py server/tests/test_notice_candidate_content.py server/tests/test_notice_source_snapshot.py server/tests/test_ai.py server/tests/test_form_assistant.py -q -p no:cacheprovider --tb=short`：**307 passed、6 skipped、5项既有警告**；6项为原有真实模型用例未启用，未修改跳过条件。新增HTTP／传输30项在上述集合内。`npm.cmd --prefix mobile test`：**52文件409项通过**；`npm.cmd --prefix mobile run build` 类型／生产构建通过（527 modules，既有Vite提示）。本机Vite/Edge运行 `node scripts/test-notice-candidate-preview-browser.cjs` 通过：显式来源与同意、请求体、原句、取消／切账号迟到结果、空结果、320/390/1280px无溢出、pageerror 0；已人工查看390px截图。OpenAPI与main完整对照只新增一个路径和CandidatePreviewInput，其余逐字段相同。静态检查结果以本轮后续实际回执补充。
+   最终补测：清理钩子调整后两个新增前端文件 **13 passed**，已无该Vue生命周期警告；最终生产构建再次通过。`scripts/check-api-contract.py` 匹配上述新增接口基线；`scripts/check-docs.py` **301个本地目标通过**（不含外链）；`scripts/check-paths.py`、`node scripts/check-demo.mjs` 8份副本、浏览器脚本 `node --check` 及 `git diff --check` 通过。
+6. **运行证据** — 本次命令回执及新增测试源码；隔离数据位于忽略目录 `.runtime/rf014-*`，合成截图 `.runtime/notice-preview-browser/preview-390.png`；本地新旧OpenAPI及提议指纹在 `.runtime`。无真实资料、密钥、新commit／PR／APK。原始Codex会话分享或导出待用户保留。
+7. **未完成与限制** — 代码已接真实Provider传输，但本轮均使用合成模型／MockTransport或合成浏览器HTTP响应；未调用真实模型、真实校园通知评测、全量后端或Android。结果不保存，无正式Case／Evidence／Task写入；RF-015／016及课程真实执行仍待后续接入。本次用户确认只覆盖RF-014公共范围，不等于RF-016契约／迁移24／D的v22获批或PR合入授权。用户随后明确选择“尚未确认，先交付本轮供评审”，RF-016本轮不实施。全部新工作保留本地待评审。
+
+**提交授权及协商材料补记（2026-12-02）：**用户明确要求“提交并推送，并且给明后续开发所需要的共享方案”。本次提交本节实际RF-014接入、测试、契约基线及记录，并在 `RF014_LIVE_PREVIEW.md` 追加待协商的迁移连续编号、正式候选读写、RF-016单候选确认／回执、AI账本预算、B/D课程能力与分步恢复方案。全部后续接口仍为提案，不将提交推送授权写成公共方案签认。成功fetch再次核对main仍为`2efecac`，无既有同名远端RF-014分支；提交／远端SHA以本次Git回执为准。业务及测试代码未再修改，沿用本节307通过／6跳过、移动端409项、最终13项复测和构建／浏览器证据，文档及diff检查本轮另实跑；提供PR DES，不自行创建或合并PR。
+
 ## RF-013 与 CM-004｜正文入口核查和课程资料交接（2026-11-27）
 
 ### 1. 任务信息

@@ -69,6 +69,9 @@ class AIAnalysis(BaseModel):
 class LLMProvider(Protocol):
     model_id: str
 
+    def complete_notice_json(self, instructions: str, content: str, *, timeout_seconds: float) -> str:
+        """One bounded, non-retrying completion for multi-notice preview."""
+
     def complete_json(self, instructions: str, content: str, schema: dict) -> dict:
         """Return an untrusted JSON object for a task-specific validator."""
 
@@ -91,6 +94,9 @@ class DisabledProvider:
     def complete_json(self, instructions: str, content: str, schema: dict) -> dict:
         raise AIUnavailable("LLM 服务未配置")
 
+    def complete_notice_json(self, instructions: str, content: str, *, timeout_seconds: float) -> str:
+        raise AIUnavailable("LLM 服务未配置")
+
     def analyze(self, evidence: list[dict[str, str]]) -> AIAnalysis:
         raise AIUnavailable("LLM 服务未配置")
 
@@ -106,6 +112,54 @@ class OpenAICompatibleProvider:
         self.thinking = thinking
         # Per-instance, content-free telemetry; never record credentials or prompts.
         self.request_metrics: list[dict[str, Any]] = []
+
+    def complete_notice_json(self, instructions: str, content: str, *, timeout_seconds: float) -> str:
+        """One bounded HTTP attempt for RF-014; no implicit retries or accounting.
+
+        The caller validates the returned content against the phase schema.
+        Wall time is cooperative: reject late chunks/results as well as setting
+        httpx's per-operation timeouts. No prompts or responses are logged.
+        """
+        if len(instructions) + len(content) > min(self.max_input_chars, 80_000):
+            raise AIUnavailable("模型输入超过限制")
+        timeout = min(timeout_seconds, self.timeout_seconds, 60.0)
+        if not 0 < timeout <= 60:
+            raise AIUnavailable("模型时限无效")
+        deadline = time.monotonic() + timeout
+        payload = {"model": self.model_id, "temperature": 0,
+                   "response_format": {"type": "json_object"},
+                   "max_tokens": min(self.max_output_tokens, 16384),
+                   "messages": [{"role": "system", "content": instructions},
+                                {"role": "user", "content": content}]}
+        if self.thinking is not None and (urlparse(self.base_url).hostname or '').lower() == 'api.deepseek.com':
+            payload['thinking'] = {'type': self.thinking}
+        headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+        try:
+            with httpx.Client(timeout=timeout, transport=httpx.HTTPTransport(retries=0)) as client:
+                with client.stream('POST', f'{self.base_url}/chat/completions', headers=headers, json=payload) as response:
+                    response.raise_for_status()
+                    body = bytearray()
+                    for chunk in response.iter_bytes(chunk_size=8192):
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError()
+                        if len(body) + len(chunk) > 1_048_576:
+                            raise AIInvalidOutput("模型响应超过限制")
+                        body.extend(chunk)
+            if time.monotonic() >= deadline:
+                raise TimeoutError()
+            choice = json.loads(body)['choices'][0]
+            if choice.get('finish_reason') != 'stop':
+                raise AIInvalidOutput("模型响应未完整结束")
+            result = choice['message']['content']
+            if not isinstance(result, str) or len(result) > 120_000:
+                raise AIInvalidOutput("模型响应结构无效")
+            return result
+        except httpx.TimeoutException:
+            raise TimeoutError() from None
+        except httpx.HTTPError:
+            raise AIUnavailable("模型连接失败") from None
+        except (KeyError, IndexError, TypeError, ValueError):
+            raise AIInvalidOutput("模型响应结构无效") from None
 
     def complete_json(self, instructions: str, content: str, schema: dict) -> dict:
         if len(content) > self.max_input_chars:
