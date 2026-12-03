@@ -7,7 +7,7 @@ from helpers import client, head
 from test_schedule_drafts import setup_case
 
 
-@pytest.mark.parametrize("expanded", [False, True], ids=["legacy", "with-task-id"])
+@pytest.mark.parametrize("expanded", [False, True], ids=["v22", "extra-column"])
 def test_planning_preferences_keep_case_evidence(expanded):
     account, case_id = setup_case("planning-evidence@example.com")
     headers = head(account)
@@ -15,8 +15,9 @@ def test_planning_preferences_keep_case_evidence(expanded):
     task_id = plan.json()["data"]["ordered_tasks"][0]["id"]
     db = conn()
     if expanded:
-        db.execute("ALTER TABLE evidence ADD COLUMN task_id TEXT REFERENCES tasks(id)")
+        db.execute("ALTER TABLE evidence ADD COLUMN future_optional_value TEXT")
     task_query = "SELECT duration_minutes, evidence_ids_json FROM tasks WHERE id=?"
+    prior_revision = db.execute("SELECT content_revision FROM tasks WHERE id=?", (task_id,)).fetchone()[0]
     prior_refs = json.loads(db.execute(task_query, (task_id,)).fetchone()["evidence_ids_json"])
     body = dict(duration_minutes=90, splittable=True, min_chunk_minutes=30,
                 max_chunk_minutes=60, importance=0.7, preference=0.4)
@@ -36,6 +37,7 @@ def test_planning_preferences_keep_case_evidence(expanded):
     duration, refs = db.execute(task_query, (task_id,)).fetchone()
     assert duration == 90
     assert ref not in prior_refs and set(json.loads(refs)) == set(prior_refs) | {ref}
+    assert db.execute("SELECT content_revision FROM tasks WHERE id=?", (task_id,)).fetchone()[0] == prior_revision + 1
     saved = db.execute("SELECT * FROM task_planning WHERE task_id=?", (task_id,)).fetchone()
     assert saved["evidence_id"] == ref
     assert saved["owner_id"] == row["owner_id"]

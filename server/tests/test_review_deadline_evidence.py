@@ -9,7 +9,7 @@ from test_schedule_drafts import setup_case
 
 
 @pytest.mark.parametrize("scope", ["task", "case"])
-@pytest.mark.parametrize("expanded", [False, True], ids=["legacy", "with-task-id"])
+@pytest.mark.parametrize("expanded", [False, True], ids=["v22", "extra-column"])
 @pytest.mark.parametrize("conflict", [False, True], ids=["allowed", "conflict"])
 def test_deadline_confirmation_with_existing_schedule(scope, expanded, conflict):
     account, case_id = setup_case("review-deadline@example.com")
@@ -32,7 +32,7 @@ def test_deadline_confirmation_with_existing_schedule(scope, expanded, conflict)
     with conn() as db:
         invalidate_review(db, owner, case_id)
         if expanded:
-            db.execute("ALTER TABLE evidence ADD COLUMN task_id TEXT REFERENCES tasks(id)")
+            db.execute("ALTER TABLE evidence ADD COLUMN future_optional_value TEXT")
     original_schedule = tuple(db.execute(schedule_query, schedule_key).fetchone())
     original_ids = {row[0] for row in db.execute("SELECT id FROM evidence")}
     deadline = "2099-01-09" if conflict else "2099-01-11"

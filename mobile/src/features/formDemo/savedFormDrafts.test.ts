@@ -1,6 +1,7 @@
-import {describe,expect,it} from 'vitest'
+import {afterEach,describe,expect,it,vi} from 'vitest'
 import {applyDraftOperation,DraftRevisionConflict,DraftSessionExpired,draftRetentionMs,
-  readDraftReference,recoverableFields,type DraftOperation,type DraftState} from './savedFormDrafts'
+  openDraftSession,readDraftReference,readFormDrafts,recoverableFields,revokeDraftSessions,saveFormDraft,
+  type DraftOperation,type DraftState} from './savedFormDrafts'
 import {clearOwnerFormDrafts,savedDraftReturnPath} from './savedDraftSession'
 import {scenarios,type FormValues} from './scenarios'
 
@@ -13,6 +14,135 @@ const save = (values:FormValues,revision=0,change:Partial<Extract<DraftOperation
   ({type:'save',epoch:0,batch:'batch-a',key,scenarioId:form.id,values,revision,...change})
 const read = (state:DraftState,batch='batch-a',epoch=0,now=start) =>
   applyDraftOperation(state,{type:'read',epoch,batch},now).drafts
+
+function draftStorage() {
+  const records = new Map<string,string>()
+  const local = {
+    getItem: (key:string)=>records.get(key) ?? null,
+    setItem: (key:string,value:string)=>{records.set(key,value)},
+    removeItem: (key:string)=>{records.delete(key)},
+  }
+  const drafts = new Map<string,DraftState>()
+  let failWrite = false
+  let pauseNextOpen: Promise<void> | undefined
+  const database = {
+    close:()=>{},
+    transaction(){
+      const request:{result?:DraftState;onsuccess?:()=>void} = {}
+      let aborted = false
+      const tx:{
+        oncomplete?:()=>void; onabort?:()=>void;
+        abort:()=>void; objectStore:()=>{get:(owner:string)=>typeof request;put:(state:DraftState,owner:string)=>void}
+      } = {
+        abort:()=>{aborted=true;queueMicrotask(()=>tx.onabort?.())},
+        objectStore:()=>({
+          get(owner){request.result=drafts.get(owner);return request},
+          put(state,owner){
+            if(failWrite)throw Error('test write failure')
+            drafts.set(owner,state)
+          },
+        }),
+      }
+      queueMicrotask(()=>{request.onsuccess?.();if(!aborted)tx.oncomplete?.()})
+      return tx
+    },
+  }
+  vi.stubGlobal('localStorage',local)
+  vi.stubGlobal('BroadcastChannel',undefined)
+  vi.stubGlobal('indexedDB',{open(){
+    const request:{result:typeof database;onsuccess?:()=>void} = {result:database}
+    const pause = pauseNextOpen
+    pauseNextOpen = undefined
+    if (pause) void pause.then(()=>request.onsuccess?.())
+    else queueMicrotask(()=>request.onsuccess?.())
+    return request
+  }})
+  return {
+    failWrites(value:boolean){failWrite=value},records,local,
+    delayNextOpen(){
+      let resume!:()=>void
+      pauseNextOpen = new Promise(resolve=>{resume=resolve})
+      return resume
+    },
+  }
+}
+
+describe('pending draft revocation',()=>{
+  afterEach(()=>{vi.unstubAllGlobals()})
+
+  it('preserves a new draft when another tab finishes the same pending logout late',async()=>{
+    const storage = draftStorage()
+    const old = {owner:'owner-e',epoch:await openDraftSession('owner-e')}
+    await saveFormDraft(old,'batch-a',key,form.id,{name:'旧草稿'},0)
+
+    const resume = storage.delayNextOpen()
+    const late = revokeDraftSessions(old.owner)
+    vi.resetModules()
+    const otherTab = await import('./savedFormDrafts')
+    const current = {owner:old.owner,epoch:await otherTab.openDraftSession(old.owner)}
+    await otherTab.saveFormDraft(current,'batch-a',key,form.id,{name:'重登后的新草稿'},0)
+
+    resume()
+    await late
+    expect(current.epoch).toBe(old.epoch+1)
+    const afterLate = {owner:old.owner,epoch:await otherTab.openDraftSession(old.owner)}
+    expect({epoch:afterLate.epoch,drafts:await otherTab.readFormDrafts(afterLate,'batch-a')}).toMatchObject({
+      epoch:current.epoch,drafts:[{values:{name:'重登后的新草稿'}}],
+    })
+
+    await otherTab.revokeDraftSessions(old.owner)
+    const nextEpoch = await otherTab.openDraftSession(old.owner)
+    expect(nextEpoch).toBe(current.epoch+1)
+    await expect(otherTab.readFormDrafts({owner:old.owner,epoch:nextEpoch},'batch-a')).resolves.toEqual([])
+  })
+
+  it('retries a failed logout after restart before opening the same owner’s drafts',async()=>{
+    const storage = draftStorage()
+    const old = {owner:'owner-a',epoch:await openDraftSession('owner-a')}
+    await saveFormDraft(old,'batch-a',key,form.id,{name:'旧草稿'},0)
+    storage.failWrites(true)
+    await expect(revokeDraftSessions(old.owner)).rejects.toThrow()
+
+    vi.resetModules()
+    const restored = await import('./savedFormDrafts')
+    storage.failWrites(false)
+    const epoch = await restored.openDraftSession(old.owner)
+    expect(epoch).toBe(old.epoch+1)
+    await expect(restored.readFormDrafts({owner:old.owner,epoch},'batch-a')).resolves.toEqual([])
+    await expect(restored.readFormDrafts(old,'batch-a')).rejects.toThrow('草稿会话已结束')
+    expect(storage.records.size).toBe(0)
+  })
+
+  it('blocks open, read and save for the affected owner while revocation still fails',async()=>{
+    const storage = draftStorage()
+    const old = {owner:'owner-b',epoch:await openDraftSession('owner-b')}
+    await saveFormDraft(old,'batch-a',key,form.id,{name:'旧草稿'},0)
+    storage.failWrites(true)
+    await expect(revokeDraftSessions(old.owner)).rejects.toThrow()
+
+    const pending = [...storage.records]
+    await expect(openDraftSession(old.owner)).rejects.toThrow('上次退出时未能清理本机草稿')
+    expect([...storage.records]).toEqual(pending)
+    await expect(readFormDrafts(old,'batch-a')).rejects.toThrow('上次退出时未能清理本机草稿')
+    await expect(saveFormDraft(old,'batch-a',key,form.id,{name:'迟到写入'},1)).rejects.toThrow('上次退出时未能清理本机草稿')
+    await expect(openDraftSession('owner-c')).resolves.toBe(0)
+  })
+
+  it('keeps the current runtime blocked when writing the pending marker also fails',async()=>{
+    const storage = draftStorage()
+    const old = {owner:'owner-d',epoch:await openDraftSession('owner-d')}
+    await saveFormDraft(old,'batch-a',key,form.id,{name:'旧草稿'},0)
+    const writeMarker = vi.spyOn(storage.local,'setItem').mockImplementationOnce(()=>{throw Error('test quota failure')})
+    storage.failWrites(true)
+    await expect(revokeDraftSessions(old.owner)).rejects.toThrow()
+    expect(storage.records.size).toBe(0)
+    await expect(readFormDrafts(old,'batch-a')).rejects.toThrow('上次退出时未能清理本机草稿')
+
+    writeMarker.mockRestore()
+    storage.failWrites(false)
+    await expect(openDraftSession(old.owner)).resolves.toBe(old.epoch+1)
+  })
+})
 
 describe('same-device form drafts',()=>{
   it('persists only explicitly allowed template fields',()=>{
@@ -119,13 +249,26 @@ describe('same-device form drafts',()=>{
 
   it('logout removes every batch and invalidates earlier account sessions including never-edited tabs',()=>{
     const initial = applyDraftOperation(undefined,save({name:'原记录'}),start).state
-    const {state} = applyDraftOperation(initial,{type:'logout'},start)
-    expect(state).toEqual({epoch:1,revision:0,records:[]})
+    const {state} = applyDraftOperation(initial,{type:'logout',revocationId:'logout-a'},start)
+    expect(state).toEqual({epoch:1,revision:0,records:[],completedRevocations:['logout-a']})
     expect(()=>read(state)).toThrow(DraftSessionExpired)
     expect(()=>applyDraftOperation(state,save({name:'迟到的首次写入'},0),start)).toThrow(DraftSessionExpired)
     expect(read(state,'batch-a',1)).toEqual([])
     expect(applyDraftOperation(state,save({name:'重新登录的草稿'},0,{epoch:1}),start).saved?.values.name)
       .toBe('重新登录的草稿')
+  })
+
+  it('ignores a repeated revocation even after a later independent logout',()=>{
+    const first = {type:'logout',revocationId:'logout-a'} as const
+    const second = {type:'logout',revocationId:'logout-b'} as const
+    const initial = applyDraftOperation(undefined,first,start).state
+    expect(applyDraftOperation(initial,first,start).state).toBe(initial)
+
+    const next = applyDraftOperation(initial,second,start).state
+    expect(next.epoch).toBe(initial.epoch+1)
+    const newDraft = applyDraftOperation(next,save({name:'新草稿'},0,{epoch:next.epoch}),start).state
+    expect(applyDraftOperation(newDraft,first,start).state).toBe(newDraft)
+    expect(applyDraftOperation(newDraft,second,start).state).toBe(newDraft)
   })
 
   it('keeps only owner-specific legacy cleanup and validates the internal login destination',()=>{
