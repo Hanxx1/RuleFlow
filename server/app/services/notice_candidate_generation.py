@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import re
 from typing import Callable
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -58,8 +59,31 @@ def _json(value):
     return json.dumps(value, ensure_ascii=False, separators=(',', ':'))
 
 
+def _privacy_result(text):
+    # OCR may split identifiers inside a number/email. Reject if removing only
+    # whitespace reveals any finding that crosses that whitespace. Original
+    # rows and offsets remain untouched; never send reconstructed text.
+    gaps = set()
+    for match in re.finditer(r'(?<=[A-Za-z0-9@._+\-])\s+(?=[A-Za-z0-9@._+\-])', text):
+        gaps.update(range(match.start(), match.end()))
+    positions = [index for index in range(len(text)) if index not in gaps]
+    compact = ''.join(text[index] for index in positions)
+    scan = analyze_privacy(compact)
+    for finding in scan['findings']:
+        if finding.get('type') not in {'id_card', 'phone', 'bank_card', 'email'}:
+            continue
+        start, end = finding['start'], finding['end']
+        if positions[end - 1] - positions[start] + 1 != end - start:
+            _reject('CANDIDATE_PRIVACY_REVIEW_REQUIRED')
+    # Unknown numeric identifiers also need review when split by whitespace.
+    for match in re.finditer(r'(?<!\d)\d{8,20}(?!\d)', compact):
+        if positions[match.end() - 1] - positions[match.start()] + 1 != len(match.group()):
+            _reject('CANDIDATE_PRIVACY_REVIEW_REQUIRED')
+    return analyze_privacy(text)
+
+
 def _private_text(text):
-    result = analyze_privacy(text)
+    result = _privacy_result(text)
     if result['unsupported_types']:
         _reject('CANDIDATE_PRIVACY_REVIEW_REQUIRED')
     return result['redacted_text']
@@ -70,7 +94,7 @@ def _private_rows(rows):
     # across that whole body, then intersect original code-point intervals
     # with each row. Never derive locations from the shorter redacted body.
     text = '\n'.join(value for _, value in rows)
-    result = analyze_privacy(text)
+    result = _privacy_result(text)
     if result['unsupported_types'] or result['offset_unit'] != 'unicode_code_point':
         _reject('CANDIDATE_PRIVACY_REVIEW_REQUIRED')
     findings = result['findings']

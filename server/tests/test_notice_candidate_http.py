@@ -15,6 +15,7 @@ from test_notice_candidate_generation import Model
 @pytest.fixture
 def notice(monkeypatch):
     monkeypatch.setenv('NOTICE_CANDIDATE_PREVIEW_ENABLED', '1')
+    monkeypatch.setenv('APP_ENV', 'development')
     owner = account('preview-http@example.com')
     batch = client.post('/api/v1/import-batches', headers=head(owner), json={}).json()['data']['id']
     response = client.post(f'/api/v1/import-batches/{batch}/sources/files', headers=head(owner),
@@ -144,3 +145,19 @@ def test_changed_source_during_model_call_rejects_whole_result(notice, monkeypat
     response = post(notice)
     assert response.status_code == 409
     assert auth.conn().execute('SELECT count(*) FROM cases').fetchone()[0] == 0
+
+
+@pytest.mark.parametrize('env', [None, '', 'unknown', ' production ', ' PROD ', 'staging'])
+def test_environment_default_deny(notice, monkeypatch, env):
+    if env is None:
+        monkeypatch.delenv('APP_ENV', raising=False)
+    else:
+        monkeypatch.setenv('APP_ENV', env)
+    assert post(notice).status_code == 503
+    assert notice[3].requests == []
+
+
+@pytest.mark.parametrize('env', [' Development ', 'DEV', 'test', ' Integration '])
+def test_explicit_environment_allowlist(notice, monkeypatch, env):
+    monkeypatch.setenv('APP_ENV', env)
+    assert post(notice).status_code == 200

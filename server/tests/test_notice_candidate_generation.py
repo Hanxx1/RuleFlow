@@ -310,3 +310,15 @@ def test_real_owner_bound_reader_generation_and_database_zero_writes():
     with pytest.raises(SourceSnapshotError, match='^BATCH_NOT_FOUND$'):
         generate_candidate_preview(lambda: reader(other), selected, rejected, consent=True)
     assert not rejected.requests
+
+
+@pytest.mark.parametrize('text', [
+    '联系电话：138\n00138000', '证件：1101011990\n01011234',
+    '卡号：62220212\n34567890123', '学号：1234\n567890',
+    '邮箱：synthetic@\nexample.invalid',
+])
+def test_ocr_split_identifier_rejected_without_model_call(text):
+    from app.services.notice_candidate_generation import _private_rows
+    with pytest.raises(CandidateValidationError) as error:
+        _private_rows([(f'line-{i}', value) for i, value in enumerate(text.split('\n'))])
+    assert error.value.code == 'CANDIDATE_PRIVACY_REVIEW_REQUIRED'

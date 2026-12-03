@@ -88,7 +88,7 @@ def _error(code):
 @router.post('/api/v1/import-batches/{batch_id}/candidate-previews')
 def candidate_previews(batch_id: str, body: CandidatePreviewInput, user=Depends(auth.current_user)):
     if (os.getenv('NOTICE_CANDIDATE_PREVIEW_ENABLED') != '1'
-            or os.getenv('APP_ENV', '').lower() in {'production', 'prod'}):
+            or os.getenv('APP_ENV', '').strip().lower() not in {'development', 'dev', 'test', 'integration'}):
         raise HTTPException(503, {'code': 'CANDIDATE_PREVIEW_DISABLED',
                                  'message': '多事项预览暂未开放。'})
     provider = configured_provider()

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import asyncio
 import os
 import time
 import re
@@ -117,8 +118,8 @@ class OpenAICompatibleProvider:
         """One bounded HTTP attempt for RF-014; no implicit retries or accounting.
 
         The caller validates the returned content against the phase schema.
-        Wall time is cooperative: reject late chunks/results as well as setting
-        httpx's per-operation timeouts. No prompts or responses are logged.
+        An async deadline cancels header/body reads in addition to httpx's
+        per-operation timeouts. No prompts or responses are logged.
         """
         if len(instructions) + len(content) > min(self.max_input_chars, 80_000):
             raise AIUnavailable("模型输入超过限制")
@@ -134,17 +135,24 @@ class OpenAICompatibleProvider:
         if self.thinking is not None and (urlparse(self.base_url).hostname or '').lower() == 'api.deepseek.com':
             payload['thinking'] = {'type': self.thinking}
         headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
-        try:
-            with httpx.Client(timeout=timeout, transport=httpx.HTTPTransport(retries=0)) as client:
-                with client.stream('POST', f'{self.base_url}/chat/completions', headers=headers, json=payload) as response:
+        async def read_response():
+            async with httpx.AsyncClient(timeout=timeout, transport=httpx.AsyncHTTPTransport(retries=0)) as client:
+                async with client.stream('POST', f'{self.base_url}/chat/completions', headers=headers, json=payload) as response:
                     response.raise_for_status()
                     body = bytearray()
-                    for chunk in response.iter_bytes(chunk_size=8192):
-                        if time.monotonic() >= deadline:
-                            raise TimeoutError()
+                    async for chunk in response.aiter_bytes():
                         if len(body) + len(chunk) > 1_048_576:
                             raise AIInvalidOutput("模型响应超过限制")
                         body.extend(chunk)
+                    return body
+
+        async def bounded_response():
+            # Cancellation covers headers, every body read and resource cleanup;
+            # a peer sending small chunks cannot renew the absolute deadline.
+            return await asyncio.wait_for(read_response(), max(0, deadline - time.monotonic()))
+
+        try:
+            body = asyncio.run(bounded_response())
             if time.monotonic() >= deadline:
                 raise TimeoutError()
             choice = json.loads(body)['choices'][0]

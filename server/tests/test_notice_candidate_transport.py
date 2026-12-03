@@ -8,12 +8,12 @@ from app import ai
 
 
 def transport(monkeypatch, handler):
-    real_client = httpx.Client
+    real_client = httpx.AsyncClient
     calls = []
     def peer(request):
         calls.append(request)
         return handler(request)
-    monkeypatch.setattr(ai.httpx, 'Client', lambda **kwargs: real_client(
+    monkeypatch.setattr(ai.httpx, 'AsyncClient', lambda **kwargs: real_client(
         timeout=kwargs['timeout'], transport=httpx.MockTransport(peer)))
     return ai.OpenAICompatibleProvider('https://model.example/v1', 'private-key', 'test-model'), calls
 
@@ -56,3 +56,34 @@ def test_total_input_limit_precedes_network(monkeypatch):
     with pytest.raises(ai.AIUnavailable):
         provider.complete_notice_json('x' * 80000, 'one more', timeout_seconds=3)
     assert calls == []
+
+
+@pytest.mark.parametrize('phase', ['headers', 'body'])
+def test_absolute_deadline_cancels_slow_peer(monkeypatch, phase):
+    import asyncio
+    import time
+    closed = []
+    calls = []
+    class Trickle(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            for _ in range(100):
+                await asyncio.sleep(0.01)
+                yield b' '
+        async def aclose(self):
+            closed.append(True)
+    async def peer(request):
+        calls.append(request)
+        if phase == 'headers':
+            await asyncio.sleep(1)
+        return httpx.Response(200, stream=Trickle())
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(ai.httpx, 'AsyncClient', lambda **kwargs: real_client(
+        timeout=kwargs['timeout'], transport=httpx.MockTransport(peer)))
+    provider = ai.OpenAICompatibleProvider('https://model.example/v1', '', 'test')
+    started = time.monotonic()
+    with pytest.raises(TimeoutError):
+        provider.complete_notice_json('system', 'input', timeout_seconds=0.08)
+    assert time.monotonic() - started < 0.6
+    assert len(calls) == 1
+    if phase == 'body':
+        assert closed == [True]

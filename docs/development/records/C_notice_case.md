@@ -1576,3 +1576,15 @@ $env:TMP=$env:TEMP
 ```powershell
 .runtime/c-venv/Scripts/python.exe -X utf8 -m pytest server/tests/test_schedule_boundaries.py server/tests/test_schedule_drafts.py server/tests/test_schedule_splits.py server/tests/test_schedule_preferences.py server/tests/test_schedule_series_locks.py server/tests/test_client_calendar.py -q -p no:cacheprovider
 ```
+
+#### 2026-12-03 续：#81 三项评审修复与定向回归
+
+1. **任务信息** — C；用户授权开始最近开发，沿既定优先级修复 #81 / `e469a86` 的三项明确评审问题，分支 `feat/RF-014-live-preview`。fetch 后 main 为 `92c9288`，原分支无外部更新、工作区干净。本轮修复保留未提交、未推送，未创建或合并远端 PR。同步 main 时误用普通 merge，生成一个本地合并提交（精确 SHA 见 Git 回执）；这是同步历史，不是本轮修复提交，未推送。用户未授权本次提交，后续不继续提交。
+2. **技术实现** — `server/app/ai.py` 仅将 `complete_notice_json` 的传输改为 AsyncClient + asyncio.wait_for，涵盖响应头和逐块正文读取并在超时取消、关闭响应；保留同步宿主入口、单次尝试、响应容量限制及安全错误。`notice_candidate_generation.py` 在原行扫描前检测 ASCII 标识符内部空白，若压紧空白后出现跨间隔的手机号/证件/卡号/邮箱或8～20位未知数字则拒绝本次发送，不改原文、行 ID 和定位；原本可脱敏的连续内容仍走既有行偏移映射。`api/notice_candidates.py` 将 APP_ENV strip/lower 后限制为 development/dev/test/integration，缺失、未知和生产拒绝，仍需显式开关。新增/更新三个对应测试文件及 `RF014_LIVE_PREVIEW.md`，没有接口/迁移/前端变更或新增依赖。
+3. **设计与关键决策** — 采用异步取消阻止慢速分块续延读取时限，不依赖每次 socket read 重置的超时；取消本地读取不代表撤销供应商费用。OCR 修复采用拒绝发送而非重建正文，避免制造新 Evidence 定位；此保护是启发式，数字跨空白可能保守拒绝，不宣称通用 OCR 纠错或完整去标识。原同步宿主由 FastAPI 同步路由/业务线程调用；直接在已有事件循环中调用该同步方法仍不支持。正式生产开放和 RF-016 等范围未扩展。
+4. **遇到的问题及解决** — 默认 fetch 因代理不可达失败，授权网络环境后成功。沙箱测试卡于 Windows asyncio socketpair 的本机 accept，faulthandler 指向事件循环初始化；停止相关测试进程后在授权本地回环环境正常运行，没有改断言规避问题。首轮89通过、2失败：压紧所有空白造成既有邮箱用例误拒绝，测试注入的缺 type 隐私 finding 触发 KeyError；改为仅检测 ASCII 标识符内部空白并兼容缺类型，让原定位验证继续拒绝无效区间。随后完整相关回归全部通过。
+5. **测试与验证** — 使用已有 `.runtime/c-venv/Scripts/python.exe`（Python 3.12.14），TMP/TEMP 指向本工作区 `.runtime`，执行 `python -m pytest server/tests/test_notice_candidate_transport.py server/tests/test_notice_candidate_generation.py server/tests/test_notice_candidate_http.py server/tests/test_notice_candidate_storage.py server/tests/test_notice_candidate_service.py server/tests/test_notice_candidate_preview.py server/tests/test_notice_candidate_content.py server/tests/test_notice_candidate_validation.py -q -p no:cacheprovider --basetemp=.runtime/rf014-review-final --tb=short`：**291 passed，5项既有弃用警告，14.24秒，退出0**。新增17项：慢响应头/慢分块2项，断行号码/邮箱5项，环境拒绝与规范化白名单10项。合成 HTTP transport 检查单次尝试及正文取消关闭；真实隔离认证/上传/SQLite 检查门禁与零写入。OpenAPI 匹配既有 `a9d6601b042fec0a5dd3bdef93779a4cdcea6007d8c8e9f42e03afbb9b7bed94`；文档315个本地目标、路径及 diff 检查通过。未运行全量后端、前端构建或设备测试。
+6. **运行证据** — [PR #81](https://github.com/Hanxx1/RuleFlow/pull/81) 的三项评审、本次 Git/pytest/脚本回执；临时隔离测试产物 `.runtime/rf014-review-final` 不提交。原始 Codex 会话分享链接或导出待保留；无 APK。
+7. **未完成与限制** — 三项修复待用户确认提交并送复审，本地合并历史也需一并说明；未调用真实模型、真实校园通知或 Android，不把 MockTransport 当真实供应商网络验收。候选公开落库、RF-016、预算/幂等及课程真实业务仍按原具体接口/迁移确认依赖推进。未修改 B/D 记录、执行器或其他工作区。
+
+**本轮提交授权补记（2026-12-03）：**用户明确要求“提交并推送”。再次 fetch 后远端 main 仍为 `92c9288`、原任务分支仍为 `e469a86`，无外部增量。本次提交上述8个文件的三项修复、测试和说明；此前本地主线合并提交 `d186436` 随分支正常推送，不重写历史。最终 diff 已检查，业务代码与291项通过版本一致，本轮未重复产品测试。提供最终 PR DES；仅推送既有任务分支，不创建新 PR、不合并。最终提交 SHA、推送及 CI 状态以本轮 Git/GitHub 回执为准。
