@@ -38,6 +38,24 @@ Python 复用 `../RuleFlow/.runtime/c-venv/Scripts/python.exe`，合成账户/�
 
 **提交授权补记（2026-12-03）：**用户明确要求“提交并推送”。本次提交范围为上述确认服务、HTTP 路由、main 注册、v24 独立载荷、Demo 清理、测试、接入说明、OpenAPI 指纹及本条记录，共 10 个文件。业务代码未再修改，沿用上述137项定向回归及检查结果；提交前再次检查实际 diff、忽略日志及 `git diff --check`。本节“未提交”保留为开发阶段快照，最终 commit 与推送结果以 Git 回执为准。提交推送不表示 v24 已注册、完整流程验收通过或获准创建/合并 PR；本次另提供 PR DES。
 
+#### 2026-12-03 续：多候选确认、部分失败重试及后续行动联验
+
+1. **任务信息** — C；用户要求优先推进最近可正式实施的工作。再次 fetch 后 main 仍为 `d2ba5ec`，复用干净的 `feat/RF-016-candidate-confirmation` 工作区，已有实现提交为 `c57198f`。本轮完成已确认接口范围内的后端集成补测，本轮增量未提交/推送，未创建或合并 PR。
+2. **技术实现** — `server/tests/test_notice_candidate_confirmation.py` 新增两项集成用例：同一已保存集合中的两候选分别走真实 FastAPI 确认、Review读取、行动确认、plan读取及回执查询；第二候选在回执之后的映射写入阶段触发 SQLite 故障，核对该事务完整回滚、首项成功保留，再移除故障沿原键重试并核对两项复放零新增。未修改正式业务代码、接口、迁移、B/D模块或前端。
+3. **设计与关键决策** — 本轮直接推进 RF-016 已确认且可验证的办理链，不将 RF-015 待确认路由或 v24 自动注册混入。集成使用实际存储、Evidence、Review和Task逻辑；候选生成使用合成模型，沿既有 fixture 在真实 v21/v22 隔离库内应用既定 v24 载荷，不伪造迁移台账。两个 Case 的依据逐一核归属，共用 Document 不复制；事项确认不创建Task，另经行动确认后才出现在原清单。
+4. **遇到的问题及解决** — 无特殊问题。两轮测试均通过，未发现需修改生产逻辑的缺陷。用例中触发器错误是主动注入的事务回滚场景，不是实际产品故障。未选择第二项的检查只覆盖服务端尚无决策与正式资源，不冒充前端取消交互验收。
+5. **测试与验证** — Windows，复用既有 Python 环境及合成认证账户。首次确认文件32项通过；将后续Review和plan读取改为HTTP调用后，最终执行：
+
+   ```powershell
+   & ../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8 -m pytest server/tests/test_notice_candidate_confirmation.py server/tests/test_notice_candidate_storage.py server/tests/test_review_api.py server/tests/test_review_service.py server/tests/test_v022_task_evidence_scope.py -q -p no:cacheprovider --basetemp=.runtime/rf016-multi-chain-final --tb=short
+   ```
+
+   **90 passed，5项既有弃用警告，12.92秒，退出0**。本轮新增两项均在最终运行中通过；不是137项历史回归的全量重跑。未运行前端/浏览器、真实模型、Android或生产迁移。
+6. **运行证据** — 本轮实际Git/pytest回执、新增两项测试；隔离目录 `.runtime/rf016-multi-chain-final`（忽略，不提交）。更新本接入说明及当前RF-016主记录，未修改其他成员记录。原始Codex会话分享链接/导出待保留；无APK。
+7. **未完成与限制** — v24正式注册仍需A协调连续迁移；RF-015公开恢复/决策/生成、RF-017 UI、课程真实执行及材料/规则正式编译仍未实现。本轮测试从内部已保存并核对的候选起步，不表示用户已经可以从正式导入页面走完全链。新增测试与记录保留本地待评审，没有新增提交授权或团队签认。
+
+**补测提交授权补记：**用户随后明确要求处理尚未提交推送的增量。本次再次 fetch 后 main 仍为 `d2ba5ec`，任务远端仍为 `c57198f`，与本地无分歧。提交范围仅上述两项集成测试、接入说明和本人记录，共三个文件；测试代码与90项通过版本一致，不重复执行产品测试，提交前复核实际diff及空白。已有PR为[#89](https://github.com/Hanxx1/RuleFlow/pull/89)（用户截图确认），推送原分支使增量进入同一PR，不创建新PR或合并。前述未提交状态保留为补测阶段快照；最终提交及推送以Git回执为准，提供增量DES，保留原始会话证据。
+
 ## RF-050｜内部知识索引版本真实性核验（2026-12-01）
 
 ### 1. 任务信息

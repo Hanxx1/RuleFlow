@@ -209,6 +209,99 @@ def test_http_envelope_auth_no_store_and_receipt(ready):
     assert recovered.headers['cache-control'] == 'no-store'
 
 
+def test_two_candidates_http_confirmation_keeps_action_confirmation_separate(ready):
+    from app.auth import issue
+
+    kwargs, c, result = ready
+    headers = {'Authorization': 'Bearer ' + issue(kwargs['owner_id'], 'access')}
+    receipts = []
+    initial_documents = [tuple(row) for row in c.execute('SELECT * FROM documents')]
+    for index, item in enumerate(result['candidates']):
+        if index:
+            decide((kwargs, c, result), result, candidate_id=item['id'],
+                   decision={'action': 'create_case', 'title': '第二项人工核对标题',
+                             'source_refs': item['candidate']['source_refs']})
+        args = arguments(ready, operation_key=f'multi-{index}',
+                         source_refs=item['candidate']['source_refs'])
+        path = f"/api/v1/notice-candidate-sets/{result['id']}/candidates/{item['id']}/confirm"
+        response = client.post(path, headers=headers, json=args['request'])
+        assert response.status_code == 200, response.text
+        assert response.headers['cache-control'] == 'no-store'
+        receipts.append(response.json()['data'])
+        assert c.execute('SELECT COUNT(*) FROM tasks').fetchone()[0] == 0
+        assert c.execute('SELECT COUNT(*) FROM cases').fetchone()[0] == index + 1
+
+    assert len({receipt['case_id'] for receipt in receipts}) == 2
+    assert [tuple(row) for row in c.execute('SELECT * FROM documents')] == initial_documents
+    for receipt in receipts:
+        case_id = receipt['case_id']
+        with pytest.raises(ReviewError, match='请先核对'):
+            require_confirmed(c, kwargs['owner_id'], case_id)
+        response = client.get(f'/api/v1/cases/{case_id}/reviews', headers=headers)
+        assert response.status_code == 200, response.text
+        review = response.json()['data']
+        action_ids = [item['id'] for item in review['candidate']['actions']]
+        for action in review['candidate']['actions']:
+            for ref in action['evidence_ids']:
+                row = c.execute('SELECT owner_id,case_id FROM evidence WHERE id=?', (ref,)).fetchone()
+                assert tuple(row) == (kwargs['owner_id'], case_id)
+        response = client.post(f'/api/v1/cases/{case_id}/confirm', headers=headers,
+                               json={'revision': review['revision'], 'action_ids': action_ids,
+                                     'no_deadline': True, 'consent': True})
+        assert response.status_code == 200, response.text
+        assert c.execute('SELECT COUNT(*) FROM tasks WHERE case_id=?', (case_id,)).fetchone()[0] == len(action_ids)
+        plan = client.get(f'/api/v1/cases/{case_id}/plan', headers=headers)
+        assert plan.status_code == 200, plan.text
+        assert len(plan.json()['data']['ordered_tasks']) == len(action_ids)
+        recovered = client.get('/api/v1/notice-candidate-confirmations/' + receipt['operation_key'], headers=headers)
+        assert recovered.status_code == 200
+        assert recovered.json()['data'] == receipt
+    assert c.execute('PRAGMA foreign_key_check').fetchall() == []
+
+
+def test_partial_failure_retry_keeps_successful_receipt_and_unselected_candidate(ready):
+    kwargs, c, result = ready
+    first_receipt = confirm_candidate(**arguments(ready))
+    second = result['candidates'][1]
+    # Cancelling the remaining selection leaves it undecided and creates no task.
+    undecided = c.execute('SELECT decision_revision,decision_json FROM notice_candidates WHERE id=?',
+                         (second['id'],)).fetchone()
+    assert tuple(undecided) == (0, None)
+    assert c.execute('SELECT COUNT(*) FROM cases').fetchone()[0] == 1
+    assert c.execute('SELECT COUNT(*) FROM tasks').fetchone()[0] == 0
+    decide((kwargs, c, result), result, candidate_id=second['id'],
+           decision={'action': 'create_case', 'title': '第二项',
+                     'source_refs': second['candidate']['source_refs']})
+    args = arguments(ready, operation_key='retry-second', source_refs=second['candidate']['source_refs'])
+    args['candidate_id'] = second['id']
+    # The first item is committed. Fail the second transaction after Case/Review
+    # and its receipt have been inserted, rather than simulating a transport error.
+    c.execute("CREATE TRIGGER fail_second BEFORE INSERT ON notice_candidate_case_links "
+              "BEGIN SELECT RAISE(ABORT,'second item failed'); END")
+    c.commit()
+    before = list(c.iterdump())
+    with pytest.raises(sqlite3.IntegrityError, match='second item failed'):
+        confirm_candidate(**args)
+    assert list(c.iterdump()) == before
+    assert read_confirmation(kwargs['open_connection'], owner_id=kwargs['owner_id'],
+                             operation_key='confirm-1') == first_receipt
+    with pytest.raises(ConfirmationError, match='^CONFIRMATION_NOT_FOUND$'):
+        read_confirmation(kwargs['open_connection'], owner_id=kwargs['owner_id'],
+                          operation_key='retry-second')
+    c.execute('DROP TRIGGER fail_second')
+    c.commit()
+    second_receipt = confirm_candidate(**args)
+    completed = list(c.iterdump())
+    assert confirm_candidate(**args) == second_receipt
+    assert confirm_candidate(**arguments(ready)) == first_receipt
+    assert list(c.iterdump()) == completed
+    assert first_receipt['case_id'] != second_receipt['case_id']
+    for table in ('cases', 'notice_candidate_confirmations', 'notice_candidate_case_links'):
+        assert c.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0] == 2
+    assert c.execute('SELECT COUNT(*) FROM tasks').fetchone()[0] == 0
+    assert c.execute('PRAGMA foreign_key_check').fetchall() == []
+
+
 @pytest.mark.parametrize('same_key', [True, False])
 def test_competing_connections_create_only_one_case_and_receipt(ready, tmp_path, same_key):
     _, c, _ = ready
