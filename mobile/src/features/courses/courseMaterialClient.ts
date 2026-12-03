@@ -1,5 +1,5 @@
 export type MaterialStatus = 'valid' | 'document_changed' | 'index_missing' | 'original_missing' |
-  'index_version_unknown' | 'unauthorized' | 'pending_offline';
+  'index_version_unknown' | 'unauthorized' | 'pending_offline' | 'pending_verification';
 
 export type CourseMaterial = {
   documentId: string;
@@ -36,11 +36,12 @@ const sampleMaterials: CourseMaterial[] = [
   {documentId: 'missing', title: '往期讲义', status: 'original_missing'},
   {documentId: 'unknown', title: '旧版材料', status: 'index_version_unknown'},
   {documentId: 'offline', title: '离线资料', status: 'pending_offline'},
+  {documentId: 'pending', title: '待核验资料', status: 'pending_verification'},
 ];
 
 export function createSampleCourseMaterialClient(sampleOwner = 'offline'): CourseMaterialClient {
   const links = new Map<string, Set<string>>([
-    [sampleOwner + ':sample-current', new Set(['guide', 'changed', 'unindexed', 'missing', 'unknown', 'offline'])],
+    [sampleOwner + ':sample-current', new Set(['guide', 'changed', 'unindexed', 'missing', 'unknown', 'offline', 'pending'])],
     [sampleOwner + ':sample-previous', new Set(['guide', 'seminar'])],
   ]);
   const listed = (ownerId: string, courseId: string) => sampleMaterials.filter(item =>

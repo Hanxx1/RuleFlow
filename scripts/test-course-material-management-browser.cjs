@@ -24,6 +24,7 @@ createApp({render:()=>h(Panel,{...context,reader:client,client:context.readOnly?
   await page.route('**/__course-material-management',route=>route.fulfill({contentType:'text/html',body:fixture}));
   await page.goto(base+'/__course-material-management');
   await page.getByText('课程项目手册',{exact:true}).waitFor();
+  await page.getByText('暂未完成核验，待核对',{exact:true}).waitFor();
   assert.equal(await page.getByRole('heading',{name:'课程资料',exact:true}).count(),1);
   await page.getByLabel('选择资料').selectOption('seminar');
   await page.getByRole('button',{name:'关联到本课',exact:true}).click();

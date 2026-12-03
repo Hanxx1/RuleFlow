@@ -8,6 +8,7 @@ export const courseMaterialLabels = {
   index_missing: '索引缺失，待核对', original_missing: '原件缺失，待核对',
   index_version_unknown: '索引版本未知，待核对', unauthorized: '无权读取',
   pending_offline: '离线，待核对',
+  pending_verification: '暂未完成核验，待核对',
 } as const;
 export type CourseMaterialReadItem = {
   documentId: string; title: string; status: keyof typeof courseMaterialLabels;

@@ -16,6 +16,17 @@ function client(list:CourseMaterialReadItem[]=[row()]) {
 }
 
 describe('CM-002 read-only CM-004 consumption',()=>{
+  it('keeps pending verification per item while valid material remains searchable',async()=>{
+    const reader=client([row(),{...row('pending'),status:'pending_verification'}]);
+    const s=setup(reader);await flush();
+    expect(s.state.phase.value).toBe('ready');
+    expect(s.state.items.value[1].status).toBe('pending_verification');
+    s.state.query.value='评分';await s.state.search();
+    expect(s.state.hits.value.map(item=>item.documentId)).toEqual(['doc-one']);
+    reader.search.mockResolvedValue([{...row('pending'),status:'pending_verification'}]);
+    await s.state.search();expect(s.state.hits.value).toEqual([]);
+    expect(s.state.error.value).toContain('无法核验');s.stop();
+  });
   it('does not query when the service is absent or the user is offline',async()=>{
     const first=setup();expect(first.state.phase.value).toBe('unavailable');first.stop();
     const reader=client(),s=setup(reader,false);await flush();expect(reader.list).not.toHaveBeenCalled();

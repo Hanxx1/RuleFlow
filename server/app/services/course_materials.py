@@ -10,6 +10,7 @@ import sqlite3
 from collections.abc import Callable
 
 from .knowledge import search as search_knowledge
+from .course_material_verification import CourseMaterialVerification, inspect_course_material_version
 
 
 class CourseMaterialError(Exception):
@@ -39,14 +40,30 @@ def initialize_repository(db: sqlite3.Connection) -> None:
 
 class CourseMaterials:
     def __init__(self, db: sqlite3.Connection, owner_id: str,
-                 original_probe: Callable[[str, str, str], str],
-                 index_version: Callable[[str, str], tuple[int, str] | None],
-                 index_saved: Callable[[sqlite3.Connection, str, str], None] | None = None):
+                 original_probe: Callable[[str, str, str], str] | None = None,
+                 index_version: Callable[[str, str], tuple[int, str] | None] | None = None,
+                 index_saved: Callable[[sqlite3.Connection, str, str], None] | None = None,
+                 *, version_verifier: Callable[[str, int, str], CourseMaterialVerification] | None = None):
         self.db = db
         self.owner_id = owner_id
         self.original_probe = original_probe
         self.index_version = index_version
         self.index_saved = index_saved
+        self.version_verifier = version_verifier
+
+    @classmethod
+    def verified(cls, db, owner_id, *, original_root, read_metadata=None, index_saved=None):
+        """Bind the complete C verifier to this authenticated owner's connection.
+
+        The host supplies the trusted file root/metadata reader, never request data.
+        Missing metadata stays unknown; this factory does not create formal tables.
+        """
+        def verify(document_id, revision, sha256):
+            return inspect_course_material_version(
+                db, owner_id=owner_id, document_id=document_id,
+                expected_revision=revision, expected_sha256=sha256,
+                original_root=original_root, read_metadata=read_metadata)
+        return cls(db, owner_id, index_saved=index_saved, version_verifier=verify)
 
     def register(self, course_id: str) -> dict:
         with self.db:
@@ -185,6 +202,8 @@ class CourseMaterials:
         return self._write(operation_key, request, expected_revision, course_id, apply, active=True)
 
     def verify(self, document_id: str, revision: int, sha256: str) -> str:
+        if self.version_verifier is not None:
+            return self.version_verifier(document_id, revision, sha256).status
         try:
             document = self._document(document_id)
         except CourseMaterialError:
@@ -192,6 +211,8 @@ class CourseMaterials:
         if (document['revision'], document['sha256']) != (revision, sha256):
             return 'document_changed'
         if document['status'] != 'parsed':
+            return 'pending_verification'
+        if self.original_probe is None or self.index_version is None:
             return 'pending_verification'
         original = self.original_probe(self.owner_id, document_id, sha256)
         if original == 'offline':
