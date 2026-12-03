@@ -24,7 +24,7 @@ def expected_task_refs(owner, case_id, nodes, blocks, *, assessment=False):
 
 
 @pytest.mark.parametrize("account_seed", [False, True], ids=["public", "account"])
-@pytest.mark.parametrize("expanded", [False, True], ids=["legacy", "with-task-id"])
+@pytest.mark.parametrize("expanded", [False, True], ids=["v22", "extra-column"])
 def test_demo_seed_recovers_and_preserves_task_evidence(monkeypatch, account_seed, expanded):
     db = conn()
     owner = "demo-fixture-owner"
@@ -33,7 +33,7 @@ def test_demo_seed_recovers_and_preserves_task_evidence(monkeypatch, account_see
         db.execute("INSERT INTO users(id,email,password_hash,created_at) VALUES(?,?,?,?)",
                    (owner, "fixture@example.test", "unused", "now"))
         if expanded:
-            db.execute("ALTER TABLE evidence ADD COLUMN task_id TEXT REFERENCES tasks(id)")
+            db.execute("ALTER TABLE evidence ADD COLUMN future_optional_value TEXT")
 
     def seed():
         if account_seed:

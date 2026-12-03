@@ -26,7 +26,7 @@ def confirmed_case():
     return case_id, headers, user["user"]["id"]
 
 
-@pytest.mark.parametrize("expanded", [False, True], ids=["legacy", "with-task-id"])
+@pytest.mark.parametrize("expanded", [False, True], ids=["v22", "extra-column"])
 @pytest.mark.parametrize("operation", ["create", "edit"])
 @pytest.mark.parametrize("reject_write", [False, True], ids=["save", "rollback"])
 def test_case_deadline_evidence(confirmed_case, expanded, operation, reject_write):
@@ -34,7 +34,7 @@ def test_case_deadline_evidence(confirmed_case, expanded, operation, reject_writ
     path = f"/api/v1/cases/{case_id}"
     db = conn()
     if expanded:
-        db.execute("ALTER TABLE evidence ADD COLUMN task_id TEXT REFERENCES tasks(id)")
+        db.execute("ALTER TABLE evidence ADD COLUMN future_optional_value TEXT")
     original = client.get(path, headers=headers).json()["data"]
     old_refs = original["deadline_evidence_ids"]
     assert old_refs and (original["deadline"], original["deadline_source"]) == ("2026-10-25", "document")

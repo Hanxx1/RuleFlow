@@ -2,6 +2,7 @@
 from contextlib import closing, contextmanager, nullcontext
 import hashlib
 import sqlite3
+import uuid
 
 import pytest
 
@@ -67,6 +68,23 @@ def test_empty_database_initializes_and_repeated_startup_is_unchanged(tmp_path, 
             connection.close()
 
 
+def bind_v20_document(connection, owner_id, case_id, document_id, source_name):
+    """Populate only the historical columns while assembling the pre-upgrade fixture."""
+    rows = connection.execute(
+        'SELECT id,text,locator,page FROM document_lines WHERE owner_id=? AND document_id=? ORDER BY line_number',
+        (owner_id, document_id)).fetchall()
+    evidence = []
+    for row in rows:
+        evidence_id = 'block:' + str(uuid.uuid5(uuid.NAMESPACE_URL, f'{case_id}:{row["id"]}'))
+        connection.execute(
+            'INSERT INTO evidence(id,owner_id,case_id,source_name,text,locator,page,created_at) VALUES(?,?,?,?,?,?,?,?)',
+            (evidence_id, owner_id, case_id, source_name, row['text'], row['locator'], row['page'], '2026-01-01T00:00:00Z'))
+        connection.execute('INSERT INTO evidence_lines(owner_id,evidence_id,document_id,line_id) VALUES(?,?,?,?)',
+                           (owner_id, evidence_id, document_id, row['id']))
+        evidence.append((evidence_id, row['text']))
+    return evidence
+
+
 @pytest.fixture
 def v20(tmp_path, monkeypatch):
     path = tmp_path / 'legacy-v20.sqlite'
@@ -75,6 +93,7 @@ def v20(tmp_path, monkeypatch):
     # Do not manufacture v20 by dropping v21 tables from a new database.
     with monkeypatch.context() as legacy:
         legacy.setattr(bootstrap, 'apply_schema_upgrades', lambda connection: None)
+        legacy.setattr('app.main.bind_document', bind_v20_document)
         bootstrap.database()
         owner = account('upgrade@example.com')
         headers = head(owner)

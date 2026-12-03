@@ -10,12 +10,12 @@ from helpers import client, head
 from test_schedule_drafts import setup_case
 
 
-@pytest.fixture(params=["legacy", "expanded"])
+@pytest.fixture(params=["v22", "expanded"])
 def context(request):
     user, case_id = setup_case("source-writes@example.com")
     db = conn()
     if request.param == "expanded":
-        db.execute("ALTER TABLE evidence ADD COLUMN task_id TEXT REFERENCES tasks(id)")
+        db.execute("ALTER TABLE evidence ADD COLUMN future_optional_value TEXT")
     return db, head(user), user["user"]["id"], case_id
 
 
