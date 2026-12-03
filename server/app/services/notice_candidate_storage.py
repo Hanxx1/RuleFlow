@@ -308,6 +308,14 @@ def save_candidate_decision(open_connection, *, owner_id, set_id, candidate_id,
                                        (owner_id, set_id, candidate_id)).fetchone()
         if candidate is None:
             _reject('CANDIDATE_NOT_FOUND')
+        # v24 is optional until the agreed migration order is registered. If it
+        # exists, enforce its terminal receipt under the same write lock as CAS.
+        if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                              "AND name='notice_candidate_confirmations'").fetchone():
+            if connection.execute('SELECT 1 FROM notice_candidate_confirmations '
+                    'WHERE owner_id=? AND set_id=? AND candidate_id=?',
+                    (owner_id, set_id, candidate_id)).fetchone():
+                _reject('CANDIDATE_ALREADY_FINAL')
         if _state(connection, owner_id, row, original_root):
             _reject('CANDIDATE_STALE')
         original = json.loads(candidate['candidate_json'])

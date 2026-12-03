@@ -7,7 +7,6 @@ import MeView from './views/MeView.vue';
 
 const utilityPages=[
   ['/welcome','欢迎'],['/auth/login','登录'],['/auth/register','注册'],['/auth/verify','验证邮箱'],['/auth/reset','重置密码'],
-  ['/imports/:id/review','分析结果确认'],
   ['/cases/new','手动新建'],['/cases/:id/questions','补充信息'],
   ['/cases/:id/materials','材料'],['/cases/:id/flow','流程'],['/cases/:id/sources','来源'],['/cases/:id/conflicts','冲突复核'],
   ['/inbox','消息'],['/settings/privacy','隐私设置'],
@@ -36,6 +35,7 @@ const routes:RouteRecordRaw[]=[
   {path:'/imports/sources',component:()=>import('./features/imports/ImportSourcesView.vue'),meta:{title:'确认导入来源'}},
   {path:'/imports/:id/sources',component:()=>import('./features/imports/ImportSourcesView.vue'),meta:{title:'确认导入来源'}},
   {path:'/imports/:id/progress',component:()=>import('./features/imports/ImportProgressView.vue'),meta:{title:'分析进度'}},
+  {path:'/imports/:id/review',component:()=>import('./features/imports/CandidateReviewView.vue'),meta:{title:'候选事项核对'}},
   {path:'/cases/:id/analysis',component:()=>import('./features/cases/AnalysisResultView.vue'),meta:{title:'解析结果'}},
   {path:'/cases/:id/relevance',component:()=>import('./views/RelevanceView.vue'),meta:{title:'相关性判断'}},
   {path:'/cases/:id/knowledge',component:()=>import('./views/KnowledgeEvidenceView.vue'),meta:{title:'规则依据'}},
