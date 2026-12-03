@@ -172,3 +172,90 @@ def test_import_modes_idempotency_and_transaction_rollback(materials):
     assert service.list_course('course-c') == []
     assert service.scope('course-c')['scope_revision'] == 0
     assert service.receipt('failed') is None
+
+
+def test_old_deactivation_cannot_restore_a_later_cycle(materials):
+    db, user, _, service, _, _, indexed = materials
+    doc, revision, digest = imported(db, user, 'calculus original', indexed)
+    service.register('course')
+    service.link('course', doc, revision, digest, 0, 'link')
+    first = service.deactivate('course', 1, 'delete-first')
+    restored = service.restore('course', 'delete-first', 2, 'restore-first')
+    service.unlink('course', doc, 3, 'intentional-unlink')
+    second = service.deactivate('course', 4, 'delete-second')
+    before = list(db.iterdump())
+    with pytest.raises(CourseMaterialError, match='DELETE_RECEIPT_UNAVAILABLE'):
+        service.restore('course', 'delete-first', 5, 'restore-stale')
+    assert list(db.iterdump()) == before
+    assert service.receipt('restore-stale') is None
+    # Successful keys replay their original receipt, even across later cycles.
+    assert service.restore('course', 'delete-first', 2, 'restore-first') == restored
+    assert service.deactivate('course', 1, 'delete-first') == first
+    assert service.scope('course') == {'course_id': 'course', 'scope_revision': 5, 'active': False}
+    assert second['changed_links'] == []
+    current = service.restore('course', 'delete-second', 5, 'restore-second')
+    assert current['changed_document_ids'] == []
+    assert service.list_course('course') == []
+
+
+@pytest.mark.parametrize('change', ['revision', 'unlink', 'deactivate'])
+def test_search_uses_one_snapshot_across_concurrent_commit(materials, tmp_path, monkeypatch, change):
+    from contextlib import closing
+    from app.services import course_materials as module
+    db, user, _, original, _, _, indexed = materials
+    doc, revision, digest = imported(db, user, 'calculus original authorized body', indexed)
+    original.register('course')
+    original.link('course', doc, revision, digest, 0, 'link')
+    path = tmp_path / 'snapshot.sqlite'
+    with closing(sqlite3.connect(path)) as seed:
+        db.backup(seed)
+        assert seed.execute('PRAGMA journal_mode=WAL').fetchone()[0] == 'wal'
+    with closing(sqlite3.connect(path)) as reader, closing(sqlite3.connect(path)) as writer:
+        reader.row_factory = sqlite3.Row
+        service = CourseMaterials(reader, original.owner_id, original.original_probe, original.index_version)
+        real_search = module.search_knowledge
+        changed = False
+
+        def concurrent_search(*args, **kwargs):
+            nonlocal changed
+            if not changed:
+                changed = True
+                with writer:
+                    if change == 'revision':
+                        writer.execute('UPDATE documents SET revision=revision+1 WHERE id=?', (doc,))
+                    else:
+                        writer.execute('DELETE FROM cm_material_links WHERE document_id=?', (doc,))
+                        writer.execute('UPDATE cm_course_scopes SET revision=revision+1,active=?',
+                                       (0 if change == 'deactivate' else 1,))
+                    writer.execute("UPDATE knowledge_chunks SET text='calculus NEW UNAUTHORIZED BODY'")
+            return real_search(*args, **kwargs)
+
+        monkeypatch.setattr(module, 'search_knowledge', concurrent_search)
+        result = service.search('course', 'calculus')
+        assert result['items']
+        assert all(item['quote'] == 'calculus original authorized body' for item in result['items'])
+        assert 'NEW UNAUTHORIZED' not in str(result)
+        assert not reader.in_transaction
+        if change == 'deactivate':
+            with pytest.raises(CourseMaterialError, match='COURSE_SCOPE_INACTIVE'):
+                service.search('course', 'calculus')
+        else:
+            assert service.search('course', 'calculus')['items'] == []
+        assert not reader.in_transaction
+
+
+def test_read_failure_preserves_outer_transaction(materials, monkeypatch):
+    from app.services import course_materials as module
+    db, _, _, service, *_ = materials
+    service.register('course')
+    db.execute('BEGIN')
+    db.execute("UPDATE cm_course_scopes SET revision=7 WHERE course_id='course'")
+    def failed(*args, **kwargs):
+        raise RuntimeError('synthetic read failure')
+    monkeypatch.setattr(module, 'search_knowledge', failed)
+    with pytest.raises(RuntimeError, match='synthetic read failure'):
+        service.search('course', 'query')
+    assert db.in_transaction
+    assert service.scope('course')['scope_revision'] == 7
+    db.rollback()
+    assert service.scope('course')['scope_revision'] == 0

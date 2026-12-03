@@ -7,6 +7,7 @@ Public migrations and HTTP wiring are coordinated separately.
 import hashlib
 import json
 import sqlite3
+from contextlib import contextmanager
 from collections.abc import Callable
 
 from .knowledge import search as search_knowledge
@@ -184,7 +185,8 @@ class CourseMaterials:
             if scope['active']:
                 raise CourseMaterialError('COURSE_SCOPE_ACTIVE')
             deleted = self.receipt(deleted_operation_key)
-            if not deleted or deleted['course_id'] != course_id or 'changed_links' not in deleted:
+            if (not deleted or deleted['course_id'] != course_id or 'changed_links' not in deleted
+                    or deleted.get('scope_revision') != scope['revision']):
                 raise CourseMaterialError('DELETE_RECEIPT_UNAVAILABLE')
             restored, pending = [], []
             for link in deleted['changed_links']:
@@ -233,21 +235,36 @@ class CourseMaterials:
             return 'document_changed'
         return 'valid'
 
+    @contextmanager
+    def _read_snapshot(self):
+        # A nested SAVEPOINT preserves caller transactions. Authorization,
+        # version checks and chunk reads must all observe the same SQLite view.
+        self.db.execute('SAVEPOINT cm004_course_read')
+        try:
+            yield
+        except BaseException:
+            self.db.execute('ROLLBACK TO SAVEPOINT cm004_course_read')
+            raise
+        finally:
+            self.db.execute('RELEASE SAVEPOINT cm004_course_read')
+
     def list_course(self, course_id: str) -> list[dict]:
-        self.scope(course_id)
-        rows = self.db.execute("""SELECT document_id, document_revision, document_sha256
-            FROM cm_material_links WHERE owner_id=? AND course_id=? ORDER BY document_id""",
-            (self.owner_id, course_id)).fetchall()
-        return [{'document_id': row['document_id'],
-                 'status': self.verify(row['document_id'], row['document_revision'], row['document_sha256'])}
-                for row in rows]
+        with self._read_snapshot():
+            self.scope(course_id)
+            rows = self.db.execute("""SELECT document_id, document_revision, document_sha256
+                FROM cm_material_links WHERE owner_id=? AND course_id=? ORDER BY document_id""",
+                (self.owner_id, course_id)).fetchall()
+            return [{'document_id': row['document_id'],
+                     'status': self.verify(row['document_id'], row['document_revision'], row['document_sha256'])}
+                    for row in rows]
 
     def search(self, course_id: str, query: str, top_k: int = 5) -> dict:
-        scope = self.scope(course_id)
-        if not scope['active']:
-            raise CourseMaterialError('COURSE_SCOPE_INACTIVE')
-        valid_ids = [row['document_id'] for row in self.list_course(course_id) if row['status'] == 'valid']
-        return search_knowledge(self.db, self.owner_id, query, top_k, document_ids=valid_ids)
+        with self._read_snapshot():
+            scope = self.scope(course_id)
+            if not scope['active']:
+                raise CourseMaterialError('COURSE_SCOPE_INACTIVE')
+            valid_ids = [row['document_id'] for row in self.list_course(course_id) if row['status'] == 'valid']
+            return search_knowledge(self.db, self.owner_id, query, top_k, document_ids=valid_ids)
 
     def execute_import(self, *, candidate_id: str, candidate_revision: int, course_id: str,
                        document_id: str, document_revision: int, document_sha256: str,
