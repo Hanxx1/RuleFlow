@@ -24,6 +24,7 @@ Demo reset 仅补候选→集合的 owner 清理顺序，位于旧批次删除�
 |---|---|
 | `generate_and_store_notice_candidates` | 接收与现有内部预览一致的 owner、batch、expected_revision、source_ids、consent、complete 及调用上限参数，复用 #60 生成校验，然后在写锁内复核并一次发布整组候选，返回持久化读取结果 |
 | `read_candidate_set` | 按 owner/set 读取原始候选、来源快照、决策及版本；历史集合可读，过期或输入缺失显式给 `review_required/review_reasons` |
+| `read_latest_candidate_set` | 按 owner/batch 授权后恢复最高 analysis_version；未保存返回None，最新空结果仍返回集合，过期不回退旧版，不调用模型或写库 |
 | `save_candidate_decision` | 按 owner/set/candidate/expected_decision_revision CAS 保存人工核对草稿，仅允许最新且来源有效集合；不执行正式动作 |
 
 模型调用期间没有写事务，不新增真实 Provider 或网络调用。生成失败/取消不发布；候选中途插入失败整组回滚。写锁内分配同 owner/batch 下一 `analysis_version`；重复分析是新版本，不向旧集合追加成员。尚无 RF-009 的持久 AI 操作键或预算账本，不能把重试分析当作幂等复放，也不能在返回不明时自动重新调用模型。
@@ -47,3 +48,13 @@ Demo reset 仅补候选→集合的 owner 清理顺序，位于旧批次删除�
 执行结果及命令见 [C 工作记录的 RF-015 续记](records/C_notice_case.md)。旧库 v18/v20→27 的归档联合实验保留原作者证据；本轮实际验证正式运行器到 v21，未纳入 D 的 v22，不将其称为 21/22 联合验收。
 
 无公开 HTTP 路由、OpenAPI 变更、前端或 Android 新增修改；未跑真实模型和真机。RF-016/迁移24 等 D 的22及共享确认，27共享附件另行安排；不生成正式 Case/Task/Evidence。#63 已随最新主线合入，本 PR 相对 main 不重复加入课程资料改动。合入由 A/B 确认公共结构后安排。
+
+## 2026-12-03 最新候选恢复补记
+
+以上迁移/依赖描述保留原开发快照。本轮基线为main `d2ba5ec`，v21/v22均已合入；RF-016契约已确认，确认实现及补测为独立PR #89 / `5956f26`，v24自动注册仍待连续迁移安排。本轮没有新迁移、公共HTTP或正式Provider。
+
+`read_latest_candidate_set`复用与历史读取相同的内容恢复逻辑。SAVEPOINT从批次授权开始覆盖最高版本选择、失效判断和人工决策读取；文件库WAL双连接用例验证，读取期间另一个连接保存新决策并发布下一版本时，当前响应不会混入新旧数据，下一次读取才得到新版本。调用方已有事务时不提交或回滚该事务；读取异常也释放本函数的savepoint。快照不锁定磁盘原件，确认写入仍须自行重核。
+
+有权但没有集合返回None；最高版本零候选返回真实空集合；最高版本过期返回其待核对原因，均不回退旧版。不存在与越权批次统一内部 `BATCH_NOT_FOUND`，无论该批次是否已有保存结果。不增加确认终态字段，读取结果保持与 `read_candidate_set` 相同的内部结构，不能代替RF-016成功回执；完整source_snapshot只供可信内部宿主，不能直接作为公开HTTP响应。
+
+主线定向回归61项通过；独立验证工作区在RF-016 `5956f26`叠加本轮storage实现和测试后，六文件110项通过，另有1项恢复→create/ignore→回执复放探针通过。探针源码见 [组合验证探针](records/evidence/C_20261203/test_rf015_rf016_compat_probe.py)，仅在两切片已装配的环境显式运行，不属于main默认测试集合。命令、证据和未完成范围见 [C记录](records/C_notice_case.md)；不将实验装配视为远端合入、生产升级或页面接通。

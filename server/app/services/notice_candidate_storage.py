@@ -231,25 +231,53 @@ def _state(connection, owner_id, row, root):
     return reasons
 
 
+def _read_candidate_set(connection, owner_id, set_id, original_root):
+    row = _load(connection, owner_id, set_id)
+    reasons = _state(connection, owner_id, row, original_root)
+    candidates = [{'id': item['id'], 'candidate': json.loads(item['candidate_json']),
+                   'decision_revision': item['decision_revision'],
+                   'decision': json.loads(item['decision_json']) if item['decision_json'] else None}
+                  for item in connection.execute('SELECT * FROM notice_candidates WHERE owner_id=? AND set_id=? ORDER BY candidate_key,id',
+                                                (owner_id, set_id))]
+    return {key: row[key] for key in ('id', 'batch_id', 'analysis_version', 'batch_revision',
+            'snapshot_sha256', 'created_at')} | {
+        'source_snapshot': json.loads(row['source_snapshot_json']), 'persisted': True,
+        'review_required': bool(reasons), 'review_reasons': reasons, 'candidates': candidates}
+
+
 def read_candidate_set(open_connection, *, owner_id, set_id, original_root):
     """Restore historical candidates, explicitly marking changed/missing inputs."""
     with open_connection() as connection:
         # One read view for set, newest version, source state and decisions.
         connection.execute('SAVEPOINT notice_candidate_read')
         try:
-            row = _load(connection, owner_id, set_id)
-            reasons = _state(connection, owner_id, row, original_root)
-            candidates = [{'id': item['id'], 'candidate': json.loads(item['candidate_json']),
-                           'decision_revision': item['decision_revision'],
-                           'decision': json.loads(item['decision_json']) if item['decision_json'] else None}
-                          for item in connection.execute('SELECT * FROM notice_candidates WHERE owner_id=? AND set_id=? ORDER BY candidate_key,id',
-                                                        (owner_id, set_id))]
-            return {key: row[key] for key in ('id', 'batch_id', 'analysis_version', 'batch_revision',
-                    'snapshot_sha256', 'created_at')} | {
-                'source_snapshot': json.loads(row['source_snapshot_json']), 'persisted': True,
-                'review_required': bool(reasons), 'review_reasons': reasons, 'candidates': candidates}
+            return _read_candidate_set(connection, owner_id, set_id, original_root)
         finally:
             connection.execute('RELEASE SAVEPOINT notice_candidate_read')
+
+
+def read_latest_candidate_set(open_connection, *, owner_id, batch_id, original_root):
+    """Restore the latest stored analysis without generating or writing anything.
+
+    Authenticate the batch even if no analysis exists. None means an authorized
+    batch has no saved set, not that its latest set is usable. Stale sets remain
+    visible with review reasons; never fall back to an older analysis.
+    """
+    with open_connection() as connection:
+        connection.execute('SAVEPOINT notice_candidate_latest_read')
+        try:
+            if connection.execute('SELECT 1 FROM import_batches WHERE owner_id=? AND id=?',
+                                  (owner_id, batch_id)).fetchone() is None:
+                raise SourceSnapshotError('BATCH_NOT_FOUND')
+            latest = connection.execute(
+                'SELECT id FROM notice_candidate_sets WHERE owner_id=? AND batch_id=? '
+                'ORDER BY analysis_version DESC LIMIT 1', (owner_id, batch_id)).fetchone()
+            if latest is None:
+                return None
+            # Selection, decisions and source checks share one SQLite read view.
+            return _read_candidate_set(connection, owner_id, latest['id'], original_root)
+        finally:
+            connection.execute('RELEASE SAVEPOINT notice_candidate_latest_read')
 
 
 class _Decision(BaseModel):
