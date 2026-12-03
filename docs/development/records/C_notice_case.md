@@ -1,5 +1,43 @@
 # 有绪 CampusWeave｜成员 C 开发工作记录
 
+## RF-016｜单候选确认事务及 HTTP 切片（2026-12-03）
+
+### 1. 任务信息
+
+C；用户通知 #75/#86 合入后明确继续正式候选确认，随后明确“已确认既有 v24 和 RF-016 契约，按原方案实施”。fetch 后 origin/main `d2ba5ec`，新独立工作区 RuleFlow-RF016-confirmation、分支 `feat/RF-016-candidate-confirmation`。状态：本地实现及定向验证，未提交/推送/PR；v24 自动上线及 RF-016～018 整卡未完成。原 RuleFlow 的计划文档改动、其他工作区均保留。
+
+### 2. 技术实现
+
+新增 `notice_candidate_confirmation.py`：单候选 create_case/link_case/ignore、规范化摘要、owner/key 回执查询及复放、当前集合/决策/快照/原件/行校验、Case Evidence 与真实行绑定、Review/历史及回执/映射同事务。新增 `api/notice_candidates.py`，main 仅注册新路由。新 `db_migrations/024_confirmation_mapping.sql` 与既定 v24 完全一致，v024 模块仅提供载荷；Demo 清理增加三张表的外键顺序。新增定向测试、[接入说明](../RF016_CANDIDATE_CONFIRMATION.md)，更新已确认的 OpenAPI 增量指纹。
+
+### 3. 设计与关键决策
+
+成功回执先于新鲜度检查，同键同内容即使后续版本变化仍复放；不同键同候选最多一次终态。确认不创建 Task，沿用行动 Review 门禁。link 保留原 Case 字段、Review 动作/日期/依赖、已有 Task/完成状态，仅追加核对内容。无 Review 但有 Task 的旧 Case 要求先恢复旧 Review。资格 UNKNOWN；规则/材料/其他分析在 Review 中留存及映射引用，本切片不编译到 rules/materials 表。公共修改限 main 注册、Demo 清理、已确认新路由与指纹；不改 D/B 执行器、共享运行器或迁移编号。
+
+### 4. 遇到的问题及解决
+
+当前 main 仅 v21/v22，运行器要求连续编号。未绕过规则或添加假 v23；准备 v24 独立载荷，缺迁移时路由明确 503，待 A 协调 v23/v24 集成。首次沙箱 pytest 无输出，中止；正常权限首次重跑因 .runtime 父目录缺失产生 22 setup errors，创建忽略目录后22项通过；扩展后最终137项通过。上述失败不计通过，未删断言。
+
+### 5. 测试与验证
+
+Python 复用 `../RuleFlow/.runtime/c-venv/Scripts/python.exe`，合成账户/来源、隔离 SQLite 与文件根，无真实模型请求。最终实际命令：
+
+```powershell
+& '../RuleFlow/.runtime/c-venv/Scripts/python.exe' -m pytest server/tests/test_notice_candidate_confirmation.py server/tests/test_notice_candidate_storage.py server/tests/test_v022_task_evidence_scope.py server/tests/test_review_service.py server/tests/test_review_api.py server/tests/test_review_deadline_evidence.py server/tests/test_case_task_writes.py server/tests/test_migration_runner.py server/tests/test_candidate_migration_startup.py server/tests/test_demo_seed_evidence.py -q -p no:cacheprovider --basetemp=.runtime/confirmation-tests-4
+```
+
+**137 passed，5 warnings，26.44s**。含同键/异键双连接竞争、零部分写入、原件/行/stale/owner、忽略、短引别名、旧文本无伪造行、跨 Case 依据、关联保留 done Task、HTTP 封装/认证/no-store、旧 Review 创建真实 Task、v22/运行器/Demo兼容。`scripts/check-api-contract.py` 通过；额外剔除两条新路径与新请求 schema 后，旧指纹与原基线完全相同。`git diff --check`、`check-docs.py`（313 个目标）、`check-paths.py` 均通过。`smoke-startup.py` 真实 HTTP 启动、health、注册、登录、Case 往返通过。未执行全量后端、前端或真机，不宣称全量测试通过。
+
+### 6. 运行证据
+
+基线 `d2ba5ec`；本地真实日志 `RuleFlow-RF016-confirmation/.runtime/confirmation-regression.log`（忽略、不提交）。代码/测试及说明为未提交 diff，commit/PR 待补充。原始 Codex 会话分享链接或导出待用户保存；本工作记录不能替代原始会话证据。
+
+### 7. 未完成与限制
+
+原方案 v23 到位后由 A 协调 v24 的 runner 注册/台账及真实升级，当前普通初始化不会安装 v24，接口返回 CONFIRMATION_MIGRATION_REQUIRED。RF-015 生成/核对保存仍是内部服务，RF-017 用户页面及正式导入链未接；RF-018 重复提示、多项协调、规则/材料正式编译、课程/B/D 执行器及真实 Provider 均未完成。无 APK、设备或真实旧库证据。后续 UI 复用 #86 公共 HTTP 会话隔离。未提交推送，须按用户授权执行。
+
+**提交授权补记（2026-12-03）：**用户明确要求“提交并推送”。本次提交范围为上述确认服务、HTTP 路由、main 注册、v24 独立载荷、Demo 清理、测试、接入说明、OpenAPI 指纹及本条记录，共 10 个文件。业务代码未再修改，沿用上述137项定向回归及检查结果；提交前再次检查实际 diff、忽略日志及 `git diff --check`。本节“未提交”保留为开发阶段快照，最终 commit 与推送结果以 Git 回执为准。提交推送不表示 v24 已注册、完整流程验收通过或获准创建/合并 PR；本次另提供 PR DES。
+
 ## RF-050｜内部知识索引版本真实性核验（2026-12-01）
 
 ### 1. 任务信息

@@ -1,0 +1,345 @@
+"""v21/v22 real DB plus the exact v24 payload; no live model or private data."""
+from copy import deepcopy
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager
+import json
+from pathlib import Path
+import sqlite3
+
+import pytest
+
+from app.db_migrations import v024_confirmation_mapping as migration
+from app.services.notice_candidate_confirmation import (
+    ConfirmationError, confirm_candidate, read_confirmation,
+)
+from app.services.notice_candidate_storage import save_candidate_decision
+from app.services.documents import content_path
+from app.services.review import ReviewError, confirm_review, read_review, require_confirmed
+from helpers import client, head
+from test_notice_candidate_service import setup
+from test_notice_candidate_storage import stored_setup, publish, decide
+from test_notice_candidate_generation import Model
+
+
+@pytest.fixture
+def ready(stored_setup):
+    kwargs, connection, _ = stored_setup
+    connection.execute('BEGIN IMMEDIATE')
+    migration.apply(connection)
+    connection.commit()
+    result = publish(stored_setup)
+    decide(stored_setup, result)
+    return kwargs, connection, result
+
+
+def arguments(ready, **patch):
+    kwargs, _, result = ready
+    return dict(open_connection=kwargs['open_connection'], owner_id=kwargs['owner_id'],
+        set_id=result['id'], candidate_id=result['candidates'][0]['id'],
+        original_root=kwargs['original_root'], request={
+            'operation_key': 'confirm-1', 'expected_analysis_version': result['analysis_version'],
+            'expected_batch_revision': result['batch_revision'],
+            'expected_snapshot_sha256': result['snapshot_sha256'], 'expected_decision_revision': 1,
+            'action': 'create_case', 'source_refs': result['candidates'][0]['candidate']['source_refs'],
+            'consent': True, **patch})
+
+
+def test_create_gates_tasks_and_replays_after_source_and_review_changes(ready):
+    kwargs, c, result = ready
+    old_batch = dict(c.execute('SELECT * FROM import_batches').fetchone())
+    receipt = confirm_candidate(**arguments(ready))
+    case = c.execute('SELECT * FROM cases WHERE id=?', (receipt['case_id'],)).fetchone()
+    assert case['title'] == '人工核对标题' and case['relevance'] == 'UNKNOWN'
+    assert receipt['review_status'] == 'needs_confirmation'
+    assert c.execute('SELECT COUNT(*) FROM tasks').fetchone()[0] == 0
+    assert c.execute('SELECT COUNT(*) FROM notice_candidate_case_links').fetchone()[0] == 1
+    assert c.execute('SELECT COUNT(*) FROM notice_candidate_evidence_links').fetchone()[0] == 1
+    assert dict(c.execute('SELECT * FROM import_batches').fetchone()) == old_batch
+    with pytest.raises(ReviewError, match='请先核对'):
+        require_confirmed(c, kwargs['owner_id'], receipt['case_id'])
+    review = read_review(c, kwargs['owner_id'], receipt['case_id'])
+    confirm_review(c, kwargs['owner_id'], receipt['case_id'], review['revision'],
+        [a['id'] for a in review['candidate']['actions']], None, None, True)
+    c.commit()
+    assert c.execute('SELECT COUNT(*) FROM tasks').fetchone()[0] == 1
+    c.execute('UPDATE import_batches SET revision=revision+1')
+    c.commit()
+    assert confirm_candidate(**arguments(ready)) == receipt
+    assert read_confirmation(kwargs['open_connection'], owner_id=kwargs['owner_id'],
+        operation_key='confirm-1') == receipt
+    assert c.execute('SELECT COUNT(*) FROM cases').fetchone()[0] == 1
+
+
+@pytest.mark.parametrize('patch,code', [
+    ({'consent': False}, 'CONFIRMATION_CONSENT_REQUIRED'),
+    ({'consent': 1}, 'CONFIRMATION_INVALID'),
+    ({'expected_analysis_version': True}, 'CONFIRMATION_INVALID'),
+    ({'expected_decision_revision': 0}, 'CONFIRMATION_INVALID'),
+    ({'operation_key': ' '}, 'CONFIRMATION_INVALID'),
+    ({'source_refs': []}, 'CONFIRMATION_INVALID'),
+    ({'expected_decision_revision': 2}, 'CANDIDATE_STALE'),
+    ({'expected_batch_revision': 999}, 'CANDIDATE_STALE'),
+    ({'expected_snapshot_sha256': '0'*64}, 'CANDIDATE_STALE'),
+    ({'source_refs': ['forged-ref']}, 'CANDIDATE_STALE'),
+])
+def test_bad_request_is_zero_write(ready, patch, code):
+    _, c, _ = ready
+    before = list(c.iterdump())
+    with pytest.raises(ConfirmationError, match=f'^{code}$'):
+        confirm_candidate(**arguments(ready, **patch))
+    assert list(c.iterdump()) == before
+
+
+@pytest.mark.parametrize('mutation', ['line', 'bytes', 'missing', 'revision', 'new_set'])
+def test_stale_inputs_are_zero_write(ready, mutation):
+    kwargs, c, _ = ready
+    document = c.execute('SELECT id FROM documents').fetchone()[0]
+    if mutation == 'line':
+        c.execute("UPDATE document_lines SET text='changed'")
+    elif mutation == 'revision':
+        c.execute('UPDATE import_batches SET revision=revision+1')
+    elif mutation == 'new_set':
+        from app.services.notice_candidate_storage import generate_and_store_notice_candidates
+        generate_and_store_notice_candidates(**kwargs)
+    elif mutation == 'bytes':
+        content_path(kwargs['original_root'], kwargs['owner_id'], document).write_bytes(b'changed')
+    else:
+        content_path(kwargs['original_root'], kwargs['owner_id'], document).unlink()
+    c.commit()
+    before = list(c.iterdump())
+    with pytest.raises(ConfirmationError, match='^(SOURCE_STALE|CANDIDATE_STALE)$'):
+        confirm_candidate(**arguments(ready))
+    assert list(c.iterdump()) == before
+
+
+def test_ignore_locks_candidate_without_creating_formal_resources(ready):
+    kwargs, c, result = ready
+    item = result['candidates'][0]
+    save_candidate_decision(kwargs['open_connection'], owner_id=kwargs['owner_id'], set_id=result['id'],
+        candidate_id=item['id'], expected_decision_revision=1, original_root=kwargs['original_root'],
+        decision={'action': 'ignore', 'title': '暂不办理', 'source_refs': []})
+    args = arguments(ready, action='ignore', source_refs=[], expected_decision_revision=2)
+    receipt = confirm_candidate(**args)
+    assert receipt['case_id'] is None and receipt['evidence_map'] == []
+    for table in ('cases', 'evidence', 'tasks', 'case_reviews', 'notice_candidate_case_links'):
+        assert c.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0] == 0
+    assert confirm_candidate(**args) == receipt
+    with pytest.raises(Exception, match='final candidate immutable'):
+        c.execute('UPDATE notice_candidates SET decision_revision=decision_revision+1 WHERE id=?', (item['id'],))
+    c.rollback()
+
+
+def test_conflicting_key_and_second_terminal_attempt(ready):
+    confirm_candidate(**arguments(ready))
+    with pytest.raises(ConfirmationError, match='^OPERATION_KEY_CONFLICT$'):
+        confirm_candidate(**arguments(ready, expected_batch_revision=999))
+    with pytest.raises(ConfirmationError, match='^CANDIDATE_ALREADY_FINAL$'):
+        confirm_candidate(**arguments(ready, operation_key='second'))
+
+
+def test_owner_and_receipt_privacy(ready):
+    kwargs, c, _ = ready
+    args = arguments(ready)
+    args['owner_id'] = 'other-owner'
+    before = list(c.iterdump())
+    with pytest.raises(ConfirmationError, match='^CANDIDATE_NOT_FOUND$'):
+        confirm_candidate(**args)
+    assert list(c.iterdump()) == before
+    confirm_candidate(**arguments(ready))
+    with pytest.raises(ConfirmationError, match='^CONFIRMATION_NOT_FOUND$'):
+        read_confirmation(kwargs['open_connection'], owner_id='other-owner', operation_key='confirm-1')
+
+
+def test_failure_after_case_review_and_receipt_insert_rolls_back_everything(ready):
+    _, c, _ = ready
+    c.execute("CREATE TRIGGER fail_mapping BEFORE INSERT ON notice_candidate_case_links "
+              "BEGIN SELECT RAISE(ABORT,'injected failure'); END")
+    c.commit()
+    before = list(c.iterdump())
+    with pytest.raises(Exception, match='injected failure'):
+        confirm_candidate(**arguments(ready))
+    assert list(c.iterdump()) == before
+
+
+def test_link_preserves_existing_case_completed_task_and_review_actions(ready):
+    kwargs, c, result = ready
+    first = confirm_candidate(**arguments(ready))
+    old = read_review(c, kwargs['owner_id'], first['case_id'])
+    confirm_review(c, kwargs['owner_id'], first['case_id'], old['revision'],
+        [a['id'] for a in old['candidate']['actions']], None, None, True)
+    c.execute("UPDATE tasks SET status='done'")
+    c.commit()
+    before_case = dict(c.execute('SELECT * FROM cases').fetchone())
+    before_task = dict(c.execute('SELECT * FROM tasks').fetchone())
+    item = result['candidates'][1]
+    save_candidate_decision(kwargs['open_connection'], owner_id=kwargs['owner_id'], set_id=result['id'],
+        candidate_id=item['id'], expected_decision_revision=0, original_root=kwargs['original_root'],
+        decision={'action': 'link_case', 'title': '关联', 'target_case_id': first['case_id'],
+                  'source_refs': item['candidate']['source_refs']})
+    args = arguments(ready, operation_key='link', action='link_case', target_case_id=first['case_id'],
+                     expected_target_review_revision=old['revision'], source_refs=item['candidate']['source_refs'])
+    args['candidate_id'] = item['id']
+    stale = deepcopy(args)
+    stale['request']['expected_target_review_revision'] = 0
+    with pytest.raises(ConfirmationError, match='^CASE_REVIEW_STALE$'):
+        confirm_candidate(**stale)
+    receipt = confirm_candidate(**args)
+    assert receipt['review_revision'] == old['revision'] + 1
+    new = read_review(c, kwargs['owner_id'], first['case_id'])
+    assert new['candidate']['actions'][:len(old['candidate']['actions'])] == old['candidate']['actions']
+    assert dict(c.execute('SELECT * FROM cases').fetchone()) == before_case
+    assert dict(c.execute('SELECT * FROM tasks').fetchone()) == before_task
+
+
+def test_http_envelope_auth_no_store_and_receipt(ready):
+    kwargs, _, result = ready
+    # Existing test fixture provides its authenticated user through the synthetic
+    # service setup; mint a normal access token using the auth test helper.
+    from app.auth import issue
+    owner = kwargs['owner_id']
+    headers = {'Authorization': 'Bearer ' + issue(owner, 'access')}
+    path = f"/api/v1/notice-candidate-sets/{result['id']}/candidates/{result['candidates'][0]['id']}/confirm"
+    assert client.post(path, json=arguments(ready)['request']).status_code == 401
+    response = client.post(path, headers=headers, json=arguments(ready)['request'])
+    assert response.status_code == 200, response.text
+    assert response.headers['cache-control'] == 'no-store'
+    assert response.json()['request_id']
+    recovered = client.get('/api/v1/notice-candidate-confirmations/confirm-1', headers=headers)
+    assert recovered.json()['data'] == response.json()['data']
+    assert recovered.headers['cache-control'] == 'no-store'
+
+
+@pytest.mark.parametrize('same_key', [True, False])
+def test_competing_connections_create_only_one_case_and_receipt(ready, tmp_path, same_key):
+    _, c, _ = ready
+    database = tmp_path / 'confirmation.sqlite'
+    with sqlite3.connect(database) as target:
+        c.backup(target)
+
+    @contextmanager
+    def reopen():
+        with closing(sqlite3.connect(database, timeout=10)) as connection:
+            connection.row_factory = sqlite3.Row
+            connection.execute('PRAGMA foreign_keys=ON')
+            yield connection
+
+    def run(index):
+        args = arguments(ready, operation_key='same' if same_key else f'key-{index}')
+        args['open_connection'] = reopen
+        try:
+            return confirm_candidate(**args)
+        except ConfirmationError as exc:
+            return exc.code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(run, range(2)))
+    if same_key:
+        assert results[0] == results[1] and isinstance(results[0], dict)
+    else:
+        assert sum(isinstance(r, dict) for r in results) == 1
+        assert 'CANDIDATE_ALREADY_FINAL' in results
+    with reopen() as connection:
+        for table in ('cases', 'notice_candidate_confirmations', 'notice_candidate_case_links'):
+            assert connection.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0] == 1
+        assert connection.execute('PRAGMA foreign_key_check').fetchall() == []
+
+
+def test_v24_payload_is_exact_reviewed_sql_and_transactional(setup):
+    _, c, *_ = setup
+    reviewed = Path(__file__).resolve().parents[2] / 'docs/development/shared-migration-review/24-confirmation-mapping.sql'
+    assert migration.SQL == reviewed.read_text(encoding='utf-8')
+    with pytest.raises(RuntimeError, match='active FK-on transaction'):
+        migration.apply(c)
+    before = list(c.iterdump())
+    c.execute('BEGIN IMMEDIATE')
+    migration.apply(c)
+    c.rollback()
+    assert list(c.iterdump()) == before
+
+
+def test_http_without_v24_is_explicitly_unavailable(setup):
+    from app.auth import issue
+    kwargs, _, *_ = setup
+    headers = {'Authorization': 'Bearer ' + issue(kwargs['owner_id'], 'access')}
+    response = client.get('/api/v1/notice-candidate-confirmations/unknown', headers=headers)
+    assert response.status_code == 503
+    assert response.json()['detail']['code'] == 'CONFIRMATION_MIGRATION_REQUIRED'
+    assert response.headers['cache-control'] == 'no-store'
+
+
+def test_legacy_text_confirmation_does_not_fabricate_document_lines(stored_setup):
+    kwargs, c, _ = stored_setup
+    c.execute('DELETE FROM source_documents')
+    c.execute("UPDATE import_sources SET kind='text',metadata_json='{}',extracted_text='请申请奖学金。'")
+    c.commit()
+    c.execute('BEGIN IMMEDIATE')
+    migration.apply(c)
+    c.commit()
+    result = publish(stored_setup)
+    decide(stored_setup, result)
+    receipt = confirm_candidate(**arguments((kwargs, c, result)))
+    evidence_id = receipt['evidence_map'][0]['evidence_id']
+    assert c.execute('SELECT text FROM evidence WHERE id=?', (evidence_id,)).fetchone()[0] == '请申请奖学金。'
+    assert not c.execute('SELECT 1 FROM evidence_lines WHERE evidence_id=?', (evidence_id,)).fetchone()
+
+
+def test_same_document_line_in_two_cases_gets_distinct_case_evidence(ready, stored_setup):
+    kwargs, c, first = ready
+    first_receipt = confirm_candidate(**arguments(ready))
+    second = publish(stored_setup)
+    decide(stored_setup, second)
+    second_receipt = confirm_candidate(**arguments((kwargs, c, second), operation_key='next-version'))
+    assert first_receipt['case_id'] != second_receipt['case_id']
+    first_id = first_receipt['evidence_map'][0]['evidence_id']
+    second_id = second_receipt['evidence_map'][0]['evidence_id']
+    assert first_id != second_id
+    assert c.execute('SELECT document_id,line_id FROM evidence_lines WHERE evidence_id=?', (first_id,)).fetchone() == c.execute(
+        'SELECT document_id,line_id FROM evidence_lines WHERE evidence_id=?', (second_id,)).fetchone()
+    assert c.execute('PRAGMA foreign_key_check').fetchall() == []
+
+
+def test_shared_source_aliases_and_unsupported_conditions_are_preserved(stored_setup):
+    kwargs, c, _ = stored_setup
+    model = Model({'requires_course_context': False, 'candidates': [{
+        'title': '奖学金', 'source_refs': [
+            {'ref': 'block:input-1-1', 'quote': '填写'},
+            {'ref': 'block:input-1-1', 'quote': '申请表'}]}]})
+
+    def complete(request, timeout):
+        payload = json.loads(model(request))
+        if request.phase == 'content':
+            blocks = json.loads(request.user)['blocks']
+            refs = {'evidence_ids': [block['id'] for block in blocks],
+                    'evidence_quotes': {block['id']: block['text'] for block in blocks}}
+            payload['tasks'][0].update(deepcopy(refs))
+            payload['unsupported_conditions'] = [{'value': blocks[0]['id'], **deepcopy(refs)}]
+        return json.dumps(payload, ensure_ascii=False)
+
+    c.execute('BEGIN IMMEDIATE')
+    migration.apply(c)
+    c.commit()
+    result = publish(stored_setup, complete=complete)
+    decide(stored_setup, result)
+    receipt = confirm_candidate(**arguments((kwargs, c, result)))
+    review = read_review(c, kwargs['owner_id'], receipt['case_id'])
+    action, = review['candidate']['actions']
+    evidence_id = receipt['evidence_map'][0]['evidence_id']
+    assert action['evidence_ids'] == [evidence_id]
+    assert action['evidence_quotes'][evidence_id] == c.execute(
+        'SELECT text FROM evidence WHERE id=?', (evidence_id,)).fetchone()[0]
+    condition, = review['candidate']['analysis']['unsupported_conditions']
+    assert condition['value'] == result['candidates'][0]['candidate']['analysis']['unsupported_conditions'][0]['value']
+    assert condition['evidence_ids'] == [evidence_id]
+
+
+def test_owner_cleanup_respects_confirmation_fk_order(ready):
+    from app.demo.reset import OWNER_TABLES, _table_exists
+    kwargs, c, _ = ready
+    confirm_candidate(**arguments(ready))
+    for table in OWNER_TABLES:
+        if _table_exists(c, table):
+            c.execute(f'DELETE FROM {table} WHERE owner_id=?', (kwargs['owner_id'],))
+    c.commit()
+    for table in ('notice_candidate_confirmations', 'notice_candidates', 'cases', 'evidence'):
+        assert c.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0] == 0
+    assert c.execute('PRAGMA foreign_key_check').fetchall() == []
