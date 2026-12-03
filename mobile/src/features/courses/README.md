@@ -1,11 +1,15 @@
 # CM-002 本机课程与交互样例
 
+课程档案、要求和自定义字段有未保存输入时，切换编辑项／分区、返回列表、取消或离开主应用课程页会先询问是否放弃；拒绝后保留当前输入。点击当前分区不关闭编辑器。保存失败及“读取最新记录，保留草稿”继续保留输入；保存要求不会将尚未添加的自定义字段当成已保存。刷新／关闭页签注册浏览器离开提醒，实际提示由浏览器决定，不能保证进程回收时恢复草稿。切换账户直接清除本页输入，不把前一身份的草稿带给新身份。
+
+自动验证：`npm.cmd --prefix mobile test -- src/features/courses/courseDraftGuard.test.ts src/features/courses/coursePersistence.test.ts`。启动下方本机 Vite 服务后，可通过 `COURSE_TEST_BASE` 指定回环地址，运行 `node scripts/test-course-draft-browser.cjs`；默认端口 5186。浏览器脚本需要现有 Playwright 与 Edge，可用 `PLAYWRIGHT_MODULE` 指定 Playwright 模块位置，不是新增运行时依赖。脚本使用独立浏览器上下文、合成课程、真实 IndexedDB；账户切换由合成 Pinia 身份驱动，不代表真实登录验收。
+
 从仓库根运行 `npm.cmd --prefix mobile run dev -- --host 127.0.0.1 --port 5174 --strictPort`，打开 `http://127.0.0.1:5174/course-preview.html`。
 
 主应用入口为工作台“我的课程”→`/courses`，由路由懒加载，按当前身份读取和保存本机课程。`course-preview.html` 保留为独立 Vite 内存样例入口，未单独配置为生产构建入口。品牌文案使用有绪 CampusWeave。
 
 - 列表按学期筛选；同名课程按独立 ID 区分，不按名称合并。
-- 详情包含总览、课程要求、任务、资料；后两区明确未查询真实数据。
+- 详情包含总览、课程要求、任务、资料；任务区明确未查询真实数据，资料区接入范围见下文。
 - 可新增样例、编辑档案和简单小组说明；档案编辑按顺序保留名称、学期、教师、地点和小组旧值，未改变内容的保存不增加历史。要求支持六类常用字段、自定义字段、四种状态、来源和旧值历史。
 - 主应用编辑采用主动保存；取消不写入。Workspace v3 的 `courseProfiles` 保存档案、要求、自定义字段和旧值历史，已有 `courses` 继续承载旧课表，不自动建立 Task／时间规则／资料关联。
 - IndexedDB 仍使用原有数据库和 object store；v3 是记录版本。v1/v2 读取时转换到内存，首次显式保存通过同一 revision 事务写回，不在读取过程中改写旧数据。陈旧版本拒绝写入，保留草稿；可读取最新记录后核对再保存。
@@ -24,6 +28,16 @@
 待办：正式来源引用、课程恢复写入／删除影响关联核验、跨模块关联与真机验收。本机旧值历史不等于防篡改审计。快捷/完整编辑仅整理文本，不解析或执行结构化规则；任务、资料、时间规则继续由相应模块提供。
 
 CM-003 删除影响只读预览：课程详情“总览”中可展开“预览删除影响”，核对当前课程档案、要求、依据文字及旧值数量。任务、上课规则、日程、提醒、草案和共享资料未查询，统一标待核对，不按名称推断关联。没有删除／解绑／恢复按钮或写入；关闭和 Escape 保留全部数据并返回触发按钮。身份、记录、revision 或本机变更提示变化后关闭预览；旧资料未重读时不能重新展开。独立开发入口仅查看合成内存记录。实际关联核验和删除执行仍依赖 CM-001/RF-012 及 B/D 已确认能力。
+
+## CM-002 课程资料只读消费（2026-11-30）
+
+`CoursePreview.vue` 的资料区使用 `CourseMaterialReadPanel.vue`。调用方可传 `materialReader`，仅消费 B 的 CM-004 `list(ownerId, courseId)`／`search(ownerId, courseId, query)` 结构；未提供客户端时不查询、不使用样例填充。客户端须由认证服务授权并核验 Document／索引版本，页面传入的 owner 不是服务端授权凭据。本次没有新增 HTTP DTO、路由、数据库或客户端默认实现，主应用默认仍显示未接入。
+
+课程 ID 使用当前 `courseProfiles[].id`。账号、课程、Workspace revision、客户端或本机记录有效性变化立即清空旧数据，丢弃迟到响应；离开资料区销毁组件。检索仅在已读取的本课程有效资料中进行，无权资料隐藏名称和正文；未知版本、索引缺失、原件缺失、离线和资料改版分别展示。服务端仍须在检索前限制授权资料集合，前端检查不能替代权限。暂无资料、尚未查询、查询失败及无检索命中分别显示；来源文字不升级为正式 EvidenceRef，无来源文字的命中不展示正文。此组件仅只读，不关联／解绑资料、不执行混合候选。
+
+验证：`npm.cmd --prefix mobile test -- src/features/courses src/services/clientWorkspace.test.ts src/services/timetable.test.ts`。启动回环 Vite 后，设置 `COURSE_TEST_BASE`（脚本默认 `http://127.0.0.1:5187`）和现有 `PLAYWRIGHT_MODULE`，运行 `node scripts/test-course-material-reader-browser.cjs`。浏览器脚本使用真实 Vue 组件及注入的合成客户端，不代表真实账号或后端联调；截图输出到忽略目录 `.runtime/course-material-reader/`。
+
+正式接入待 B 的认证 HTTP 客户端、课程登记、列表／范围检索 URL 和版本反馈获评审后提供；由 A 协调相应迁移和合入顺序，再给主应用装配客户端。不借用全库知识检索接口冒充按课程授权检索，不复制 B 的执行器。
 
 ## CM-007 混合建议核对样例
 

@@ -404,3 +404,70 @@ BUILD SUCCESSFUL in 6m 39s
 - 在 `b80ace0` 上按独立评审意见修正。结果页按保存批次处理成功、失败和结束回调；切换事项立即清除旧编辑与保存状态。store 收到成功 PATCH 后更新目标事项的列表项，仅在该 ID 仍被选中时更新详情。页面模板和已认可布局沿用原版。
 - 使用两个可控 PATCH 响应，覆盖 A 保存、切换 B、B 开始保存后 A 才成功或失败。检查两条列表项、B 的详情、草稿、编辑/保存状态和提示，并验证 B 自己的成功与失败回调。附件顺序断言先定位带 alert 角色的段落并核对其中的缺件文字，再检查核对区存在且排在警示之后。
 - 定向命令 `npm.cmd --prefix mobile test -- src/features/cases/useCaseEditor.test.ts src/features/cases/analysisLayout.test.ts src/services/review.test.ts src/services/localMatching.test.ts src/services/privacyGuard.test.ts`，5 文件、16 项通过。生产构建 `npm.cmd --prefix mobile run build` 通过，221 个模块完成转换，保留既有 Vite CJS 弃用提示。原有浏览器证据保留，本轮使用受控响应验证保存时序；真实后端及 Android 真机仍待验收。
+
+## 2026-12-01 · Integration 云端接入、构建工程及移动端品牌
+
+### 基线与云端兼容性
+
+- 在独立工作树 `../campusweave-integration-build` 上实施，分支 `chore/campusweave-integration-build`，客户端基线 `caff096f5e638fc1e64961260286bd8e8a20acf2`。收尾重新获取远端后，`origin/main` 与该基线相同。改动保留在工作树，等待 A 授权提交、推送和创建 PR。
+- Integration 地址为 `https://8.155.129.14`，部署记录标明后端 `7bc935b6df6884d0095e1bc080e8192a6941658e`、数据库 v20。HTTPS `/health` 返回 200，报告 `backend_mode=real` 及已配置的 `deepseek-flash`。从 Web 来源 `http://127.0.0.1:5173` 和 Android WebView 来源 `https://localhost` 验证了 CORS 预检及未登录读取 `/api/v1/profile` 返回 401。健康状态不证明线上 AI 已实际调用。
+- 公开 OpenAPI 路径返回 404，接口兼容性依据上述实测及两份 Git 源码比对。后端差异涉及启动及迁移运行器，API 路由与请求模型没有差异，排程完成接口在已部署源码中已存在。已验证的接入路径无需升级服务端。CM-002 课程资料查询仍依赖 CM-004 的鉴权列表与检索客户端及应用层接线。
+
+### 实际改动与独立评审
+
+- API 配置由 `mobile/api-environment.mjs`、`mobile/src/core/api-base.mjs`、Vite 和 Capacitor 共享校验，Web 开发和生产、Android 构建及请求层采用一致规则。`scripts/build-android.ps1` 支持 `-Environment Integration`、`-Environment Local`、`-ApiBase` 及 `-WithTests`。显式地址优先于预设，其次是进程变量、Vite 模式环境文件和默认回环地址。脚本恢复终端原有环境变量，输出产品名、源码 SHA、工作树状态、API 地址及产物路径。测试包构建目标限定在应用模块。README、示例环境文件及[客户端构建与联调指南](../client-integration.md)补齐工具链、Web、模拟器、USB 和本地后端接入说明。
+- Capacitor 与 Android 系统应用名称使用「有绪 CampusWeave」，Android 桌面入口和 iOS 应用显示「有绪」，iOS 分享扩展显示「分享到有绪」。APK 统一为 `CampusWeave-debug.apk`、`CampusWeave-usb-debug.apk` 和 `CampusWeave-androidTest.apk`，同步了 USB 脚本及安装命令。`com.zhishi.ruleflow`、签名体系、原生插件标识及持久化 Key 沿用原有约定。
+- P1 在线切换至 Integration 后，断网重新导航仍从旧缓存启动并使用 Local 地址，已用真实产物复现。Vite 现在生成包含完整产物摘要的构建清单，Service Worker 校验同一版本的入口与资源，下载完整后才具备接管条件。新版资源缺失时，已有可用的离线版本继续提供服务。Edge 回归通过了同源版本切换、断网加载 Integration 的入口、样式和离线样例，以及缺失延迟加载脚本时保留 Local。
+- P2 旧版 Web 会接受非法地址，网络异常可能带出请求路径、搜索词、查询和片段。统一的校验拒绝带凭据、查询或片段的 API 地址，网络错误仅显示协议、主机和端口，并透传 `AbortError`。非法地址和隐私回归已先在旧实现复现，再在修复后转绿。
+- P1、P2 通过独立复审后，另发现导航探测会等待已接受连接但始终不发送响应的服务。旧版在 Edge 回归中超过 6 秒仍无法启动。探测改为 2 秒后取消请求并回退当前已接管构建，实测 2.59 秒从 Integration 缓存启动。正常开发服务响应、同源版本切换、断网回退和新版资源缺失回归继续通过。A 确认最终独立评审通过，所有阻塞问题关闭。
+
+### 实际验证、产物与后续验收
+
+- 定向命令 `npm.cmd --prefix mobile test -- src/core/http.test.ts src/core/native/share.test.ts src/features/account/request.test.ts`，最终 3 文件、20 项通过。独立 TypeScript 检查及 Local、Integration 生产 Web 构建通过，`node scripts/check-demo.mjs` 的 8 份离线样例通过。Edge 执行 `scripts/test-offline-build-switch-browser.cjs` 验证真实产物，最终导航超时修复后重建两套 Web 并复跑该回归。收尾仅复核证据、版本管理边界和差异，未重跑全量测试。
+- 较早阶段用真实 Chrome 验证了 Web 开发服务与生产预览的云端健康检查和未登录只读请求。Android API 37 模拟器安装当时的 Integration Debug APK 后，实际 WebView 完成 HTTPS 健康检查、CORS 和未登录 401 验证，屏蔽 API 后仍能加载包内离线样例。同期 Local APK 在模拟器通过 `http://10.0.2.2:8000` 连接本机健康服务。本机服务以关闭启动生命周期的方式运行，验证范围限于健康检查及 CORS。
+- 品牌阶段成功构建 USB Debug、Integration Debug 和应用 instrumentation APK，核对 APK 资源标签、包名及与旧包一致的调试签名。测试 APK 的证据限于构建和解包，品牌阶段模拟器处于 offline，未完成覆盖安装。iOS 已验证两个 Plist 的显示名称及标识占位符，待 iOS 设备验证。
+- P1、P2 修复后重建的本地 `deliverables/CampusWeave-debug.apk` 经解包确认 API 地址为 `https://8.155.129.14`，SHA-256 为 `da45b26b0507707a9333003d141c179a114285d8d2917e673a9f881bce30036c`。它包含构建版本一致性和完整资源接管修复。最后的 2 秒导航探测超时修复仅重建并验证了 Web，现有 APK 不含该修复。前述模拟器证据对应更早的安装包。APK、生成资源、日志和缓存留在 Git 忽略目录。
+- 待验收事项包括真实账号登录、有权限的上传与下载、业务写入及 AI 业务联调，Android 真机的 USB、分享和升级，以及 iOS 设备上的应用与分享扩展。此次验证未修改服务器、执行数据库迁移或发起付费 AI 调用。
+- 与 RF-055 集成时，`mobile/src/core/http.ts` 的导入和文件顶部需保留本分支的地址规范化，`connectionError` 需保留错误脱敏与 `AbortError` 透传。同时保留 RF-055 的会话身份捕获、按会话隔离刷新与并发处理、身份变化后的重试保护和退出隔离，合入后定向复核两侧行为。
+
+## 2026-12-02 · 公共 HTTP 会话生命周期修复
+
+### 基线与问题复现
+
+- 从最新 `origin/main` 的 `2efecacca0f6f9df0eb83cb19da9781a7ae9fb77` 建立独立工作树 `../campusweave-http-session` 和工作分支 `fix/public-http-session`。原 UX-A04、RF-055 及其他工作树的已有源码改动保留。
+- 在基线 HTTP 实现中用合成凭据和可控响应复现两项缺陷。A 上传迟到返回 401 后触发 Refresh，并以 B 轮换后的 access token 重发上传。A 的 Refresh 在 B 建立会话后完成，B 下一次 API 请求实际使用了 A 轮换后的 access token。两项安全断言在基线上均失败，修复后均通过。
+
+### 实施与影响
+
+- `mobile/src/core/http.ts` 为每个登录代际保存凭据和单飞 Refresh。普通 JSON、FormData 和 Blob 请求按发起代际发送，并在响应、重试和解析完成时核对代际。失效代际抛出 `SessionChangedError`。同一会话的 Token 轮换保留代际，迟到 401 复用已有的新凭据。登录、注册、验证及密码重置走匿名请求路径。退出同步结束本地会话，服务端注销使用退出前的凭据快照。
+- `mobile/src/stores/account.ts` 在准备好表单草稿代际后同步发布账户身份及 HTTP 凭据，按登录尝试顺序和 HTTP 代际拒绝过期提交。退出立即清除本地账户状态，旧账户的本机数据按原 owner 清理。同账户重登先等待该 owner 的本机清理，服务端注销独立完成。账户设置、设备和完整度写回以及 `Page.vue`、`MeView.vue` 的认证导航均核对代际。
+- 主线业务继续使用现有 `api`、`apiBlob` 入口、FormData 及重试参数。#76、#77 的业务实现在各自分支复验。RF-055 本地工作树的 `batchStore.ts` 和 `savedNotice.ts` 使用该分支的 `captureApiSession`，集成时需将这些检查接到本次的代际边界。BUG-A01 后续可直接复用本次会话建立、失效及迟到结果检查，跨进程凭据存储、启动恢复和真机验收仍是独立工作。
+
+### 验证与交付状态
+
+- `npm.cmd --prefix mobile test -- src/core/http.test.ts src/stores/account.test.ts`，2 文件、28 项通过。覆盖两项原始缺陷、退出后迟到 Refresh、旧 Refresh 结束时新 Refresh 继续单飞、同账户重登的迟到 JSON 和 Blob、同代际并发及延迟 401、登录 401、迟到登录和退出、本机清理顺序及退出网络错误。
+- `npm.cmd --prefix mobile test`，51 文件、410 项通过。`npm.cmd --prefix mobile run build` 的 vue-tsc 和 Vite 通过，523 个模块完成转换，Web 产物位于 `mobile/web-dist/`。Vite 输出 CJS 弃用和大于 500 kB 的分块提示。`node scripts/check-demo.mjs` 的 8 份离线样例核对通过，Git 差异及新增测试文件的空白检查通过。
+- 本轮验证覆盖客户端受控响应、回归测试及 Web 构建。服务端已接收的请求按现有服务端逻辑执行。真实服务联调、Android 真机与 APK 构建未在本轮执行。改动留在工作树待 A 确认及独立评审，尚未提交、推送、创建 PR 或合并。
+
+### 2026-12-02 · 独立评审退出流程修正
+
+- 独立评审确认两项原始 HTTP 串会话缺陷已修复。沿用 `fix/public-http-session` 工作树及基线。本轮修改草稿撤销、账户重登时的提示和 `MeView.vue` 退出导航，保留已评审的 `http.ts` 会话隔离实现。
+- **P1 草稿撤销失败**　修复前用失败的写入事务复现旧草稿 epoch 仍可打开。退出动作先在现有 `localStorage` 记录按账户区分的待撤销标记，再尝试原有 IndexedDB 清理事务。标记仅包含状态，无草稿内容或凭据，无数据库结构变化。同账户下次登录先重试，事务提交后清空旧草稿、递增 epoch 并移除标记。未能确认清理时，登录继续，页面提示原因，已打开的旧会话也无法再读写受保护草稿。回归覆盖模拟重启、撤销持续失败、其他账户、正常登录及标记写入失败时的内存保护。
+- **P2 迟到退出导航**　修复前访客进入离线填表 Demo 后，迟到的退出完成会将页面带回登录入口。现在本地退出后立即发起登录导航，异步退出完成时没有第二次导航。失败提示仅在原登录页面仍有效时展示。受控成功和失败结果均保留访客打开的 Demo 页面，正常退出仍到达登录页。
+- 定向运行 `npm.cmd --prefix mobile test -- src/features/formDemo/savedFormDrafts.test.ts src/features/formDemo/FormDemo.test.ts src/views/MeView.logout.test.ts src/stores/account.test.ts src/core/http.test.ts`，5 文件、67 项通过。全量 `npm.cmd --prefix mobile test`，52 文件、417 项通过。`npm.cmd --prefix mobile run build` 的 vue-tsc 和 Vite 通过，523 个模块完成转换。8 份离线样例及 Git 差异检查通过。
+- 若浏览器同时无法持久化撤销标记且 IndexedDB 撤销也失败，当前进程仍会阻止旧草稿读写。该失败状态若未能写入持久化存储，重启后无法凭现有信息恢复。进程重启用替身和模块重载模拟，真实设备及 APK 留待后续验证。改动在工作树待复评，尚未提交、推送、创建 PR 或合并。
+
+### 2026-12-02 · 草稿撤销重复执行修正
+
+- 在同一 `fix/public-http-session` 工作树复现最终定向复核发现的问题。标签页 A 开始退出并暂停其 IndexedDB 打开操作，标签页 B 重试清理、以 epoch 1 重登并保存新草稿。恢复 A 后，修复前数据库变为 epoch 2，新草稿列表为空。
+- 退出及后续重试共用待撤销标记中的同一 ID。现有账户草稿记录以可选字段保留已完成的 ID，撤销事务同时更新该字段、epoch 和草稿。重复 ID 只清除与自身匹配的待撤销标记，无额外写入或广播，跨越下一次独立退出后仍可识别旧 ID。独立退出分配新 ID 并照常清理。兼容无该字段的旧记录，沿用现有 IndexedDB 对象仓库和版本。
+- 修复后，双标签页时序中的新草稿保留，epoch 保持 1。下一次独立退出推进 epoch 并清空草稿。撤销持续失败仍保留原标记、显示上轮提示并阻止草稿读写。双重存储故障的既有限制及已评审的 HTTP、退出导航逻辑保持不变。
+- 定向运行 `npm.cmd --prefix mobile test -- src/features/formDemo/savedFormDrafts.test.ts src/features/formDemo/FormDemo.test.ts src/stores/account.test.ts`，3 文件、44 项通过。移动端 `vue-tsc --noEmit`、Git 差异和新增账户测试文件的空白检查通过。本轮验证范围为定向回归和类型检查。工作树改动待复核，尚未提交、推送或合并。
+
+### 2026-12-02 · 独立评审通过与正式合入准备
+
+- 独立代码评审已通过公共 HTTP 隔离、退出导航、草稿清理失败保护和撤销幂等性。A 确认结束开发并进入正式合入流程。原始复现及各轮定向结果见上文。
+- 获取远端后将 `fix/public-http-session` 无冲突快进至 `8a76a2e5f408288099b033fe8508f6c00188efcf`。主线新增的 RF-015 涉及服务端、测试及 C 的文档，与本次待提交文件无重叠。其他工作树的源码改动保留。
+- 最终验证通过。移动端全量测试 52 文件、419 项，vue-tsc 与 Vite 生产构建通过，共转换 523 个模块。8 份离线样例、路径规范、文档链接和 OpenAPI 指纹均通过。OpenAPI 检查使用已有 Python 虚拟环境，验证范围为契约比对。Vite 保留 CJS 弃用和分块大小提示。
+- #76 的课表导入预览和 #77 的网格与排程继续在接入本公共分支后的组合版本复验。RF-055 集成时将 `batchStore.ts` 与 `savedNotice.ts` 的会话检查对齐公共代际边界，保留现有地址校验与错误脱敏。BUG-A01 的跨进程登录恢复留在独立任务。
+- 已接受的边界包括客户端无法撤销已发往服务端的操作，以及持久化待撤销标记与 IndexedDB 清理同时失败时，重启后无法识别未记录的失败。本轮验证覆盖客户端自动化和 Web 构建，真实服务端联调及 Android 真机验收待进行，本轮未生成 APK。正式 PR 提交成员评审，等待 A 确认后合入。

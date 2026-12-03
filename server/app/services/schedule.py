@@ -137,6 +137,22 @@ def _first_slot(
     return None
 
 
+def _movable_ranges(segments, earliest, latest):
+    """Each gap between pins retains its original ordered fragment lengths."""
+    pending = []
+    for part in segments:
+        if part.get('fixed'):
+            upper = min(latest, parse_instant(part['starts_at']))
+            for size in pending:
+                yield size, earliest, upper
+            pending.clear()
+            earliest = max(earliest, parse_instant(part['ends_at']))
+        else:
+            pending.append(part['scheduled_minutes'])
+    for size in pending:
+        yield size, earliest, latest
+
+
 def preview_schedule(
     tasks: list[dict[str, Any]],
     edges: list[dict[str, Any]],
@@ -148,6 +164,8 @@ def preview_schedule(
     preferences: dict | None = None,
     *,
     all_task_durations: dict[str, int | None] | None = None,
+    earliest_by_task: dict[str, datetime] | None = None,
+    anchored_tasks: dict[str, list[dict]] | None = None,
 ) -> dict[str, Any]:
     if window_end <= window_start:
         raise ValueError("window_end 必须晚于 window_start")
@@ -200,6 +218,14 @@ def preview_schedule(
 
     all_task_durations = all_task_durations or {}
     selected_ids = {task["id"] for task in tasks}
+    # A predecessor must finish before its earliest immovable successor segment.
+    latest_by_task = {}
+    for edge in edges:
+        for segment in (anchored_tasks or {}).get(edge['after_task_id'], []):
+            if segment.get('fixed'):
+                before = edge['before_task_id']
+                limit = parse_instant(segment['starts_at'])
+                latest_by_task[before] = min(limit, latest_by_task.get(before, limit))
     proposed_ends: dict[str, datetime] = {}
     failed: set[str] = set()
     suggestions = []
@@ -214,7 +240,7 @@ def preview_schedule(
             if existing_minutes[task_id]>=needed:proposed_ends[task_id] = existing_task_ends[task_id]
             continue
         blockers = []
-        earliest = window_start
+        earliest = (earliest_by_task or {}).get(task_id, window_start)
         for predecessor in predecessor_map.get(task_id, []):
             status = all_task_statuses.get(predecessor)
             if status in {"done", "skipped"}:
@@ -245,6 +271,7 @@ def preview_schedule(
             )
             continue
         latest = min(window_end, deadline) if deadline else window_end
+        latest = min(latest, latest_by_task.get(task_id, latest))
         if latest <= earliest:
             failed.add(task_id)
             reason = "deadline_passed" if deadline and deadline <= window_start else "outside_preview_window"
@@ -255,6 +282,10 @@ def preview_schedule(
         duration_minutes = int(task.get("duration_minutes") or DEFAULT_SLOT_MINUTES)
         rounded_minutes = int(math.ceil(max(0,needed-existing_minutes.get(task_id,0))/30)*30)
         original_occupied=list(occupied);original_day=dict(day_minutes);segments=[];remaining=rounded_minutes
+        # Keep segment identity on either side of a pin. Both persisted and pinned
+        # minutes have already been subtracted through existing_minutes above.
+        anchored = (anchored_tasks or {}).get(task_id, [])
+        movable = iter(_movable_ranges(anchored, earliest, latest))
         while remaining:
             sizes=[remaining]
             if task.get('splittable'):
@@ -262,9 +293,17 @@ def preview_schedule(
                 if minimum%30 or maximum%30 or not 30<=minimum<=maximum<=240:raise ValueError('分段长度须为30分钟倍数且范围有效')
                 sizes=list(range(min(maximum,remaining),minimum-1,-30))
                 if remaining<minimum:sizes=[]
+            slot_limit = latest
+            if anchored:
+                bounds = next(movable, None)
+                if bounds is None:
+                    break
+                size, lower, slot_limit = bounds
+                earliest = max(earliest, lower)
+                sizes = [size] if size <= remaining else []
             possible=[]
             for size in sizes:
-                slot=_first_slot(earliest,latest,timedelta(minutes=size),occupied,tz,preferences,day_minutes)
+                slot=_first_slot(earliest,slot_limit,timedelta(minutes=size),occupied,tz,preferences,day_minutes)
                 if slot:possible.append((slot[0],-size,slot[1]))
             if not possible:break
             start,negative_size,end=min(possible);size=-negative_size

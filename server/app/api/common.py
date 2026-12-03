@@ -14,6 +14,13 @@ def owned(table,oid,uid):
  return r
 
 def schedule_item_json(row):
- item=dict(row);owner=item.pop('owner_id',None)
- with conn() as c:lock=c.execute('SELECT locked FROM schedule_locks WHERE item_id=? AND owner_id=?',(item['id'],owner)).fetchone()
- item['locked']=bool(lock and lock['locked']);return item
+    item = dict(row)
+    owner = item.pop('owner_id')
+    with conn() as c:
+        flags = c.execute("""
+            SELECT (SELECT locked FROM schedule_locks WHERE item_id=:id AND owner_id=:owner) AS locked,
+                   EXISTS(SELECT 1 FROM schedule_item_completions
+                          WHERE item_id=:id AND owner_id=:owner) AS completed
+        """, {'id': item['id'], 'owner': owner}).fetchone()
+    item.update(locked=bool(flags['locked']), completed=bool(flags['completed']))
+    return item

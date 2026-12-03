@@ -8,22 +8,12 @@ from test_schedule_drafts import setup_case
 
 @pytest.fixture
 def standalone():
-    # Only the isolated, empty test DB gets the pending nullable Task shape.
-    with conn() as db:
-        assert db.execute("SELECT count(*) FROM tasks").fetchone()[0] == 0
-        schema = db.execute("SELECT sql FROM sqlite_master WHERE name='tasks'").fetchone()[0]
-        indexes = db.execute("SELECT sql FROM sqlite_master WHERE tbl_name='tasks' AND type='index' AND sql IS NOT NULL").fetchall()
-        assert "case_id TEXT NOT NULL" in schema
-        db.execute("DROP TABLE tasks")
-        db.execute(schema.replace("case_id TEXT NOT NULL", "case_id TEXT"))
-        for index in indexes:
-            db.execute(index[0])
     owner = account("owner@example.org")
     other = account("other@example.org")
     with conn() as db:
         for task, user in [("first", owner), ("second", owner), ("foreign", other)]:
-            db.execute("""INSERT INTO tasks(id, owner_id, case_id, title, status, evidence_ids_json, created_at, updated_at)
-                          VALUES(?,?,NULL,?,'todo','[]','now','now')""", (task, user["user"]["id"], task))
+            db.execute("""INSERT INTO tasks(id, owner_id, case_id, title, status, evidence_ids_json, created_at, updated_at, origin)
+                          VALUES(?,?,NULL,?,'todo','[]','now','now','user_input')""", (task, user["user"]["id"], task))
     return head(owner), head(other)
 
 
@@ -98,3 +88,17 @@ def test_legacy_case_guard():
     assert client.delete(url, headers=headers).status_code == 200
     metadata = client.get(lib, headers=headers).json()["data"]
     assert metadata["case_ids"] == [case] and metadata["task_ids"] == []
+
+
+def test_patch_preserves_task_links_and_rolls_back_on_invalid_reference(standalone):
+    headers, _ = standalone
+    item = upload(headers)
+    path = "/api/v1/vault/items/" + item
+    assert client.put(listing("first") + "/" + item, headers=headers).status_code == 200
+    updated = client.patch(path, headers=headers, json={"case_ids": [], "name": "kept.txt"})
+    assert updated.status_code == 200
+    assert updated.json()["data"]["task_ids"] == ["first"]
+    invalid = client.patch(path, headers=headers, json={"name": "discarded.txt", "task_ids": ["foreign"]})
+    assert invalid.status_code == 404
+    saved = client.get(path, headers=headers).json()["data"]
+    assert (saved["name"], saved["task_ids"]) == ("kept.txt", ["first"])

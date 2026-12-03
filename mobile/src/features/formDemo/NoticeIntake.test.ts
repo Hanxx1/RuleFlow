@@ -8,12 +8,36 @@ const scholarship = scenarios.find(scenario=>scenario.id==='scholarship')!
 const resume = scenarios.find(scenario=>scenario.id==='resume')!
 
 describe('notice-driven form intake',()=>{
+  it('intersects requirements for the same long field and flags contradictions',()=>{
+    const requirements = analyzeNotice('情况说明不少于300字。\n情况说明400字以内。')
+    expect(requirements.lengths.statement).toEqual({min:300,max:400})
+    const original = {...resume,groups:[{title:'申请人',fields:[{id:'statement',label:'情况说明',type:'long' as const,max:299}]}]}
+    expect(applyNotice(original,requirements).conflict).toContain('字数要求互相冲突')
+    expect(analyzeNotice('申请理由和情况说明均不少于300字。').lengths).toEqual({})
+  })
+
   it('matches source bytes and rejects a same-name modified workbook',async()=>{
     const original = Uint8Array.from(atob(templateData['scholarship.xlsx']),char=>char.charCodeAt(0))
     expect((await matchAttachment(new File([original],'重命名.xlsx'))).scenario?.id).toBe('scholarship')
     original[10] ^= 1
     expect((await matchAttachment(new File([original],'重命名.xlsx'))).scenario).toBeUndefined()
     expect((await matchAttachment(new File(['not an Office package'],'假.xlsx'))).error).toBeTruthy()
+  })
+
+  it('recognizes the XLS signature and rejects a renamed binary workbook',async()=>{
+    const ole = new Uint8Array([0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1])
+    const legacy = await matchAttachment(new File([ole],'申请表.XLS'),undefined,true)
+    expect(legacy.sha256).toMatch(/^[0-9a-f]{64}$/)
+    expect(legacy.generic).toBeUndefined()
+    expect((await matchAttachment(new File([ole],'申请表.xlsx'),undefined,true)).error).toContain('文件内容与')
+  })
+
+  it('recognizes a PDF header and rejects it under an Office extension',async()=>{
+    const bytes = '%PDF-1.7'
+    const pdf = await matchAttachment(new File([bytes],'申请表.PDF'),undefined,true)
+    expect(pdf.sha256).toMatch(/^[0-9a-f]{64}$/)
+    expect((await matchAttachment(new File(['wrong bytes'],'申请表.pdf'))).sha256).toBeUndefined()
+    expect((await matchAttachment(new File([bytes],'申请表.docx'),undefined,true)).error).toContain('文件内容与')
   })
 
   it('uses source line references to constrain text and compute the official file name',async()=>{
@@ -28,6 +52,12 @@ describe('notice-driven form intake',()=>{
     const filename = noticeFilename(requirements,values)
     expect(filename).toBe('00001234-林示例-复学申请')
     expect(buildForm(applied.scenario,values,'',filename,false).filename).toBe(filename+'.docx')
+  })
+
+  it('shows email and PDF submission instructions without treating the subject as a filename',()=>{
+    const requirements = analyzeNotice('请寄送申请材料PDF；邮件以“姓名-资助申请”作为标题。')
+    expect(requirements.naming).toBeUndefined()
+    expect(requirements.evidence).toContainEqual(expect.objectContaining({kind:'review',text:'邮件以“姓名-资助申请”作为标题'}))
   })
 
   it('keeps attachment naming and uncertain requirements for review',()=>{

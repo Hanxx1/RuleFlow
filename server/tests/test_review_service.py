@@ -10,17 +10,17 @@ def db():
     connection.row_factory = sqlite3.Row
     connection.executescript('''
       CREATE TABLE cases(id TEXT PRIMARY KEY,owner_id TEXT,status TEXT,deadline TEXT,deadline_source TEXT,deadline_evidence_ids_json TEXT,updated_at TEXT);
-      CREATE TABLE evidence(id TEXT PRIMARY KEY,owner_id TEXT,case_id TEXT,source_name TEXT,text TEXT,locator TEXT,page INTEGER,created_at TEXT);
+      CREATE TABLE evidence(id TEXT PRIMARY KEY,owner_id TEXT,case_id TEXT,source_name TEXT,text TEXT,locator TEXT,page INTEGER,created_at TEXT,source_kind TEXT);
       CREATE TABLE analysis_metadata(owner_id TEXT,case_id TEXT);
       CREATE TABLE case_reviews(owner_id TEXT,case_id TEXT,revision INTEGER,status TEXT,candidate_json TEXT,decision_json TEXT,confirmed_at TEXT,PRIMARY KEY(owner_id,case_id));
       CREATE TABLE review_events(id TEXT,owner_id TEXT,case_id TEXT,revision INTEGER,action TEXT,details_json TEXT,created_at TEXT);
-      CREATE TABLE tasks(id TEXT PRIMARY KEY,owner_id TEXT,case_id TEXT,title TEXT,status TEXT,deadline TEXT,evidence_ids_json TEXT,created_at TEXT,updated_at TEXT,duration_minutes INTEGER);
+      CREATE TABLE tasks(id TEXT PRIMARY KEY,owner_id TEXT,case_id TEXT,title TEXT,status TEXT,deadline TEXT,evidence_ids_json TEXT,created_at TEXT,updated_at TEXT,duration_minutes INTEGER,origin TEXT,content_revision INTEGER DEFAULT 1);
       CREATE TABLE materials(id TEXT,title TEXT,owner_id TEXT,case_id TEXT);
       CREATE TABLE task_material_links(owner_id TEXT,task_id TEXT,material_id TEXT,PRIMARY KEY(owner_id,task_id,material_id));
       CREATE TABLE schedule_items(owner_id TEXT,task_id TEXT,ends_at TEXT);
       CREATE TABLE task_planning(task_id TEXT,owner_id TEXT,evidence_id TEXT);
       INSERT INTO cases VALUES('c','a','review',NULL,NULL,'[]','now');
-      INSERT INTO evidence VALUES('block:a','a','c','文档','请填写申请表。','正文',NULL,'now');
+      INSERT INTO evidence(id,owner_id,case_id,source_name,text,locator,page,created_at) VALUES('block:a','a','c','文档','请填写申请表。','正文',NULL,'now');
     ''')
     save_review(connection, 'a', 'c', {'actions': [{'id': 'action:0', 'title': '填写申请表', 'evidence_ids': ['block:a'], 'evidence_quotes': {'block:a': '填写申请表'}}], 'dates': []})
     connection.commit()
@@ -42,7 +42,7 @@ def test_gate_owner_scope_and_no_tasks_before_confirmation(db):
 
 
 def test_individual_task_dates_are_saved_with_evidence_and_idempotent(db):
-    db.execute("INSERT INTO evidence VALUES('block:date','a','c','通知','2026年12月1日前提交','正文',NULL,'now')")
+    db.execute("INSERT INTO evidence(id,owner_id,case_id,source_name,text,locator,page,created_at) VALUES('block:date','a','c','通知','2026年12月1日前提交','正文',NULL,'now')")
     candidate=read_review(db,'a','c')['candidate']
     candidate['actions'].append({'id':'action:1','title':'复核','evidence_ids':['block:a'],'evidence_quotes':{'block:a':'申请表'}})
     candidate['dates']=[{'id':'date:1','role':'deadline','value':'2026-12-01','evidence_ids':['block:date']}]
@@ -110,7 +110,7 @@ def test_user_date_has_user_assertion_evidence_and_not_official_source(db):
 def test_reconfirmation_keeps_user_estimate_reference(db):
     confirm(db)
     task_id=db.execute('SELECT id FROM tasks').fetchone()[0]
-    db.execute("INSERT INTO evidence VALUES('block:estimate','a','c','用户估计','30分钟','用户填写',NULL,'now')")
+    db.execute("INSERT INTO evidence(id,owner_id,case_id,source_name,text,locator,page,created_at) VALUES('block:estimate','a','c','用户估计','30分钟','用户填写',NULL,'now')")
     db.execute('INSERT INTO task_planning VALUES(?,?,?)',(task_id,'a','block:estimate'))
     invalidate_review(db,'a','c');confirm(db,revision=2)
     assert 'block:estimate' in json.loads(db.execute('SELECT evidence_ids_json FROM tasks').fetchone()[0])

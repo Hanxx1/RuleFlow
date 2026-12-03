@@ -37,6 +37,7 @@ from .settings import SETTINGS
 from .bootstrap import database
 from .api.common import stamp, data, owned, schedule_item_json
 from .api.form_context import router as form_context_router
+from .api.form_assistant import router as form_assistant_router
 from .schemas import (CaseIn, CasePatch, FactIn, TaskIn, PatchTask, TextImport, UrlImport, ImportBatchIn, EdgeIn, MaterialIn, SyncChange, SyncPush, ProfileIn, AccountSettingsPatch, ScheduleItemIn, ScheduleItemPatch, SchedulePreferencesIn, CalendarBlockIn, SchedulePreviewIn, DraftCommitIn, AttachmentImportIn, TaskPlanningIn, ScheduleSeriesIn, ScheduleLockIn, ProfileInterestsIn, VaultPatch, ReviewConfirmation, KnowledgeTextIn, KnowledgeSearchIn, KnowledgeConsent, RedactIn)
 from .services.fact_history import normalize_validity,record_fact,expired
 from .services.interests import bind_interest,soft_relevance
@@ -50,6 +51,7 @@ origins=[x.strip() for x in os.getenv('CORS_ORIGINS','http://localhost:5173,http
 app.add_middleware(CORSMiddleware,allow_origins=origins,allow_credentials=False,allow_methods=['*'],allow_headers=['Authorization','Content-Type'])
 app.include_router(auth_router,prefix='/api/v1/auth')
 app.include_router(form_context_router)
+app.include_router(form_assistant_router)
 
 
 def load(name):return json.loads((DEMO/name).read_text(encoding='utf-8'))
@@ -188,15 +190,17 @@ def vault_item_json(row):
 
 def validate_vault_links(case_ids:list[str],task_ids:list[str],owner_id:str,connection=None):
  if len(set(case_ids))!=len(case_ids) or len(set(task_ids))!=len(task_ids):raise HTTPException(422,'关联 ID 不能重复')
- def lookup(table,key,owner):
-  if connection is None:return owned(table,key,owner)
-  row=connection.execute(f'SELECT * FROM {table} WHERE id=? AND owner_id=?',(key,owner)).fetchone()
-  if row is None:raise HTTPException(404,'资源不存在')
-  return row
- owned_cases={case_id:lookup('cases',case_id,owner_id) for case_id in case_ids}
- owned_tasks={task_id:lookup('tasks',task_id,owner_id) for task_id in task_ids}
- for task_id,task in owned_tasks.items():
-  if task['case_id'] is not None and task['case_id'] not in owned_cases:raise HTTPException(422,f'任务 {task_id} 必须关联其所属事项')
+ def validate(db):
+  for case_id in case_ids:
+   if db.execute('SELECT 1 FROM cases WHERE id=? AND owner_id=?',(case_id,owner_id)).fetchone() is None:
+    raise HTTPException(404,'资源不存在')
+  for task_id in task_ids:
+   task=db.execute('SELECT case_id FROM tasks WHERE id=? AND owner_id=?',(task_id,owner_id)).fetchone()
+   if task is None:raise HTTPException(404,'资源不存在')
+   if task['case_id'] is not None and task['case_id'] not in case_ids:raise HTTPException(422,f'任务 {task_id} 必须关联其所属事项')
+ if connection is None:
+  with conn() as db:validate(db)
+ else:validate(connection)
 
 def parse_form_ids(value:str,field_name:str):
  try:parsed=json.loads(value)
@@ -338,7 +342,7 @@ def dashboard(user=Depends(current_user)):
   case_rows=c.execute("""SELECT c.*,COUNT(t.id) task_count,COALESCE(SUM(CASE WHEN t.status='done' THEN 1 ELSE 0 END),0) done_task_count
    FROM cases c LEFT JOIN tasks t ON t.owner_id=c.owner_id AND t.case_id=c.id
    WHERE c.owner_id=? GROUP BY c.id""",(user['id'],)).fetchall()
-  task_rows=c.execute("""SELECT t.*,c.title case_title,c.status case_status
+  task_rows=c.execute("""SELECT t.id,t.owner_id,t.case_id,t.title,t.status,t.deadline,t.evidence_ids_json,t.created_at,t.updated_at,t.duration_minutes,c.title case_title,c.status case_status
    FROM tasks t JOIN cases c ON c.id=t.case_id AND c.owner_id=t.owner_id
    WHERE t.owner_id=? AND c.status NOT IN ('completed','archived','deleted')""",(user['id'],)).fetchall()
   edge_rows=c.execute('SELECT before_task_id,after_task_id FROM task_edges WHERE owner_id=?',(user['id'],)).fetchall()
@@ -497,10 +501,9 @@ def patch_vault_item(item_id:str,body:VaultPatch,user=Depends(current_user)):
   c.execute('BEGIN IMMEDIATE')
   c.execute('UPDATE vault_items SET name=COALESCE(?,name),category=COALESCE(?,category),updated_at=? WHERE id=? AND owner_id=?',(body.name,body.category,stamp(),item_id,user['id']))
   if body.case_ids is not None or body.task_ids is not None:
-   def linked_ids(table,column):
-    return [row[0] for row in c.execute(f'SELECT {column} FROM {table} WHERE owner_id=? AND vault_item_id=?',(user['id'],item_id))]
-   cases=body.case_ids if body.case_ids is not None else linked_ids('vault_case_links','case_id')
-   tasks=body.task_ids if body.task_ids is not None else linked_ids('vault_task_links','task_id')
+   params=(user['id'],item_id)
+   cases=body.case_ids if body.case_ids is not None else [r[0] for r in c.execute('SELECT case_id FROM vault_case_links WHERE owner_id=? AND vault_item_id=?',params)]
+   tasks=body.task_ids if body.task_ids is not None else [r[0] for r in c.execute('SELECT task_id FROM vault_task_links WHERE owner_id=? AND vault_item_id=?',params)]
    validate_vault_links(cases,tasks,user['id'],connection=c)
    if body.case_ids is not None:
     c.execute('DELETE FROM vault_case_links WHERE owner_id=? AND vault_item_id=?',(user['id'],item_id))
@@ -596,7 +599,7 @@ def create_case(body:CaseIn,user=Depends(current_user)):
  with conn() as c:
   c.execute('INSERT INTO cases(id,owner_id,title,category,status,relevance,deadline,created_at,updated_at,deadline_source,deadline_evidence_ids_json) VALUES(?,?,?,?,?,?,?,?,?,?,?)',(cid,user['id'],body.title,body.category,body.status,'UNKNOWN',body.deadline,now,now,'user_input' if body.deadline else None,'[]'))
   if body.deadline:
-   ref='block:'+str(uuid.uuid4());c.execute('INSERT INTO evidence(id, owner_id, case_id, source_name, text, locator, page, created_at) VALUES(?,?,?,?,?,?,?,?)',(ref,user['id'],cid,'用户填写',f'用户填写截止时间为 {body.deadline}','用户填写记录，不代表官方文件',None,now))
+   ref='block:'+str(uuid.uuid4());c.execute('INSERT INTO evidence(id, owner_id, case_id, source_name, text, locator, page, created_at,source_kind) VALUES(?,?,?,?,?,?,?,?,\'user_input\')',(ref,user['id'],cid,'用户填写',f'用户填写截止时间为 {body.deadline}','用户填写记录，不代表官方文件',None,now))
    c.execute('UPDATE cases SET deadline_evidence_ids_json=? WHERE id=? AND owner_id=?',(json.dumps([ref]),cid,user['id']))
  return data(case_json(owned('cases',cid,user['id'])))
 @app.get('/api/v1/cases')
@@ -657,7 +660,7 @@ def patch_case(case_id:str,body:CasePatch,user=Depends(current_user)):
   if 'deadline' in fields:
    if body.deadline:
     eid='block:'+str(uuid.uuid4())
-    c.execute('INSERT INTO evidence(id, owner_id, case_id, source_name, text, locator, page, created_at) VALUES(?,?,?,?,?,?,?,?)',(eid,user['id'],case_id,'用户填写',f'用户填写截止时间为 {body.deadline}','用户填写记录，不代表官方文件',None,stamp()))
+    c.execute('INSERT INTO evidence(id, owner_id, case_id, source_name, text, locator, page, created_at,source_kind) VALUES(?,?,?,?,?,?,?,?,\'user_input\')',(eid,user['id'],case_id,'用户填写',f'用户填写截止时间为 {body.deadline}','用户填写记录，不代表官方文件',None,stamp()))
     c.execute('UPDATE cases SET deadline_evidence_ids_json=? WHERE id=? AND owner_id=?',(json.dumps([eid]),case_id,user['id']))
    invalidate_review(c,user['id'],case_id)
  return get_case(case_id,user)
@@ -716,7 +719,7 @@ def prepare_legacy_review(case_id:str,user=Depends(current_user)):
   existing=read_review(c,user['id'],case_id)
   if existing:return data(existing)
   evidence=[(row['id'],row['text']) for row in c.execute('SELECT id,text FROM evidence WHERE owner_id=? AND case_id=?',(user['id'],case_id))]
-  tasks=c.execute('SELECT * FROM tasks WHERE owner_id=? AND case_id=? ORDER BY created_at,id',(user['id'],case_id)).fetchall()
+  tasks=c.execute('SELECT id,owner_id,case_id,title,status,deadline,evidence_ids_json,created_at,updated_at,duration_minutes FROM tasks WHERE owner_id=? AND case_id=? ORDER BY created_at,id',(user['id'],case_id)).fetchall()
   actions=[{'id':'legacy:'+task['id'],'existing_task_id':task['id'],'title':task['title'],'deadline':None,'proposed_deadline':task['deadline'],'duration_minutes':task['duration_minutes'],'evidence_ids':json.loads(task['evidence_ids_json']),'evidence_quotes':{}} for task in tasks]
   save_review(c,user['id'],case_id,{'actions':actions,'dates':extract_dates(evidence),'analysis_mode':'legacy_review','schema_version':'review-1','review_reasons':['历史步骤需要重新核对证据，保留原任务ID和完成状态']})
   result=read_review(c,user['id'],case_id)
@@ -725,9 +728,9 @@ def prepare_legacy_review(case_id:str,user=Depends(current_user)):
 def case_resources(case_id:str,user=Depends(current_user)):
  owned('cases',case_id,user['id'])
  with conn() as c:
-  evidence=[dict(x) for x in c.execute('SELECT * FROM evidence WHERE owner_id=? AND case_id=? ORDER BY created_at',(user['id'],case_id))]
+  evidence=[dict(x) for x in c.execute('SELECT id,owner_id,case_id,source_name,text,locator,page,created_at FROM evidence WHERE owner_id=? AND case_id=? ORDER BY created_at',(user['id'],case_id))]
   rules=[dict(x) for x in c.execute('SELECT * FROM rules WHERE owner_id=? AND case_id=? ORDER BY created_at',(user['id'],case_id))]
-  tasks=[dict(x) for x in c.execute('SELECT * FROM tasks WHERE owner_id=? AND case_id=? ORDER BY created_at',(user['id'],case_id))]
+  tasks=[dict(x) for x in c.execute('SELECT id,owner_id,case_id,title,status,deadline,evidence_ids_json,created_at,updated_at,duration_minutes FROM tasks WHERE owner_id=? AND case_id=? ORDER BY created_at',(user['id'],case_id))]
   edges=dependency_dtos(c,user['id'],case_id)
   materials=[dict(x) for x in c.execute('SELECT * FROM materials WHERE owner_id=? AND case_id=? ORDER BY created_at',(user['id'],case_id))]
   conflicts=[dict(x) for x in c.execute('SELECT * FROM conflicts WHERE owner_id=? AND case_id=? ORDER BY id',(user['id'],case_id))]
@@ -876,9 +879,9 @@ def create_task(case_id:str,body:TaskIn,user=Depends(current_user)):
   refs=list(body.evidence_ids)
   if body.deadline or body.duration_minutes:
    ref='block:'+str(uuid.uuid4());refs.append(ref)
-   c.execute('INSERT INTO evidence(id, owner_id, case_id, source_name, text, locator, page, created_at) VALUES(?,?,?,?,?,?,?,?)',(ref,user['id'],case_id,'用户填写任务安排',f'用户填写步骤截止={body.deadline or "未设置"}；估计耗时={body.duration_minutes or "未填写"}分钟','用户填写，不代表官方通知',None,stamp()))
-  c.execute('INSERT INTO tasks(id,owner_id,case_id,title,status,deadline,evidence_ids_json,created_at,updated_at,duration_minutes) VALUES(?,?,?,?,?,?,?,?,?,?)',(tid,user['id'],case_id,body.title,'todo',body.deadline,json.dumps(refs),stamp(),stamp(),body.duration_minutes))
- with conn() as c:rows=c.execute('SELECT * FROM tasks WHERE owner_id=? AND case_id=?',(user['id'],case_id)).fetchall();edges=c.execute('SELECT before_task_id,after_task_id FROM task_edges WHERE owner_id=? AND case_id=?',(user['id'],case_id)).fetchall()
+   c.execute('INSERT INTO evidence(id, owner_id, case_id, source_name, text, locator, page, created_at,source_kind) VALUES(?,?,?,?,?,?,?,?,\'user_input\')',(ref,user['id'],case_id,'用户填写任务安排',f'用户填写步骤截止={body.deadline or "未设置"}；估计耗时={body.duration_minutes or "未填写"}分钟','用户填写，不代表官方通知',None,stamp()))
+  c.execute('INSERT INTO tasks(id,owner_id,case_id,title,status,deadline,evidence_ids_json,created_at,updated_at,duration_minutes,origin) VALUES(?,?,?,?,?,?,?,?,?,?,?)',(tid,user['id'],case_id,body.title,'todo',body.deadline,json.dumps(refs),stamp(),stamp(),body.duration_minutes,'user_input'))
+ with conn() as c:rows=c.execute('SELECT id,owner_id,case_id,title,status,deadline,evidence_ids_json,created_at,updated_at,duration_minutes FROM tasks WHERE owner_id=? AND case_id=?',(user['id'],case_id)).fetchall();edges=c.execute('SELECT before_task_id,after_task_id FROM task_edges WHERE owner_id=? AND case_id=?',(user['id'],case_id)).fetchall()
  return data(next(x for x in task_dtos(rows,edges,user['id'],case_id) if x['id']==tid))
 @app.patch('/api/v1/tasks/{task_id}')
 def patch_task(task_id:str,body:PatchTask,user=Depends(current_user)):
@@ -891,7 +894,7 @@ def patch_task(task_id:str,body:PatchTask,user=Depends(current_user)):
   except ReviewError as exc:raise HTTPException(exc.status,{'code':exc.code,'message':str(exc)})
   c.execute('UPDATE tasks SET status=?,updated_at=? WHERE id=? AND owner_id=?',(body.status,stamp(),task_id,user['id']))
  task=owned('tasks',task_id,user['id']);case_id=task['case_id']
- with conn() as c:rows=c.execute('SELECT * FROM tasks WHERE owner_id=? AND case_id=?',(user['id'],case_id)).fetchall();edges=c.execute('SELECT before_task_id,after_task_id FROM task_edges WHERE owner_id=? AND case_id=?',(user['id'],case_id)).fetchall()
+ with conn() as c:rows=c.execute('SELECT id,owner_id,case_id,title,status,deadline,evidence_ids_json,created_at,updated_at,duration_minutes FROM tasks WHERE owner_id=? AND case_id=?',(user['id'],case_id)).fetchall();edges=c.execute('SELECT before_task_id,after_task_id FROM task_edges WHERE owner_id=? AND case_id=?',(user['id'],case_id)).fetchall()
  return data(next(x for x in task_dtos(rows,edges,user['id'],case_id) if x['id']==task_id))
 @app.post('/api/v1/cases/{case_id}/materials')
 def material(case_id:str,body:MaterialIn,user=Depends(current_user)):
@@ -918,8 +921,8 @@ def edge(case_id:str,body:EdgeIn,user=Depends(current_user)):
   if reaches(body.after_task_id,body.before_task_id):raise HTTPException(422,'依赖图存在环')
   existing=c.execute('SELECT id FROM task_edges WHERE owner_id=? AND case_id=? AND before_task_id=? AND after_task_id=?',(user['id'],case_id,body.before_task_id,body.after_task_id)).fetchone()
   if existing:return data({'id':existing['id'],'idempotent':True})
-  eid=str(uuid.uuid4());c.execute('INSERT INTO task_edges VALUES(?,?,?,?,?)',(eid,user['id'],case_id,body.before_task_id,body.after_task_id))
-  ref='block:'+str(uuid.uuid4());c.execute('INSERT INTO evidence(id, owner_id, case_id, source_name, text, locator, page, created_at) VALUES(?,?,?,?,?,?,?,?)',(ref,user['id'],case_id,'用户填写依赖',f'用户确认步骤“{before["title"]}”先于“{after["title"]}”','用户填写，不代表原文要求',None,stamp()))
+  eid=str(uuid.uuid4());c.execute('INSERT INTO task_edges(id,owner_id,case_id,before_task_id,after_task_id) VALUES(?,?,?,?,?)',(eid,user['id'],case_id,body.before_task_id,body.after_task_id))
+  ref='block:'+str(uuid.uuid4());c.execute('INSERT INTO evidence(id, owner_id, case_id, source_name, text, locator, page, created_at,source_kind) VALUES(?,?,?,?,?,?,?,?,\'user_input\')',(ref,user['id'],case_id,'用户填写依赖',f'用户确认步骤“{before["title"]}”先于“{after["title"]}”','用户填写，不代表原文要求',None,stamp()))
   c.execute('INSERT INTO task_edge_evidence VALUES(?,?,?,?)',(eid,user['id'],json.dumps([ref]),'user_input'))
   for item in c.execute('SELECT * FROM schedule_items WHERE owner_id=? AND task_id=?',(user['id'],body.after_task_id)).fetchall():validate_schedule_write(c,user['id'],case_id,body.after_task_id,item['starts_at'],item['ends_at'],item['id'])
  return data({'id':eid})
@@ -927,7 +930,7 @@ def edge(case_id:str,body:EdgeIn,user=Depends(current_user)):
 def plan(case_id:str,user=Depends(current_user)):
  owned('cases',case_id,user['id'])
  with conn() as c:
-  tasks=[dict(x) for x in c.execute('SELECT * FROM tasks WHERE owner_id=? AND case_id=?',(user['id'],case_id))];edges=dependency_dtos(c,user['id'],case_id)
+  tasks=[dict(x) for x in c.execute('SELECT id,owner_id,case_id,title,status,deadline,evidence_ids_json,created_at,updated_at,duration_minutes FROM tasks WHERE owner_id=? AND case_id=?',(user['id'],case_id))];edges=dependency_dtos(c,user['id'],case_id)
  indeg={x['id']:0 for x in tasks};nexts={x['id']:[] for x in tasks}
  for e in edges:indeg[e['after_task_id']]+=1;nexts[e['before_task_id']].append(e['after_task_id'])
  order=[];ready=[x for x in indeg if indeg[x]==0]
@@ -982,7 +985,7 @@ def _persist_analysis(owner_id:str,case_id:str,mode:str,model_id:str,input_hash:
    rule_id=str(uuid.uuid5(uuid.NAMESPACE_URL,f'rule:{owner_id}:{case_id}:'+json.dumps([item['label'],ast,refs,item.get('kind','eligibility')],sort_keys=True,ensure_ascii=False)))
    c.execute('INSERT OR IGNORE INTO rules VALUES(?,?,?,?,?,?,?)',(rule_id,owner_id,case_id,item['label'],json.dumps(ast,ensure_ascii=False),json.dumps(refs),now))
    c.execute('INSERT OR IGNORE INTO rule_semantics VALUES(?,?,?)',(rule_id,owner_id,item.get('kind','eligibility')))
-  existing_tasks=c.execute('SELECT * FROM tasks WHERE owner_id=? AND case_id=?',(owner_id,case_id)).fetchall()
+  existing_tasks=c.execute('SELECT id,owner_id,case_id,title,status,deadline,evidence_ids_json,created_at,updated_at,duration_minutes FROM tasks WHERE owner_id=? AND case_id=?',(owner_id,case_id)).fetchall()
   actions=[];reused=set()
   for item in candidate.get('tasks',[]):
    action_id='action:'+hashlib.sha256(json.dumps([item['title'],sorted(item['evidence_ids']),item.get('origin','document')],ensure_ascii=False).encode()).hexdigest()[:24]
@@ -1248,14 +1251,14 @@ def analyze_import_batch(batch_id:str,user=Depends(current_user)):
    evidence_id=source['evidence_id'] or 'block:'+str(uuid.uuid5(uuid.NAMESPACE_URL,f'zhishi:import-source:{user["id"]}:{source["id"]}'));source_meta=json.loads(source['metadata_json']);source_name=source_meta.get('final_url') or source['name']
    for link in source_meta.get('attachments',[]):
     ref='block:link:'+str(uuid.uuid5(uuid.NAMESPACE_URL,user['id']+case_id+link['url']))
-    c.execute('INSERT OR IGNORE INTO evidence VALUES(?,?,?,?,?,?,?,?)',(ref,user['id'],case_id,'网页附件链接','网页附件引用：'+link['title'],'从已保存网页发现；未读取附件',None,stamp()))
+    c.execute('INSERT OR IGNORE INTO evidence(id,owner_id,case_id,source_name,text,locator,page,created_at) VALUES(?,?,?,?,?,?,?,?)',(ref,user['id'],case_id,'网页附件链接','网页附件引用：'+link['title'],'从已保存网页发现；未读取附件',None,stamp()))
     c.execute('INSERT OR IGNORE INTO case_attachment_links VALUES(?,?,?,?,?)',(user['id'],case_id,link['url'],link['title'],ref))
    with conn() as c:
     if source_meta.get('document_id'):
      bound=bind_document(c,user['id'],case_id,source_meta['document_id'],source_name)
      evidence_id=bound[0][0]
     else:
-     c.execute('INSERT OR IGNORE INTO evidence VALUES(?,?,?,?,?,?,?,?)',(evidence_id,user['id'],case_id,source_name,source['extracted_text'],'批次来源全文',None,stamp()))
+     c.execute('INSERT OR IGNORE INTO evidence(id,owner_id,case_id,source_name,text,locator,page,created_at) VALUES(?,?,?,?,?,?,?,?)',(evidence_id,user['id'],case_id,source_name,source['extracted_text'],'批次来源全文',None,stamp()))
      bound=[(evidence_id,source['extracted_text'])]
     c.execute("UPDATE import_sources SET status='completed',evidence_id=?,updated_at=? WHERE id=? AND owner_id=? AND batch_id=?",(evidence_id,stamp(),source['id'],user['id'],batch_id))
    evidence_rows.extend(bound);evidence_ids.extend(ref for ref,_ in bound)
