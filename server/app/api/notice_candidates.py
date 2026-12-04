@@ -1,6 +1,7 @@
 """Authenticated, opt-in RF-014 preview; never creates formal business data."""
 import os
 from contextlib import closing, contextmanager
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.exception_handlers import http_exception_handler
@@ -11,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictStr
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .. import auth
-from ..ai import configured_provider
+from ..ai import AIAnalysis, configured_provider
 from ..services.documents import document_root
 from ..services.notice_candidate_service import preview_notice_candidates
 from ..services.notice_candidate_validation import CandidateValidationError
@@ -51,6 +52,81 @@ class CandidatePreviewInput(BaseModel):
     consent: bool
 
 
+class NoticePreviewReference(BaseModel):
+    source_id: str
+    content_hash: str
+    document_id: str | None
+    document_revision: int | None
+    line_id: str | None
+    quote: str
+
+
+class NoticePreviewContentReference(BaseModel):
+    local_ref: str
+    source_ref_index: int
+
+
+class NoticePreviewCandidate(BaseModel):
+    preview_id: str
+    kind: Literal['case']
+    title: str
+    course_id: None
+    source_refs: list[NoticePreviewReference]
+    content_refs: list[NoticePreviewContentReference]
+    analysis: AIAnalysis
+    dates: list[dict[str, Any]]
+    eligibility: Literal['UNKNOWN']
+    review_reasons: list[str]
+
+
+class NoticePreviewData(BaseModel):
+    batch_id: str
+    batch_revision: int
+    selected_source_ids: list[str]
+    persisted: Literal[False]
+    candidates: list[NoticePreviewCandidate]
+
+
+class NoticePreviewEnvelope(BaseModel):
+    data: NoticePreviewData
+    request_id: str
+    meta: dict[str, Any]
+
+
+class NoticePreviewErrorDetail(BaseModel):
+    code: str
+    message: str
+
+
+class NoticePreviewError(BaseModel):
+    detail: NoticePreviewErrorDetail
+
+
+class NoticePreviewAuthError(BaseModel):
+    # Existing authentication uses a string detail; preserve that wire format.
+    detail: str
+
+
+_NO_STORE_HEADER = {'Cache-Control': {
+    'schema': {'type': 'string', 'const': 'no-store'},
+    'description': 'Preview responses and failures are never cached.'}}
+_RESPONSES = {200: {'model': NoticePreviewEnvelope, 'headers': _NO_STORE_HEADER}}
+for _status, _description in {
+    401: 'Authentication required or session expired (existing string detail).',
+    404: 'Batch not found or not owned by the authenticated account.',
+    409: 'Batch or source changed; read it again before previewing.',
+    422: 'Invalid input, consent, source selection, privacy or course capability.',
+    429: 'Per-preview model call limit exceeded.',
+    500: 'Unexpected preview failure; no model content is disclosed.',
+    502: 'CANDIDATE_OUTPUT_INVALID: malformed or ungrounded model output.',
+    503: 'Preview disabled or model unavailable.',
+    504: 'Absolute preview deadline exceeded; result was not saved.',
+}.items():
+    _RESPONSES[_status] = {
+        'model': NoticePreviewAuthError if _status == 401 else NoticePreviewError,
+        'description': _description, 'headers': _NO_STORE_HEADER}
+
+
 @contextmanager
 def source_connection():
     connection = auth.conn()
@@ -85,7 +161,7 @@ def _error(code):
     return 502, 'CANDIDATE_OUTPUT_INVALID', '模型结果未通过核验，未保存任何候选。'
 
 
-@router.post('/api/v1/import-batches/{batch_id}/candidate-previews')
+@router.post('/api/v1/import-batches/{batch_id}/candidate-previews', responses=_RESPONSES)
 def candidate_previews(batch_id: str, body: CandidatePreviewInput, user=Depends(auth.current_user)):
     if (os.getenv('NOTICE_CANDIDATE_PREVIEW_ENABLED') != '1'
             or os.getenv('APP_ENV', '').strip().lower() not in {'development', 'dev', 'test', 'integration'}):

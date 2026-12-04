@@ -322,3 +322,47 @@ def test_ocr_split_identifier_rejected_without_model_call(text):
     with pytest.raises(CandidateValidationError) as error:
         _private_rows([(f'line-{i}', value) for i, value in enumerate(text.split('\n'))])
     assert error.value.code == 'CANDIDATE_PRIVACY_REVIEW_REQUIRED'
+
+
+@pytest.mark.parametrize('text', [
+    '2468135\n138\n00138000\n1357246',
+    '1357246\n138001\n38000\n2468135',
+    '2026123\n138\n00138000\n2027123',
+])
+def test_split_phone_between_numeric_lines_never_reaches_model(snapshot, text):
+    source = snapshot['sources'][0]
+    texts = text.split('\n')
+    source['lines'] = [{'line_id': f'line-{i}', 'document_id': 'document-one', 'text': value}
+                       for i, value in enumerate(texts)]
+    source['text'] = text
+    before, model = deepcopy(snapshot), Model()
+    with pytest.raises(CandidateValidationError, match='^CANDIDATE_PRIVACY_REVIEW_REQUIRED$'):
+        run(snapshot, model)
+    assert model.requests == [] and snapshot == before
+
+
+@pytest.mark.parametrize('text', [
+    '办理日期：2026-12-03\n2026-12-04',
+    '2026-12-03\n2026-12-04\n2026-12-05',
+    '2026\n12\n03',
+])
+def test_normal_dates_keep_original_rows_and_offsets(text):
+    from app.services.notice_candidate_generation import _private_rows
+    rows = [(f'line-{i}', value) for i, value in enumerate(text.split('\n'))]
+    assert _private_rows(rows) == rows
+
+
+@pytest.mark.parametrize('text', [
+    '联系 synthetic@exam\nple.invalid',
+    '邮箱 synthetic\n@\nexample\n.invalid',
+])
+def test_multiple_split_email_fragments_are_rejected(text):
+    from app.services.notice_candidate_generation import _private_rows
+    with pytest.raises(CandidateValidationError, match='^CANDIDATE_PRIVACY_REVIEW_REQUIRED$'):
+        _private_rows([(f'line-{i}', value) for i, value in enumerate(text.split('\n'))])
+
+
+def test_date_shaped_student_number_still_needs_privacy_review():
+    from app.services.notice_candidate_generation import _private_rows
+    with pytest.raises(CandidateValidationError, match='^CANDIDATE_PRIVACY_REVIEW_REQUIRED$'):
+        _private_rows([('line-0', '学号：2026'), ('line-1', '12'), ('line-2', '03')])

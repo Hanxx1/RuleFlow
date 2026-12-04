@@ -8,6 +8,7 @@ Each invocation owns its counters; they are NOT RF-009/010 durable budgets.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 import json
 import re
 from typing import Callable
@@ -60,25 +61,52 @@ def _json(value):
 
 
 def _privacy_result(text):
-    # OCR may split identifiers inside a number/email. Reject if removing only
-    # whitespace reveals any finding that crosses that whitespace. Original
-    # rows and offsets remain untouched; never send reconstructed text.
-    gaps = set()
-    for match in re.finditer(r'(?<=[A-Za-z0-9@._+\-])\s+(?=[A-Za-z0-9@._+\-])', text):
-        gaps.update(range(match.start(), match.end()))
-    positions = [index for index in range(len(text)) if index not in gaps]
-    compact = ''.join(text[index] for index in positions)
-    scan = analyze_privacy(compact)
-    for finding in scan['findings']:
-        if finding.get('type') not in {'id_card', 'phone', 'bank_card', 'email'}:
-            continue
-        start, end = finding['start'], finding['end']
-        if positions[end - 1] - positions[start] + 1 != end - start:
+    # Inspect bounded adjacent token windows rather than compacting the whole
+    # document: unrelated numeric rows must not hide an embedded split phone.
+    # All offsets and the actual text sent to the model remain original.
+    groups = list(re.finditer(r'[0-9]+', text))
+    for index, first in enumerate(groups):
+        pieces = [first.group()]
+        prior, size = first, len(pieces[0])
+        for following in groups[index + 1:index + 20]:
+            gap = text[prior.end():following.start()]
+            size += len(following.group())
+            if not gap.isspace() or len(gap) > 8 or size > 20:
+                break
+            pieces.append(following.group())
+            prior = following
+            if size < 8:
+                continue
+            # A complete, valid YYYY / MM / DD is an ordinary split date.
+            if len(pieces) == 3 and [len(p) for p in pieces] == [4, 2, 2]:
+                try:
+                    date(*(int(p) for p in pieces))
+                except ValueError:
+                    pass
+                else:
+                    prefix = text[max(0, first.start() - 16):first.start()]
+                    if not re.search(r'(学号|证件|身份证|卡号|手机|电话)\s*[:：]?\s*$', prefix):
+                        continue
             _reject('CANDIDATE_PRIVACY_REVIEW_REQUIRED')
-    # Unknown numeric identifiers also need review when split by whitespace.
-    for match in re.finditer(r'(?<!\d)\d{8,20}(?!\d)', compact):
-        if positions[match.end() - 1] - positions[match.start()] + 1 != len(match.group()):
-            _reject('CANDIDATE_PRIVACY_REVIEW_REQUIRED')
+    # Email windows include at most five whitespace-separated ASCII fragments
+    # and at most 344 characters. Do not combine unrelated rows globally.
+    groups = list(re.finditer(r'[A-Za-z0-9@._+\-]+', text))
+    for index, first in enumerate(groups):
+        compact, prior = first.group(), first
+        positions = list(range(first.start(), first.end()))
+        for following in groups[index + 1:index + 5]:
+            gap = text[prior.end():following.start()]
+            compact += following.group()
+            if not gap.isspace() or len(gap) > 8 or len(compact) > 344:
+                break
+            prior = following
+            positions.extend(range(following.start(), following.end()))
+            if '@' in compact:
+                for finding in analyze_privacy(compact)['findings']:
+                    if (finding.get('type') == 'email'
+                            and positions[finding['end'] - 1] - positions[finding['start']] + 1
+                            != finding['end'] - finding['start']):
+                        _reject('CANDIDATE_PRIVACY_REVIEW_REQUIRED')
     return analyze_privacy(text)
 
 

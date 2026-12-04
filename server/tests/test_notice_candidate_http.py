@@ -161,3 +161,40 @@ def test_environment_default_deny(notice, monkeypatch, env):
 def test_explicit_environment_allowlist(notice, monkeypatch, env):
     monkeypatch.setenv('APP_ENV', env)
     assert post(notice).status_code == 200
+
+
+@pytest.mark.parametrize('raw', [b'{"choices":[[]]}', b'{"choices":[null]}',
+                                b'null', b'{"choices":{"0":{}}}', b'not json'])
+def test_malformed_transport_output_uses_documented_502(notice, monkeypatch, raw):
+    import httpx
+    from app.ai import OpenAICompatibleProvider
+    from test_notice_candidate_transport import transport
+
+    provider, calls = transport(monkeypatch, lambda request: httpx.Response(200, content=raw))
+    assert isinstance(provider, OpenAICompatibleProvider)
+    monkeypatch.setattr(api, 'configured_provider', lambda: provider)
+    before = list(auth.conn().iterdump())
+    response = post(notice)
+    assert response.status_code == 502
+    assert response.json()['detail']['code'] == 'CANDIDATE_OUTPUT_INVALID'
+    api.NoticePreviewError.model_validate(response.json())
+    assert response.headers['cache-control'] == 'no-store'
+    assert list(auth.conn().iterdump()) == before and len(calls) == 1
+
+
+def test_openapi_describes_actual_success_and_error_envelopes(notice):
+    from app.main import app
+
+    api.NoticePreviewEnvelope.model_validate(post(notice).json())
+    schema = app.openapi()
+    responses = schema['paths']['/api/v1/import-batches/{batch_id}/candidate-previews']['post']['responses']
+    expected = {'200': 'NoticePreviewEnvelope', '401': 'NoticePreviewAuthError',
+                **{str(status): 'NoticePreviewError'
+                   for status in (404, 409, 422, 429, 500, 502, 503, 504)}}
+    assert set(responses) == set(expected)
+    for status, model in expected.items():
+        assert responses[status]['content']['application/json']['schema']['$ref'] == f'#/components/schemas/{model}'
+        assert responses[status]['headers']['Cache-Control']['schema']['const'] == 'no-store'
+    missing_auth = client.post(f'/api/v1/import-batches/{notice[1]}/candidate-previews', json=notice[2])
+    api.NoticePreviewAuthError.model_validate(missing_auth.json())
+    api.NoticePreviewError.model_validate(post(notice, consent=False).json())

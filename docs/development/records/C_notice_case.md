@@ -1588,3 +1588,27 @@ $env:TMP=$env:TEMP
 7. **未完成与限制** — 三项修复待用户确认提交并送复审，本地合并历史也需一并说明；未调用真实模型、真实校园通知或 Android，不把 MockTransport 当真实供应商网络验收。候选公开落库、RF-016、预算/幂等及课程真实业务仍按原具体接口/迁移确认依赖推进。未修改 B/D 记录、执行器或其他工作区。
 
 **本轮提交授权补记（2026-12-03）：**用户明确要求“提交并推送”。再次 fetch 后远端 main 仍为 `92c9288`、原任务分支仍为 `e469a86`，无外部增量。本次提交上述8个文件的三项修复、测试和说明；此前本地主线合并提交 `d186436` 随分支正常推送，不重写历史。最终 diff 已检查，业务代码与291项通过版本一致，本轮未重复产品测试。提供最终 PR DES；仅推送既有任务分支，不创建新 PR、不合并。最终提交 SHA、推送及 CI 状态以本轮 Git/GitHub 回执为准。
+
+#### 2026-12-04 续：#81 慢 DNS、OCR 局部检测及响应契约增量修复
+
+1. **任务信息** — C；用户明确要求开始开发，按前轮核查收口 #81 最新复审。fetch 成功，main 仍为 `d2ba5ec`，原任务远端及本地 HEAD 均为 `1e70398`，工作区原本干净。复用 `RuleFlow-RF014-live-preview` / `feat/RF-014-live-preview`，仅处理本 PR 增量，不混入其他切片。状态：本地修复及定向验证完成，未提交、推送或合并；此前提交授权不沿用本轮。
+
+2. **技术实现** — `ai.py` 为预览独立循环提供 `_notice_getaddrinfo`：系统 DNS 在短生命周期 Python 子进程执行，沿同一绝对时限取消，退出前杀死/回收进程和管道；仅传主机、端口及解析选项，环境只保留系统/临时目录变量，Windows 隐藏窗口。HTTP/TLS/单次尝试和响应限制沿用，不改其他 Provider 方法。校验 choices 包络及过深 JSON，统一抛 `AIInvalidOutput`。`notice_candidate_generation.py` 以有限局部窗口取代全文压紧空白，保留原行/偏移，拦截相邻数字行中的拆分号码及分段邮箱，正常年月日保留，敏感标签不按日期放行。`api/notice_candidates.py` 明确成功、401旧字符串及其余错误包络和 no-store 声明；不改变响应序列化。更新三个对应测试文件、接口指纹、本接入说明及本人记录。使用已锁定 AnyIO，无新增依赖或迁移，无前端/B/D/Android改动。
+
+3. **设计与关键决策** — 仅取消异步请求不能消除默认 executor 中阻塞 DNS 的退出等待；将该查询隔离为能终止的进程，不遗留无限后台线程。进程只做 DNS，模型配置/原文不进入参数及继承环境。AnyIO 取消会重复打断普通清理，回收在 shield scope 内执行。数字窗口最多20段/20位，邮箱最多5段/344字符，段间最多8空白；完整合法年月日与敏感标识分别处理，不重建正文或扩大为通用 OCR 纠错。OpenAPI 按实际响应建模，保留认证旧协议；仅文档声明的变更不改变业务数据。
+
+4. **遇到的问题及解决** — 首轮失败复现为6 failed、66 passed：慢 DNS 在0.15秒预算下约2秒才返回、拆分年月日误拒、4种 choices 异常逸出。另用独立进程加载 HEAD 原隐私函数运行调整后的相邻数字行样例，1 failed、2 passed，证实拆分手机号可漏检；未修改工作区源码作此基线复现。首版修复71 passed、1 failed：AnyIO 取消打断子进程回收并产生管道析构警告；加 shield 清理后该测试17项通过且不再出现该警告。契约比较初次误将新增 schema 预期写为9个，断言失败未更新指纹；检查实际为8个预览模型及5个被引用的 AIAnalysis 模型，按精确13个允许集合比较通过才更新基线。
+
+5. **测试与验证** — Windows/Python3.12.14，复用 `../RuleFlow/.runtime/c-venv/Scripts/python.exe`；TEMP/TMP 指向任务 `.runtime`，隔离 SQLite、合成原件及认证账户，DNS/HTTP成功路径仅访问本机。正常本机权限执行：
+
+   ```powershell
+   & ../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8 -m pytest --rootdir=. --basetemp=.runtime/review2-final server/tests/test_notice_candidate_transport.py server/tests/test_notice_candidate_generation.py server/tests/test_notice_candidate_http.py server/tests/test_notice_candidate_storage.py server/tests/test_notice_candidate_service.py server/tests/test_notice_candidate_preview.py server/tests/test_notice_candidate_content.py server/tests/test_notice_candidate_validation.py server/tests/test_ai.py server/tests/test_analysis_retry.py -q -p no:cacheprovider --tb=short
+   ```
+
+   **327 passed、5项既有弃用警告，15.64秒，退出0**。包含重复慢DNS调用按时返回且所有查询进程已退出、真实本机 HTTP 仅一次请求及解析子进程成功退出、DNS失败、慢头/慢体、畸形包络502零写入、跨行手机号/邮箱、正常日期及敏感标签、OpenAPI与实际响应核对，以及既有存储/候选/旧分析重试。完整OpenAPI与 HEAD 对比仅改变预览响应声明及其13个引用schema，其他字段一致；`scripts/check-api-contract.py` 匹配 `4aea7388e51efcaff728e5f5b2925d160508f5d9bdc7ea80469e35972974cc00`，`git diff --check`、315个本地文档目标及路径检查通过。未跑全量后端、前端、真实模型、Linux/Python3.11或设备验收。
+
+6. **运行证据** — 本轮失败/通过命令回执及三个测试源文件；[PR #81](https://github.com/Hanxx1/RuleFlow/pull/81) 的2026-12-03增量复审意见。隔离测试目录 `.runtime/review2-*` 为实际本地测试产物，不提交；无本轮commit、远端CI或APK。原始 Codex 会话分享/导出待用户保留。
+
+7. **未完成与限制** — 修复保留本地待评审，尚未推送到 #81。DNS方案须部署环境允许启动 Python 子进程，其他平台和打包方式未验；隐私仍是有限启发式，不能保证任意断行/错字均被识别。预览仍非持久候选，不开放生产或课程多目标；正式生成/账本预算、#92后的v23注册和RF-017确认页按原顺序另推进。本轮不代表 RF-014 整卡完成，不代签公共方案或修改其他成员记录。
+
+**本轮提交授权补记（2026-12-04）：**用户明确要求“提交并推送”。提交前再次成功 fetch，main 仍为 `d2ba5ec`，#81 原任务分支远端仍为 `1e70398`，无外部增量。复核实际 diff，本次仅提交上述9个文件；业务与测试源码保持327项回归通过时的版本，未重复运行产品测试。提交前空白检查通过；本条“未提交/未推送”保留为开发阶段快照，最终提交及远端状态以本轮 Git 回执为准。正常推送到已有 `feat/RF-014-live-preview`，提供供 #81 使用的 PR DES，不创建新 PR、不代发评论或合并。远端 CI 结果与本地测试分别报告。

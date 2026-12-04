@@ -87,3 +87,103 @@ def test_absolute_deadline_cancels_slow_peer(monkeypatch, phase):
     assert len(calls) == 1
     if phase == 'body':
         assert closed == [True]
+
+
+def test_slow_dns_returns_by_deadline_and_reaps_resolver(monkeypatch):
+    import asyncio
+    import socket
+    import time
+
+    real_lookup = socket.getaddrinfo
+    def slow_lookup(*args, **kwargs):
+        time.sleep(2)
+        return real_lookup(*args, **kwargs)
+    monkeypatch.setattr(socket, 'getaddrinfo', slow_lookup)
+    # Delay the actual child resolver too: the parent must terminate it rather
+    # than merely abandon a DNS thread while the sync caller keeps waiting.
+    script = getattr(ai, '_NOTICE_DNS_SCRIPT', '')
+    monkeypatch.setattr(ai, '_NOTICE_DNS_SCRIPT', 'import time; time.sleep(2);\n' + script,
+                        raising=False)
+    real_spawn = asyncio.create_subprocess_exec
+    processes = []
+    async def spawn(*args, **kwargs):
+        process = await real_spawn(*args, **kwargs)
+        processes.append(process)
+        return process
+    monkeypatch.setattr(asyncio, 'create_subprocess_exec', spawn)
+    provider = ai.OpenAICompatibleProvider('http://localhost:9/v1', 'private-key', 'test')
+    for _ in range(2):
+        started = time.monotonic()
+        with pytest.raises(TimeoutError):
+            provider.complete_notice_json('system', 'private input', timeout_seconds=0.15)
+        assert time.monotonic() - started < 0.9
+        assert processes and all(process.returncode is not None for process in processes)
+    assert len(processes) == 2
+
+
+@pytest.mark.parametrize('choices', [[[]], [None], [1], ['private-output']])
+def test_malformed_choice_is_invalid_output(monkeypatch, choices):
+    provider, calls = transport(monkeypatch, lambda request: httpx.Response(
+        200, json={'choices': choices}))
+    with pytest.raises(ai.AIInvalidOutput):
+        provider.complete_notice_json('system', 'input', timeout_seconds=3)
+    assert len(calls) == 1
+
+
+def test_excessive_envelope_nesting_is_invalid_output(monkeypatch):
+    provider, calls = transport(monkeypatch, lambda request: httpx.Response(
+        200, content=b'[' * 2000 + b'0' + b']' * 2000))
+    with pytest.raises(ai.AIInvalidOutput):
+        provider.complete_notice_json('system', 'input', timeout_seconds=3)
+    assert len(calls) == 1
+
+
+def test_real_local_http_resolves_once_and_closes_resolver(monkeypatch):
+    import asyncio
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import threading
+
+    requests, processes = [], []
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            requests.append(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
+            body = json.dumps({'choices': [{'finish_reason': 'stop',
+                                           'message': {'content': '{}'}}]}).encode()
+            self.send_response(200)
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        def log_message(self, *args):
+            pass
+
+    real_spawn = asyncio.create_subprocess_exec
+    async def spawn(*args, **kwargs):
+        assert 'private-key' not in repr(args) and 'private input' not in repr(args)
+        assert not any(key.upper().startswith('LLM_') for key in kwargs['env'])
+        process = await real_spawn(*args, **kwargs)
+        processes.append(process)
+        return process
+    monkeypatch.setattr(asyncio, 'create_subprocess_exec', spawn)
+    server = HTTPServer(('127.0.0.1', 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    monkeypatch.setenv('NO_PROXY', 'localhost,127.0.0.1')
+    try:
+        provider = ai.OpenAICompatibleProvider(
+            f'http://localhost:{server.server_port}/v1', 'private-key', 'test-model')
+        assert provider.complete_notice_json('system', 'private input', timeout_seconds=3) == '{}'
+        assert len(requests) == 1 and requests[0]['model'] == 'test-model'
+        assert processes and all(process.returncode == 0 for process in processes)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_dns_failure_is_unavailable_without_retry(monkeypatch):
+    monkeypatch.setattr(ai, '_NOTICE_DNS_SCRIPT',
+                        'print(\'{"error": [-2, "resolution failed"]}\')')
+    monkeypatch.setenv('NO_PROXY', 'localhost,127.0.0.1')
+    provider = ai.OpenAICompatibleProvider('http://localhost:9/v1', '', 'test')
+    with pytest.raises(ai.AIUnavailable, match='模型连接失败'):
+        provider.complete_notice_json('system', 'input', timeout_seconds=3)
