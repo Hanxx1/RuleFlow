@@ -1,6 +1,6 @@
 # RF-015 / RF-017｜已保存候选的HTTP与核对页面
 
-2026-12-03，C；分支`feat/RF-015-candidate-http`，基于内部恢复`2f8f5ec`（main业务基线`d2ba5ec`）。实施授权来自用户转达的队友确认：开放三个恢复/核对草稿接口和RF-017页面，不增加迁移，联网生成暂不开放；正式确认后不得改草稿。v23/v24继续原号，注册顺序尚待统一决定。
+2026-12-03，C；分支`feat/RF-015-candidate-http`，基于内部恢复`2f8f5ec`（main业务基线`d2ba5ec`）。实施授权来自用户转达的队友确认：开放三个恢复/核对草稿接口和RF-017页面，不增加迁移，联网生成暂不开放；正式确认后不得改草稿。正式编号以已合入的 #92 为准：RF-016 v23，AI账本 v24。
 
 ## 实际入口及行为
 
@@ -14,13 +14,13 @@
 
 集合显式返回id、batch_id、analysis_version、batch_revision、snapshot_sha256、created_at、persisted、review_required、review_reasons、candidates。候选项包含id、decision_revision、decision及confirmation。候选内容只投影kind、title、course_id、UNKNOWN资格、source_refs、quoted_sources、review_reasons、summary和references；references为对应原句、source_id、Document/line定位。不返回内部source_snapshot、owner、磁盘路径、来源元数据或整个内部分析对象。
 
-`confirmation`是同owner/集合/候选的最小成功回执投影：`{action, case_id}`，没有已知回执返回null。读取与投影处于同一SAVEPOINT。v24表未安装时不造表，读取与草稿可独立工作；存在回执表时，保存服务在同一BEGIN IMMEDIATE锁内先查终态，create/link/ignore正式确认过的候选统一409 CANDIDATE_ALREADY_FINAL。数据库原有终态触发器继续保留。
+`confirmation`是同owner/集合/候选的最小成功回执投影：`{action, case_id}`，没有已知回执返回null。读取与投影处于同一SAVEPOINT。v23 确认表未安装时不造表，读取与草稿可独立工作；存在回执表时，保存服务在同一BEGIN IMMEDIATE锁内先查终态，create/link/ignore正式确认过的候选统一409 CANDIDATE_ALREADY_FINAL。数据库原有终态触发器继续保留。
 
 错误包括401未登录、404不存在/越权/目标不可用、422草稿格式或来源引用无效、409版本/来源过期、决策CAS冲突或候选已终态。不可预期失败返回500 CANDIDATE_INTERNAL_ERROR及no-store，不回显底层错误。生成POST接口没有注册。
 
 ## 页面及状态
 
-来源页新增“核对已保存候选”，进入`/imports/{batch_id}/review`；替换原工具占位页，旧单事项分析入口保持原行为。页面加载现有候选，查看已授权原句，编辑标题、选择引用和create/link/ignore，保存核对草稿。关联目标复用已有认证Case列表接口，按名称搜索、每次最多100项，仅提供draft/review/in_progress目标；不要求用户填写数据库ID，保存时服务端再次核owner。
+来源页新增“核对已保存候选”，进入`/imports/{batch_id}/review`；替换原工具占位页，旧单事项分析入口保持原行为。页面加载现有候选，查看已授权原句，编辑标题、选择引用和create/link/ignore，保存核对草稿。关联目标复用已有认证Case列表接口，按名称搜索、每次最多100项，仅提供draft/review/in_progress目标；不要求用户填写数据库ID，保存时服务端在同一写锁内再次核 owner 及 draft/review/in_progress 状态，其他状态返回 CASE_NOT_WRITABLE。
 
 - 未保存、最新零候选、过期、读取失败分别呈现；不自动生成或以样例替代。
 - 同一候选重读时只保留实际改过的本地输入，未编辑的旧值采用服务器新草稿，避免覆盖其他端改动。
@@ -48,3 +48,12 @@ node scripts/test-candidate-review-browser.cjs
 内部恢复`2f8f5ec`应先合入或作为本分支比较基线；本切片不要求RF-016先合入。RF-016另行合入时保留两份路由注册，并重新核对合并后的完整OpenAPI指纹，不能直接选一侧旧摘要。
 
 没有新迁移、账本/预算、联网生成、课程执行器或Android改动。普通新导入尚没有公开的多候选生成保存入口，页面无已保存候选时如实为空。正式确认按钮与结果未知回执恢复交互仍需后续切片及确认迁移就绪；本次不把RF-017整卡或通知到办理全链标完成。v23/v24编号不变，无APK、真实模型或生产旧库升级验收。具体命令、失败及证据见[C记录](records/C_notice_case.md)。
+
+
+## 2026-12-04 增量复审收口
+
+同步 main `fcbd7ca`、#90 文档解冲突及 #89 操作键修复。两份独立路由注册均保留；与最新 main 逐字段比较，既有 OpenAPI 不变，仅新增确认/草稿共5条路径及3个请求模型。#91/#93 组合契约一致，摘要为 `67a0aead2d6d320d5d4d69d58aa4c3d74445f7d4c78bfb71e7de48d4d67210f3`。
+
+重读失败后保留最后成功读取的草稿基准并阻止保存；重读成功时未编辑旧稿采用服务端新稿，真实本地编辑继续保留并提示核对。关联目标的可写状态在草稿 CAS 同一事务内检查，归档或完成事项不可关联。#91 终态测试现在使用默认 v23 和真实确认服务，不手工重复建表。
+
+本轮后端9文件183项及前端草稿32项通过。命令和限制见C记录。增量未提交推送，未代合并PR；#93 账户恢复另在其分支验证。

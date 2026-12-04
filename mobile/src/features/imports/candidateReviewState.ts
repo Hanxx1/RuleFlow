@@ -1,6 +1,6 @@
 import {reactive} from 'vue';
 import {getSessionGeneration} from '../../core/http';
-import {candidateSets,type CandidateSet,type CandidateDecision,type SavedCandidate} from './candidateSets';
+import {candidateSets,sameCandidateDecision,type CandidateSet,type CandidateDecision,type SavedCandidate} from './candidateSets';
 const copy=<T>(value:T):T=>JSON.parse(JSON.stringify(value));
 
 export function createCandidateReviewState(client=candidateSets){
@@ -23,7 +23,7 @@ export function createCandidateReviewState(client=candidateSets){
   // Otherwise rereading a colleague's newer draft could silently overwrite it.
   const previous=Object.fromEntries(Object.entries(state.drafts).filter(([id,draft])=>{
    const row=state.data?.candidates.find(item=>item.id===id);
-   return !row||JSON.stringify(draft)!==JSON.stringify(seed(row));
+   return !row||!sameCandidateDecision(draft,seed(row));
   }));
   state.loading=true;state.error='';state.notice='';state.blocked=true;
   try{
@@ -42,7 +42,9 @@ export function createCandidateReviewState(client=candidateSets){
     catch{if(active())state.targetError='已有事项列表读取失败，暂不能选择关联；可重新读取后重试。'}
    }
   }catch{
-   if(active()){state.data=null;state.error='候选读取失败，当前状态尚未核实。请重试；原输入仍保留。'}
+   // Keep the last successfully read rows as the edit baseline. They remain
+   // blocked until a fresh read succeeds; untouched drafts must not become edits.
+   if(active()){state.error='候选读取失败，当前状态尚未核实。请重试；原输入仍保留。'}
   }finally{if(active())state.loading=false}
  }
  function canSave(row:SavedCandidate){

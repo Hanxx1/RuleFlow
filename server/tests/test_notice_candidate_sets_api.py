@@ -103,6 +103,26 @@ def test_draft_actions_and_cas_conflict(stored_setup, action):
     assert connection.execute('SELECT COUNT(*) FROM tasks').fetchone()[0] == 0
 
 
+@pytest.mark.parametrize('status', ['draft', 'review', 'in_progress', 'archived', 'done'])
+def test_link_draft_rechecks_target_status_under_write_lock(stored_setup, status):
+    saved = publish(stored_setup)
+    _, connection, _ = stored_setup
+    target = client.post('/api/v1/cases', headers=headers(stored_setup),
+        json={'title': '目标事项', 'category': 'other'}).json()['data']['id']
+    connection.execute('UPDATE cases SET status=? WHERE id=?', (status, target))
+    connection.commit()
+    before = list(connection.iterdump())
+    response = client.put(decision_url(saved), headers=headers(stored_setup),
+        json=draft(saved, action='link_case', target_case_id=target))
+    if status in {'draft', 'review', 'in_progress'}:
+        assert response.status_code == 200, response.text
+    else:
+        assert response.status_code == 409, response.text
+        assert response.json()['detail']['code'] == 'CASE_NOT_WRITABLE'
+        assert response.headers['cache-control'] == 'no-store'
+        assert list(connection.iterdump()) == before
+
+
 @pytest.mark.parametrize('kind', ['latest', 'history', 'decision'])
 def test_no_auth_and_cross_owner_are_hidden(stored_setup, kind):
     saved = publish(stored_setup)
@@ -140,10 +160,7 @@ def test_invalid_input_does_not_echo_private_draft_or_write(stored_setup, mutati
 def test_formal_receipt_locks_draft_with_controlled_conflict(stored_setup, action):
     saved = publish(stored_setup)
     kwargs, connection, _ = stored_setup
-    # Apply the exact agreed payload only in this isolated test. No production
-    # registration or fake v23/v24 ledger entries are introduced.
-    path = Path(__file__).resolve().parents[2] / 'docs/development/shared-migration-review/24-confirmation-mapping.sql'
-    connection.executescript(path.read_text(encoding='utf-8'))
+    # Default initialization includes the reviewed v23 registry from #89.
     case_id = None
     if action != 'ignore':
         case_id = client.post('/api/v1/cases', headers=headers(stored_setup),
@@ -153,17 +170,19 @@ def test_formal_receipt_locks_draft_with_controlled_conflict(stored_setup, actio
     if action == 'link_case':
         selected['target_case_id'] = case_id
     decide(stored_setup, saved, decision=selected)
-    receipt = {'action': action, 'case_id': case_id}
-    connection.execute('INSERT INTO notice_candidate_confirmations VALUES(?,?,?,?,?,?,?,?,?,?)',
-        (kwargs['owner_id'], 'formal-ignore', saved['id'], saved['candidates'][0]['id'],
-         1, action, case_id, '0' * 64, json.dumps(receipt), '2026-12-03'))
-    connection.commit()
+    from app.services.notice_candidate_confirmation import confirm_candidate
+    from test_notice_candidate_confirmation import arguments
+    patch = {'action': action, 'source_refs': selected['source_refs']}
+    if action == 'link_case':
+        patch.update(target_case_id=case_id, expected_target_review_revision=0)
+    receipt = confirm_candidate(**arguments((kwargs, connection, saved), **patch))
+    public_receipt = {key: receipt[key] for key in ('action', 'case_id')}
     before = list(connection.iterdump())
     response = client.put(decision_url(saved), headers=headers(stored_setup), json=draft(saved, 1))
     assert response.status_code == 409
     assert response.json()['detail']['code'] == 'CANDIDATE_ALREADY_FINAL'
     current = client.get(latest_url(stored_setup), headers=headers(stored_setup)).json()['data']
-    assert current['candidates'][0]['confirmation'] == receipt
+    assert current['candidates'][0]['confirmation'] == public_receipt
     assert list(connection.iterdump()) == before
 
 
