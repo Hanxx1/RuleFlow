@@ -1648,6 +1648,16 @@ C；本次用户明确授权RF-015三个接口及RF-017页面后开始开发，�
 **RF-015接口与RF-017页面提交授权补记：**用户随后明确要求“提交并推送”。再次fetch后main仍为`d2ba5ec`，远端尚无`feat/RF-015-candidate-http`。本次提交本轮18个文件（HTTP/终态服务、核对页/客户端/状态、路由入口、测试/探针/浏览器脚本、已确认OpenAPI基准和本人文档记录），不包含独立`docs/RF-015-confirmed-integration`的未提交文档。代码与本轮接口17项、组合128项、前端449项及最终构建/浏览器通过版本一致，本次不重复产品测试，提交前复核范围及空白。推送同名任务分支并提供PR DES，不创建或合并PR；本节未提交描述保留开发快照，最终SHA/远端结果以Git回执为准。前置为内部恢复`2f8f5ec`，与#89合并后另核完整契约指纹；不将推送认作完整链路或迁移上线验收，保留原始Codex会话证据。
 
 
+#### 2026-12-04 续：#90 文档冲突与正式编号收口
+
+1. **任务信息** — C；按用户转达的 #90 评审及 #92 已合入结论，沿用 `feat/RF-015-latest-candidate-recovery`，将 main `fcbd7ca` 合入本地索引并解冲突；尚未创建合并提交或推送。
+2. **技术实现** — 仅人工解 `C_RF015_CANDIDATE_STORAGE.md` 文档冲突，保留主线 v23 正式确认说明与本分支 latest 恢复语义/验证证据；同步 `RF015_PUBLIC_INTEGRATION_PROPOSAL.md` 的当前接口决策、#89 注册和 v24 AI账本安排。业务代码未重做。
+3. **设计与关键决策** — 现行编号取 #92：确认映射 v23，AI账本 v24；原实验 SQL 文件名保持。早期提案/测试注明历史性质，不再作为未确认的当前结论。
+4. **遇到的问题及解决** — 默认 Git 代理不可达，单命令关闭代理后正常 fetch。main 与恢复补记修改同一段而冲突，合并双方有效内容；首次沙箱测试挂起，正常本机权限重跑。
+5. **测试与验证** — `python -m pytest server/tests/test_notice_candidate_storage.py server/tests/test_candidate_migration_startup.py -q -p no:cacheprovider --basetemp=.runtime/review-closeout-90`：57 passed、5项既有弃用警告。OpenAPI 保持 main `57fdbabc…`；文档检查326本地目标、diff检查通过（后续文档更新后再执行最终检查）。未跑前端、真实模型或设备。
+6. **运行证据** — 实际 Git/测试回执、源测试、`.runtime/review-closeout-90` 隔离产物；已有 PR #90 `2f8f5ec`。本轮 commit/CI 待提交后取得；原始会话分享/导出待保留。
+7. **未完成与限制** — 本地 `MERGE_HEAD` 保留 main 同步，解冲突已暂存，尚未提交推送；不能称远端冲突或CI已消除。main 带入的其他成员文件是原有上游改动，不是本轮新增业务。后续增量评审及合并由用户安排，无APK。
+
 #### 2026-12-04 续：#91 草稿基准与关联状态增量修复
 
 1. **任务信息** — C；复用 `feat/RF-015-candidate-http`，按 #91 评论修复，当前本地组合 main `fcbd7ca`、#90 文档解冲突与 #89 操作键/正式v23前置；未提交推送。
