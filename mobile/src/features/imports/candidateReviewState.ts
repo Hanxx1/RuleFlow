@@ -43,6 +43,8 @@ export function createCandidateReviewState(client=candidateSets){
     catch{if(active())state.targetError='已有事项列表读取失败，暂不能选择关联；可重新读取后重试。'}
    }
   }catch{
+   // Keep the last successfully read rows as the edit baseline. They remain
+   // blocked until a fresh read succeeds; untouched drafts must not become edits.
    if(active()){state.error='候选读取失败，当前状态尚未核实。请重试；原输入仍保留。'}
   }finally{if(active())state.loading=false}
  }

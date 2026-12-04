@@ -6,7 +6,7 @@
 
 - `POST /api/v1/notice-candidate-sets/{set_id}/candidates/{candidate_id}/confirm`：一个已保存核对决策的候选，执行 create_case、link_case 或 ignore。
 - `GET /api/v1/notice-candidate-confirmations/{operation_key}`：认证账户查询成功回执，其他账户或不存在的键返回 404。
-- 操作键写入和查询统一为 `^[A-Za-z0-9_-]{1,200}$`，请求与GET路径OpenAPI同步声明；不裁剪或更换原键。前端UUID符合此格式，发送和恢复均校验；非法旧恢复记录保留并停止新确认，避免另建请求。
+- 操作键写入和查询统一使用 `^[A-Za-z0-9_-]{1,200}$`（1～200位 ASCII 字母、数字、下划线或连字符），不裁剪、替换或重新生成调用方原键。非法 POST 在事务前拒绝；非法查询段返回 422，无法匹配路由的空/斜杠/点路径返回 404。请求及查询 OpenAPI 同步声明长度与格式。
 - 保留 data/request_id 封装，成功及认证/参数失败均 no-store。请求字段沿用[既定契约](shared-migration-review/README.md#3-rf-016-最小确认契约)。结果未知时保留原操作键及请求，查询或同键重试。
 
 BEGIN IMMEDIATE 内先查成功回执，同键同规范化请求复放，后续来源或 Review 变化不影响复放；同键异摘要冲突。首次执行重核 owner、最新集合、批次/决策/快照版本、原件字节及真实文档行。写入 Case/Evidence/Review/历史、回执、映射同一事务；任何失败回滚。ignore 只写回执，不创建正式资源。映射不产生 Task，行动仍由旧 Review 确认。
