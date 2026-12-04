@@ -1687,5 +1687,59 @@ $env:TMP=$env:TEMP
 .runtime/c-venv/Scripts/python.exe -X utf8 -m pytest server/tests/test_schedule_boundaries.py server/tests/test_schedule_drafts.py server/tests/test_schedule_splits.py server/tests/test_schedule_preferences.py server/tests/test_schedule_series_locks.py server/tests/test_client_calendar.py -q -p no:cacheprovider
 ```
 
+#### 2026-12-03 续：按批次恢复最新候选内部服务与公共接入提案
+
+1. **任务信息** — C；用户授权下一阶段开发，并要求先提供需要沟通的信息。fetch后main仍为`92c9288`，从其新建独立工作区`RuleFlow-RF015-recovery`及分支`feat/RF-015-latest-candidate-recovery`。本轮内部恢复切片已实现并验证，公共入口未实现；未提交推送。
+2. **技术实现** — `notice_candidate_storage.py`新增`read_latest_candidate_set`，复用抽取出的同连接读取函数。授权批次后按analysis_version读取最新集合；无集合返回None，过期集合保留待核对原因，不回退旧版、不调用模型。SAVEPOINT覆盖批次授权、集合选择、决策及来源核验，不提交调用方外层事务。`test_notice_candidate_storage.py`新增6项回归；新增[公共接入提案](../RF015_PUBLIC_INTEGRATION_PROPOSAL.md)，给A协调具体URL/DTO/AI账本及迁移依赖，未注册路由或改数据库。
+3. **设计与关键决策** — 复用v21内部结构与原历史读取行为，区别无权/不存在、尚未保存和已过期。最新分析即使空候选或过期也不回退，以免呈现旧决策为当前结果；owner来自未来认证宿主，不允许匿名授权。公开投影、错误和联网幂等/预算按项目规则待A协调，不因普通开工指令视为获批。
+4. **遇到的问题及解决** — 默认网络fetch受代理影响，授权环境成功。测试沿用已知需本地回环的Windows asyncio环境执行，无断言删除或跳过；本轮测试无失败。
+5. **测试与验证** — 已有c-venv Python，TMP/TEMP为本工作区.runtime。实际运行`python -m pytest server/tests/test_notice_candidate_storage.py server/tests/test_candidate_migration_startup.py -q -p no:cacheprovider --basetemp=.runtime/latest-recovery --tb=short`：**51 passed，5项既有弃用警告，9.32秒，退出0**。新增6项覆盖空批次零调用/零写入、跨owner/不存在拒绝、最新版本及决策恢复、来源过期不回退、外层事务可回滚；原存储/启动断言全部保留。未执行全量后端、前端、真实模型或真机；文档/路径/API检查以本轮命令回执为准。
+6. **运行证据** — 本轮Git和pytest回执，隔离临时目录`.runtime/latest-recovery`；无真实数据、新提交或APK。原始Codex会话链接/导出待保留。
+7. **未完成与限制** — 公开API、页面恢复、联网生成持久幂等与预算、RF-016事务均未实现。需用户转达提案给A/B/D，具体确认后再实施；不代发团队消息或签认。最新读取只保证同SQLite读视图与当前原件检查，不保证返回后来源不变，未来写入仍须再次核验；不将本切片计作RF-015整卡完成。#81修复仍在独立已推送分支，未混入此main基线切片。
+
+#### 2026-12-03 续：最新主线收口与RF-016组合验证
+
+1. **任务信息** — C；用户明确开始收口RF-015内部恢复切片。再次fetch后main仍为`d2ba5ec`，检查已有改动和上游变更路径后，在原`feat/RF-015-latest-candidate-recovery`工作区安全fast-forward至main，原改动完整保留。当前为本地实现/验证就绪，未提交推送，不创建或合并PR。
+2. **技术实现** — 沿用本节`read_latest_candidate_set`与同连接历史读取提取，补齐12项latest用例（含参数化），新增空结果、授权无结果批次、读取异常事务清理和真实文件WAL双连接读取一致性验证；更新`C_RF015_CANDIDATE_STORAGE.md`、公共接入提案及本记录。另保留[组合探针](evidence/C_20261203/test_rf015_rf016_compat_probe.py)，从latest版本/决策走RF-016 create/ignore及回执复放。无HTTP、Schema、数据库迁移、公共AI、前端、Android或B/D代码修改，无新增依赖。
+3. **设计与关键决策** — 最新空集合与未保存严格区分；不能用旧分析替代最新过期/空结果。保存决策与发布新版本发生在独立连接，读取当前集合、状态及决策保持一个SQLite快照。读错误释放本函数savepoint，保留调用者外层事务。恢复仍返回内部结构，终态依独立确认回执，不向本轮接口擅加字段或批准公开投影。RF-016已确认范围和#75已合入事实同步回提案，避免重复索要批准。
+4. **遇到的问题及解决** — 无产品失败；首次diff检查发现新增测试区多余行尾空白，已移除。原工作区落后5个main提交，fast-forward没有冲突、不产生合并提交。组合验证另建`RuleFlow-RF015-RF016-validation`，detached HEAD为`5956f26`，仅叠加本轮storage模块/测试及本地探针；没有修改原RF-016工作区或实施远端合并。
+5. **测试与验证** — Windows，Python复用`../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8`，隔离认证账户/SQLite/合成原件及模型；均未调用真实模型。实际命令：
+
+   ```powershell
+   # RuleFlow-RF015-recovery工作区，最新main业务基线
+   & ../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8 -m pytest server/tests/test_notice_candidate_storage.py server/tests/test_candidate_migration_startup.py server/tests/test_v022_task_evidence_scope.py -q -p no:cacheprovider --basetemp=.runtime/rf015-recovery-final --tb=short
+   # 独立组合工作区：RF-016 5956f26加本轮storage模块/测试
+   & ../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8 -m pytest server/tests/test_notice_candidate_confirmation.py server/tests/test_notice_candidate_storage.py server/tests/test_candidate_migration_startup.py server/tests/test_v022_task_evidence_scope.py server/tests/test_review_api.py server/tests/test_review_service.py -q -p no:cacheprovider --basetemp=.runtime/rf015-rf016-compat --tb=short
+   # 将上方已归档的组合探针复制到组合工作区server/tests，再显式运行
+   & ../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8 -m pytest server/tests/test_rf015_rf016_compat_probe.py -q -p no:cacheprovider --basetemp=.runtime/rf015-rf016-probe --tb=short
+   ```
+
+   主线三文件 **61 passed，5项既有弃用警告，11.09秒**；组合六文件 **110 passed，5项既有弃用警告，16.77秒**；组合探针 **1 passed，5项既有弃用警告，1.09秒**。三次结果独立报告，存在重复覆盖，不相加当不重复测试总数。探针确认latest版本/决策可供确认，成功项和ignore回执可重放，重复读取零新增资源。RF-016的v24仍由其测试fixture应用既定载荷，不伪造v23/v24台账。实际执行`check-api-contract.py`保持主线指纹`57fdbabc46aa98c2bac5380aab0ce2b9798c4451abea73fdc9ba0d7230e99546`；`check-docs.py`315个目标、`check-paths.py`、`check-demo.mjs`8份副本及`git diff --check`均通过。未执行全量后端、前端、浏览器、真实模型、生产升级或Android。
+6. **运行证据** — 上述真实命令回执和源测试；任务临时目录`.runtime/rf015-recovery-final`，组合工作区临时目录`.runtime/rf015-rf016-compat`、`.runtime/rf015-rf016-probe`。任务与组合工作区storage模块SHA-256相同：`f9b20e4fc213c5ee2bd096d1fc30906ea6a9a1931a35517749c9daf9a04d6be7`。组合探针已复制归档；其他成员复现需先在独立环境组合RF-016 `5956f26`与本轮模块/测试，再把探针复制到server/tests运行，main默认测试不收集该文档目录。提交/PR待补充，无APK；原始Codex会话链接或导出待保留。
+7. **未完成与限制** — 本轮只完成内部恢复切片收口，不声称正式导入页面或生成持久幂等已就绪。RF-015公开latest/history/decision及生成入口依提案协调；v24注册依连续迁移安排，RF-017/课程真实执行另行接入。组合验证不等于两分支已合并或生产迁移通过。六个交付文件保留本地待评审，本轮尚无提交推送授权；上方旧快照中“RF-016事务未实现”由独立PR #89实现事实更新。
+
+**提交授权补记：**用户随后明确要求“提交并推送”。再次fetch后main仍为`d2ba5ec`，远端尚无同名任务分支。本次提交上述内部服务、存储测试、接入说明、公开接口提案、组合探针和本人记录，共六个文件，推送`feat/RF-015-latest-candidate-recovery`。业务/测试代码与61项主线、110项组合及1项探针通过版本一致，提交前复核实际diff和空白，不重复运行产品测试。提供PR DES，不创建或合并PR；原先“未提交”保留为开发快照，最终SHA及远端状态以Git回执为准。提交推送不表示提案中的公共接口获批或RF-015整卡完成，原始Codex会话证据待保留。
+
+
+#### 2026-12-04 续：#90 文档冲突与正式编号收口
+
+1. **任务信息** — C；按用户转达的 #90 评审及 #92 已合入结论，沿用 `feat/RF-015-latest-candidate-recovery`，将 main `fcbd7ca` 合入本地索引并解冲突；尚未创建合并提交或推送。
+2. **技术实现** — 仅人工解 `C_RF015_CANDIDATE_STORAGE.md` 文档冲突，保留主线 v23 正式确认说明与本分支 latest 恢复语义/验证证据；同步 `RF015_PUBLIC_INTEGRATION_PROPOSAL.md` 的当前接口决策、#89 注册和 v24 AI账本安排。业务代码未重做。
+3. **设计与关键决策** — 现行编号取 #92：确认映射 v23，AI账本 v24；原实验 SQL 文件名保持。早期提案/测试注明历史性质，不再作为未确认的当前结论。
+4. **遇到的问题及解决** — 默认 Git 代理不可达，单命令关闭代理后正常 fetch。main 与恢复补记修改同一段而冲突，合并双方有效内容；首次沙箱测试挂起，正常本机权限重跑。
+5. **测试与验证** — `python -m pytest server/tests/test_notice_candidate_storage.py server/tests/test_candidate_migration_startup.py -q -p no:cacheprovider --basetemp=.runtime/review-closeout-90`：57 passed、5项既有弃用警告。OpenAPI 保持 main `57fdbabc…`；文档检查326本地目标、diff检查通过（后续文档更新后再执行最终检查）。未跑前端、真实模型或设备。
+6. **运行证据** — 实际 Git/测试回执、源测试、`.runtime/review-closeout-90` 隔离产物；已有 PR #90 `2f8f5ec`。本轮 commit/CI 待提交后取得；原始会话分享/导出待保留。
+7. **未完成与限制** — 本地 `MERGE_HEAD` 保留 main 同步，解冲突已暂存，尚未提交推送；不能称远端冲突或CI已消除。main 带入的其他成员文件是原有上游改动，不是本轮新增业务。后续增量评审及合并由用户安排，无APK。
+
 
 **本次提交推送授权补记（2026-12-04）：** 用户已明确“提交并推送”。提交前再次 fetch，最新 main 仍为 `fcbd7ca`；复核工作区、实际 diff 及无冲突状态。本轮按已汇报且验证的增量提交，保留既有实现和上游公共接口；记录中“未提交/未推送”为开发阶段快照，最终结果以本次 Git 回执为准。准备实际改动、真实测试、依赖顺序和限制的 DES；仅推送任务分支，不创建或合并 PR。原始 Codex 会话分享或导出仍待用户保留。
+
+#### 2026-12-04 续：#89 已评审实现同步最新main并保全文档
+
+1. **任务信息** — C；用户确认#89/#91/#93增量复审通过、B/D已完成#89公共评审，仅要求解#89文档冲突，按#89→#91→#93收口，CI通过后由用户合并。基线为#89 `025ffd5`，最新main `02d9c88`（#90已合），沿原分支安全合入，不重做完整评审。
+2. **技术实现** — 只人工解决 `docs/development/records/C_notice_case.md` 追加位置冲突，保留双方完整记录。main已通过#90的恢复服务、测试及说明直接复用，不改写；确认服务/API、正式v23和OpenAPI摘要不变。
+3. **设计与关键决策** — 对HEAD和main两份原记录逐行作有序子序列校验，证明所有非空行及顺序均保留；最终冲突解决记录1735行，再追加本条实际结论。恢复源码与测试逐字对main一致，确认/v23/契约暂存diff为空。不以删除记录或选单侧覆盖消除冲突。
+4. **遇到的问题及解决** — 唯一冲突是两份任务记录在末尾共同追加；保留两份追加文本及公共段，没有覆盖有效历史。无新增产品问题。
+5. **测试与验证** — 现有Python3.12.14，隔离合成账户/SQLite；confirmation、confirmation_migration_rehearsal、storage、candidate_migration_startup四文件115 passed、5项既有弃用警告，16.13秒（`.runtime/main-doc-sync-89`）。文档330本地目标、路径、完整OpenAPI `088a217a…` 和diff检查通过；后续追加本条后再次检查。未重做完整业务评审/全量本地测试，远端CI推送后核对。
+6. **运行证据** — 本次Git/记录保全脚本/pytest回执，main `02d9c88`、原PR#89及隔离测试目录；本次提交和远端CI以Git/Actions实际回执为准。原始Codex会话分享或导出待用户保留。
+7. **未完成与限制** — 仅按已授权范围提交推送任务分支，合并由用户执行。#91/#93继续同步此真实提交及完整记录；#89未合入main前不创建v24独立PR，合入后按用户授权同步主线和创建PR。无新迁移、接口或APK。
