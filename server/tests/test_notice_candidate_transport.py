@@ -111,6 +111,11 @@ def test_slow_dns_returns_by_deadline_and_reaps_resolver(monkeypatch):
         processes.append(process)
         return process
     monkeypatch.setattr(asyncio, 'create_subprocess_exec', spawn)
+    # A cold Windows TLS context can consume the entire 150ms before DNS even
+    # starts. Construct the real transports before timing this DNS-specific
+    # regression, so it always exercises cancellation/reaping of a live child.
+    transports = [httpx.AsyncHTTPTransport(retries=0) for _ in range(2)]
+    monkeypatch.setattr(ai.httpx, 'AsyncHTTPTransport', lambda **kwargs: transports.pop(0))
     provider = ai.OpenAICompatibleProvider('http://localhost:9/v1', 'private-key', 'test')
     for _ in range(2):
         started = time.monotonic()
@@ -119,6 +124,28 @@ def test_slow_dns_returns_by_deadline_and_reaps_resolver(monkeypatch):
         assert time.monotonic() - started < 0.9
         assert processes and all(process.returncode is not None for process in processes)
     assert len(processes) == 2
+
+
+def test_cold_transport_setup_consumes_deadline_before_dns(monkeypatch):
+    import asyncio
+    import time
+
+    real_transport = httpx.AsyncHTTPTransport(retries=0)
+    started_dns = []
+    def cold_transport(**kwargs):
+        time.sleep(0.2)
+        return real_transport
+    async def unexpected_dns(*args, **kwargs):
+        started_dns.append(True)
+        pytest.fail('an expired attempt must not start DNS')
+    monkeypatch.setattr(ai.httpx, 'AsyncHTTPTransport', cold_transport)
+    monkeypatch.setattr(asyncio, 'create_subprocess_exec', unexpected_dns)
+    provider = ai.OpenAICompatibleProvider('http://localhost:9/v1', '', 'test')
+    started = time.monotonic()
+    with pytest.raises(TimeoutError):
+        provider.complete_notice_json('system', 'input', timeout_seconds=0.15)
+    assert time.monotonic() - started < 0.9
+    assert started_dns == []
 
 
 @pytest.mark.parametrize('choices', [[[]], [None], [1], ['private-output']])

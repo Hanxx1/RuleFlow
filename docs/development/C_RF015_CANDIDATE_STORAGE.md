@@ -34,7 +34,7 @@ Demo reset 仅补候选→集合的 owner 清理顺序，位于旧批次删除�
 
 候选分析、规则 AST、日期和引文中的内部 alias 通常转成稳定来源 ref，仍然不是正式 EvidenceRef。同一候选对同一行引用不同短引时，保留候选内局部 alias，通过 `content_refs` 的 source_ref_index 定位 `quoted_sources` 中的稳定来源及具体短引，避免字典键折叠丢失依据；仅完全相同的来源/短引对被拒绝。局部 alias 不可直接用于正式执行，RF-016 仍须转换正式 Evidence。资格始终 UNKNOWN，内容仍需用户核对，不因存储而获得执行权限。
 
-人工决策字段为 `action`（create_case/link_case/ignore）、`title`、`source_refs`、可选 `target_case_id`。非 ignore 必须选该候选原有引用；link_case 目标必须是同 owner 已有 Case。拒绝重复引用、未知字段、资格结论或执行状态。保存只代表核对草稿；**ignore 也没有终态回执，可继续修改**。正式确认门禁、目标 Review 版本和终态锁定留给 RF-016/迁移24，不以本草稿代替最终确认协议。
+人工决策字段为 `action`（create_case/link_case/ignore）、`title`、`source_refs`、可选 `target_case_id`。非 ignore 必须选该候选原有引用；link_case 目标必须是同 owner 已有 Case。拒绝重复引用、未知字段、资格结论或执行状态。保存只代表核对草稿；**ignore 也没有终态回执，可继续修改**。正式确认门禁、目标 Review 版本和终态锁定留给 RF-016/v23，不以本草稿代替最终确认协议。
 
 读取与决策检查最新版、批次 revision、快照和实际文件；缺失/变化的来源保留历史但禁止继续写决策。文件核验依赖受控原件不被带外覆写；不保证函数返回后的输入永远有效。未来 RF-016 必须在自己的事务内再次核验，不能信任读结果中的状态位。
 
@@ -46,4 +46,4 @@ Demo reset 仅补候选→集合的 owner 清理顺序，位于旧批次删除�
 
 执行结果及命令见 [C 工作记录的 RF-015 续记](records/C_notice_case.md)。旧库 v18/v20→27 的归档联合实验保留原作者证据；本轮实际验证正式运行器到 v21，未纳入 D 的 v22，不将其称为 21/22 联合验收。
 
-无公开 HTTP 路由、OpenAPI 变更、前端或 Android 新增修改；未跑真实模型和真机。RF-016/迁移24 等 D 的22及共享确认，27共享附件另行安排；不生成正式 Case/Task/Evidence。#63 已随最新主线合入，本 PR 相对 main 不重复加入课程资料改动。合入由 A/B 确认公共结构后安排。
+无公开 HTTP 路由、OpenAPI 变更、前端或 Android 新增修改；未跑真实模型和真机。本切片不生成正式 Case/Task/Evidence。RF-016 的确认映射及回执现为 v23，由 C 在 PR #89 注册，依赖 v21/v22。v27 共享附件另行安排，见[现行迁移顺序](shared-migration-review/README.md#1-编号实施者和顺序)。#63 已随最新主线合入，本 PR 相对 main 不重复加入课程资料改动。合入由 A/B 确认公共结构后安排。

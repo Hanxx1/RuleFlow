@@ -188,6 +188,10 @@ class OpenAICompatibleProvider:
         headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
         async def read_response():
             async with httpx.AsyncClient(timeout=timeout, transport=httpx.AsyncHTTPTransport(retries=0)) as client:
+                # TLS/client setup is synchronous. If it exhausted the absolute
+                # budget, reject before DNS or any request can start.
+                if time.monotonic() >= deadline:
+                    raise TimeoutError()
                 async with client.stream('POST', f'{self.base_url}/chat/completions', headers=headers, json=payload) as response:
                     response.raise_for_status()
                     body = bytearray()

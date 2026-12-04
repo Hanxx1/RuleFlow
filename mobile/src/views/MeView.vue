@@ -2,6 +2,7 @@
 import {computed,onMounted} from 'vue';
 import {useRouter} from 'vue-router';
 import {useAccountStore} from '../stores/account';
+import {getSessionGeneration,SessionChangedError} from '../core/http';
 import AppHeader from '../components/AppHeader.vue';
 import SettingsGroup from '../components/SettingsGroup.vue';
 import SettingsRow from '../components/SettingsRow.vue';
@@ -10,12 +11,24 @@ const account=useAccountStore(),router=useRouter();
 const identity=computed(()=>account.user?.email||'本机演示用户');
 const initial=computed(()=>identity.value.trim().charAt(0).toUpperCase()||'知');
 const completenessText=computed(()=>account.completeness?`当前规则资料完整度 ${account.completeness.score}%`:'用于规则资格判断，缺失原因会分别说明');
-onMounted(()=>{if(account.signedIn){account.loadCompleteness();account.loadSettings()}});
+onMounted(async()=>{
+ if(!account.signedIn)return;
+ try{await Promise.all([account.loadCompleteness(),account.loadSettings()])}
+ catch(error){if(!(error instanceof SessionChangedError))throw error}
+});
 async function logout(){
  if(!window.confirm('退出登录会清除当前账户的本机画像、课表、课程档案和此设备此账号的全部可恢复表单草稿。可先到个人画像导出备份。表单草稿不在备份内。确认退出？'))return
- try{await account.logout()}
- catch(error){window.alert(error instanceof Error?error.message:'退出时未能确认完成，请重新核对。')}
- finally{await router.push('/auth/login')}
+ const pending=account.logout();
+ const generation=getSessionGeneration();
+ const navigation=router.push('/auth/login').then(failure=>failure?null:router.currentRoute.value);
+ try{await pending}
+ catch(error){
+  const loginRoute=await navigation;
+  if(loginRoute && router.currentRoute.value===loginRoute && getSessionGeneration()===generation){
+   window.alert(error instanceof Error?error.message:'退出时未能确认完成，请重新核对。');
+  }
+ }
+ await navigation;
 }
 </script>
 
