@@ -308,14 +308,26 @@ def save_candidate_decision(open_connection, *, owner_id, set_id, candidate_id,
                                        (owner_id, set_id, candidate_id)).fetchone()
         if candidate is None:
             _reject('CANDIDATE_NOT_FOUND')
+        # v23 is optional until the confirmation branch is integrated. If it
+        # exists, enforce its terminal receipt under the same write lock as CAS.
+        if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                              "AND name='notice_candidate_confirmations'").fetchone():
+            if connection.execute('SELECT 1 FROM notice_candidate_confirmations '
+                    'WHERE owner_id=? AND set_id=? AND candidate_id=?',
+                    (owner_id, set_id, candidate_id)).fetchone():
+                _reject('CANDIDATE_ALREADY_FINAL')
         if _state(connection, owner_id, row, original_root):
             _reject('CANDIDATE_STALE')
         original = json.loads(candidate['candidate_json'])
         if not set(checked.source_refs) <= set(original['source_refs']):
             _reject('CANDIDATE_SOURCE_INVALID')
-        if checked.target_case_id is not None and not connection.execute(
-                'SELECT 1 FROM cases WHERE owner_id=? AND id=?', (owner_id, checked.target_case_id)).fetchone():
-            _reject('CANDIDATE_TARGET_NOT_FOUND')
+        if checked.target_case_id is not None:
+            target = connection.execute('SELECT status FROM cases WHERE owner_id=? AND id=?',
+                (owner_id, checked.target_case_id)).fetchone()
+            if target is None:
+                _reject('CANDIDATE_TARGET_NOT_FOUND')
+            if target['status'] not in {'draft', 'review', 'in_progress'}:
+                _reject('CASE_NOT_WRITABLE')
         updated = connection.execute('UPDATE notice_candidates SET decision_revision=decision_revision+1,decision_json=? '
             'WHERE owner_id=? AND set_id=? AND id=? AND decision_revision=?',
             (_json(checked.model_dump()), owner_id, set_id, candidate_id, expected_decision_revision))

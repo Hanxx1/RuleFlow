@@ -1720,6 +1720,56 @@ $env:TMP=$env:TEMP
 
 **提交授权补记：**用户随后明确要求“提交并推送”。再次fetch后main仍为`d2ba5ec`，远端尚无同名任务分支。本次提交上述内部服务、存储测试、接入说明、公开接口提案、组合探针和本人记录，共六个文件，推送`feat/RF-015-latest-candidate-recovery`。业务/测试代码与61项主线、110项组合及1项探针通过版本一致，提交前复核实际diff和空白，不重复运行产品测试。提供PR DES，不创建或合并PR；原先“未提交”保留为开发快照，最终SHA及远端状态以Git回执为准。提交推送不表示提案中的公共接口获批或RF-015整卡完成，原始Codex会话证据待保留。
 
+#### 2026-12-03 续：已确认RF-015 HTTP接入与终态保护
+
+1. **任务信息** — C；用户转达队友确认三个读取/草稿接口和RF-017页面后，明确“开始开发”。成功fetch后main仍为`d2ba5ec`，从已推送恢复`2f8f5ec`建立独立工作区`RuleFlow-RF015-http`、分支`feat/RF-015-candidate-http`；原文档确认分支及其他工作区保留。本轮接口/核对页实现及自测就绪，尚未提交推送/PR，RF-015/017整卡未验收。
+2. **技术实现** — 新增`server/app/api/notice_candidate_sets.py`及main注册，实现授权latest/history/decision三个接口、严格请求模型、显式响应投影、最小confirmation投影、同连接SAVEPOINT、no-store和内容无回显的错误。storage在BEGIN IMMEDIATE内先查可选v24正式回执，终态受控409；不建表。新增17项API用例；页面及前端文件见下方RF-017主记录。新增[接入说明](../RF015_RF017_SAVED_REVIEW.md)，更新原提案和存储说明，归档[真实确认组合探针](evidence/C_20261203/test_rf015_http_rf016_probe.py)。
+3. **设计与关键决策** — 使用独立路由模块避免与#89确认路由同名冲突；内部source_snapshot不直接出HTTP，候选页仅消费标题/摘要、UNKNOWN、原句及真实Document/line定位。读取与终态投影同快照；已正式create/link/ignore均不再改草稿。允许无v24时先恢复/核对，不修改迁移号或注册。新OpenAPI只增加已批准三路径和DecisionInput/_Decision模型，移除这五处后与旧指纹完全相同，才更新基准为`bc946d04028864b18f27e4b0af98783b9d0396abf9945dacdbda79e8c69376ba`。
+4. **遇到的问题及解决** — 首轮API/存储测试10失败、53通过，原因是测试headers辅助函数每次issue令牌都会新增合法session，破坏全库零写入对照；改为每例快照之前只准备一次令牌，原零写入断言保留，随后75项通过。前端初次依赖junction使用相对目标失败，改绝对路径仍受权限限制；正常本机权限下创建链接后发现旧目录缺OCR/PDF/提醒包导致构建失败，改用已有完整依赖目录，仅非递归删除本任务junction本身、不删除目标、不改lock。新增Case列表map回调缺类型导致一次vue-tsc失败，补已验证的Case类型后通过。没有删断言或跳过失败。
+5. **测试与验证** — 后端均使用合成账户、真实认证/SQLite/Document和模型替身，无真实模型请求。阶段性七文件115项通过；补安全错误保护和最终fixture后，本任务工作区单跑API文件 **17 passed，5项既有警告，3.48秒**，并在`RuleFlow-RF015-RF016-validation`的RF-016 `5956f26`上叠加本轮storage/API、API测试和main注册运行：
+
+   ```powershell
+   & ../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8 -m pytest server/tests/test_notice_candidate_sets_api.py -q -p no:cacheprovider --basetemp=.runtime/rf015-http-api-final --tb=short
+   # 独立组合工作区，探针复制到server/tests后运行
+   & ../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8 -m pytest server/tests/test_notice_candidate_sets_api.py server/tests/test_notice_candidate_confirmation.py server/tests/test_rf015_http_rf016_probe.py server/tests/test_notice_candidate_storage.py server/tests/test_candidate_migration_startup.py server/tests/test_v022_task_evidence_scope.py server/tests/test_review_api.py server/tests/test_review_service.py -q -p no:cacheprovider --basetemp=.runtime/rf015-http-rf016-release --tb=short
+   ```
+
+   最终组合 **128 passed，5项既有弃用警告，20.09秒**。覆盖真实RF-016确认后的GET终态与PUT拒改，旧Review/存储/升级回归、越权404、CAS、空/未保存、敏感错误、禁生成。v24仅由隔离fixture应用原载荷，不伪造迁移台账、不代表生产升级。OpenAPI契约、路径、8份Demo及diff检查通过；最终文档检查322个本地目标通过。前端449项/构建与浏览器结果见RF-017。不同轮次有重复，不相加作为独立用例数；未全量后端/真实模型/Android验收。
+6. **运行证据** — 实际命令回执、API/前端测试、探针及浏览器脚本；任务`.runtime/rf015-http-release`和组合`.runtime/rf015-http-rf016-release`为忽略的临时目录，OpenAPI精确对比脚本在本任务`.runtime/verify_candidate_contract.py`。浏览器合成截图见RF-017；新commit/PR/APK不适用，原始Codex会话分享/导出待保留。
+7. **未完成与限制** — 联网生成、持久账本/预算、v23/v24注册、确认执行页面及完整导入办理链未实现；课程目标执行器不在本切片。内部恢复`2f8f5ec`先合或作为比较基线，当前切片可独立于RF-016评审；未来合#89须同时保留两路注册并核完整OpenAPI新指纹。普通导入没有公开多候选生成保存入口时，页面如实显示未保存候选，不把测试种子包装成用户业务已接通。未提交推送或合并。
+
+## RF-017｜真实候选核对与草稿保存页面（2026-12-03）
+
+### 1. 任务信息
+
+C；本次用户明确授权RF-015三个接口及RF-017页面后开始开发，同上工作区/分支。状态：实际路由与认证HTTP客户端已接入，核对/草稿子切片完成实现和自测，未提交推送，正式确认及RF-017整卡未完成。
+
+### 2. 技术实现
+
+新增`candidateSets.ts`（数据校验、latest/history、CAS保存、已有Case查询）、`candidateReviewState.ts`（内存草稿、错误/竞态处理）、`CandidateReviewPanel.vue`和`CandidateReviewView.vue`，替换`/imports/:id/review`旧占位路由，来源页增加入口。支持改标题、选来源、create/link/ignore草稿；关联目标消费已有认证Case列表，名称搜索最多100项，不另增Case接口。新增30项Vitest/SSR用例及`scripts/test-candidate-review-browser.cjs`。
+
+### 3. 设计与关键决策
+
+不持久化原文到localStorage、不造样例回退；实际服务器草稿可重读。只保留实际本地修改，未编辑旧默认采用服务器新值；新候选不自动继承旧引用，旧输入单独展示。写失败不自动重放鉴权请求，冲突/结果未核实先重读；账号/批次/会话变化或卸载丢弃迟到结果，目标搜索与同上下文读取有序号隔离。无正式回执时只保存草稿，已有终态禁止编辑并可打开对应Case。
+
+### 4. 遇到的问题及解决
+
+完整前端依赖/类型错误解决见RF-015。审阅时补齐“未编辑旧值不得覆盖服务器新草稿”和“重读取消未完成搜索不遗留busy”的两个回归。共享HTTP对data:null保留封装，客户端局部识别该封装，不顺带改公共HTTP实现。SSR曾提示未解析RouterLink，组件显式导入后测试无该警告。
+
+### 5. 测试与验证
+
+最终`npm.cmd --prefix mobile test`：**53文件449项通过**，本轮30项，4.84秒；随后`npm.cmd --prefix mobile run build`类型检查与生产构建通过，530模块，保留既有Vite CJS/大chunk提示。运行回环Vite5201，设置本机已有PLAYWRIGHT_MODULE后执行`node scripts/test-candidate-review-browser.cjs`，最终320/390/1280px均通过，每尺寸12次合成HTTP请求，无POST、pageerror或横向溢出；查看390px截图确认布局。覆盖实际应用路由/账号store/HTTP客户端、刷新读取保存草稿、冲突保留、空/未保存、正式ignore禁改。浏览器响应拦截为合成数据，不冒充真实后端到浏览器端到端或真实账户/模型验收。
+
+### 6. 运行证据
+
+源码/30项测试和浏览器脚本；忽略目录`.runtime/candidate-review-browser/results.json`及`review-320.png`、`review-390.png`、`review-1280.png`，仅合成内容。启动的Vite为本机验证用途，不作为持续部署交付。没有APK、真实模型或设备证据；原始Codex会话分享/导出待保留。
+
+### 7. 未完成与限制
+
+页面不创建正式Case/Task，不提供RF-016确认执行按钮或结果未知回执交互；需确认迁移/后续UI切片。历史集合读取接口/客户端可用，本页主入口恢复最新集合，不是完整历史版本管理页面。无候选时不代生成；课程多目标、重复提示/附件选择全流程等未完成，RF-017整卡不标完成。记录及代码尚未提交推送。
+
+**RF-015接口与RF-017页面提交授权补记：**用户随后明确要求“提交并推送”。再次fetch后main仍为`d2ba5ec`，远端尚无`feat/RF-015-candidate-http`。本次提交本轮18个文件（HTTP/终态服务、核对页/客户端/状态、路由入口、测试/探针/浏览器脚本、已确认OpenAPI基准和本人文档记录），不包含独立`docs/RF-015-confirmed-integration`的未提交文档。代码与本轮接口17项、组合128项、前端449项及最终构建/浏览器通过版本一致，本次不重复产品测试，提交前复核范围及空白。推送同名任务分支并提供PR DES，不创建或合并PR；本节未提交描述保留开发快照，最终SHA/远端结果以Git回执为准。前置为内部恢复`2f8f5ec`，与#89合并后另核完整契约指纹；不将推送认作完整链路或迁移上线验收，保留原始Codex会话证据。
+
 
 #### 2026-12-04 续：#90 文档冲突与正式编号收口
 
@@ -1731,6 +1781,15 @@ $env:TMP=$env:TEMP
 6. **运行证据** — 实际 Git/测试回执、源测试、`.runtime/review-closeout-90` 隔离产物；已有 PR #90 `2f8f5ec`。本轮 commit/CI 待提交后取得；原始会话分享/导出待保留。
 7. **未完成与限制** — 本地 `MERGE_HEAD` 保留 main 同步，解冲突已暂存，尚未提交推送；不能称远端冲突或CI已消除。main 带入的其他成员文件是原有上游改动，不是本轮新增业务。后续增量评审及合并由用户安排，无APK。
 
+#### 2026-12-04 续：#91 草稿基准与关联状态增量修复
+
+1. **任务信息** — C；复用 `feat/RF-015-candidate-http`，按 #91 评论修复，当前本地组合 main `fcbd7ca`、#90 文档解冲突与 #89 操作键/正式v23前置；未提交推送。
+2. **技术实现** — `candidateReviewState.ts` 在读失败后保留最后成功数据作编辑基准；`candidateSets.ts` 增加显式字段值比较。`notice_candidate_storage.py` 在草稿写锁内核目标状态，非 draft/review/in_progress 拒绝 CASE_NOT_WRITABLE。新增未编辑/已编辑跨读失败回归及五种Case状态测试；既有终态测试改用默认v23和真实确认服务，保留回执锁定断言。
+3. **设计与关键决策** — 读失败维持 blocked，不允许用未核实 CAS 保存；下一次读取未编辑稿采新值，实际本地编辑保留并提示。同步前置使用相同代码，不另做确认实现；两份路由及组合OpenAPI保留，既有 main 字段逐项一致。
+4. **遇到的问题及解决** — main 同段文档冲突复用 #90 解法。新增前端测试首次2失败，因 mock 保存后原 row 引用已更新为3；将断言放到实际调用时核输入CAS=2，未放宽业务断言。正式v23到位后移除测试重复执行归档DDL的旧前提。
+5. **测试与验证** — 既有Python3.12.14与Node环境。`pytest` 合跑 sets_api、confirmation、confirmation_migration_rehearsal、storage、candidate_migration_startup、v022_task_evidence_scope、migration_runner、review_api、review_service 九文件：183 passed、5项既有警告（`.runtime/closeout-91-combined`）。`npm --prefix mobile test -- --run src/features/imports/candidateReview.test.ts`：32 passed。组合契约验证保留main全部字段且新增5路径/3模型，指纹 `67a0aead…`。未运行本分支全量前端、浏览器或设备。
+6. **运行证据** — 实际测试/契约回执及测试源文件，既有 #91 `1efcfa3`；日志目录 `.runtime/closeout-91-combined` 为忽略产物。原始会话分享/导出待保留。
+7. **未完成与限制** — 增量及前置装配保留本地；没有创建提交、推送或远端CI。正式联网生成、实际预算/模型及 Android未验收。需先收口 #90/#89，再增量复审 #91；合入后的完整契约必须继续保留。
 
 **本次提交推送授权补记（2026-12-04）：** 用户已明确“提交并推送”。提交前再次 fetch，最新 main 仍为 `fcbd7ca`；复核工作区、实际 diff 及无冲突状态。本轮按已汇报且验证的增量提交，保留既有实现和上游公共接口；记录中“未提交/未推送”为开发阶段快照，最终结果以本次 Git 回执为准。准备实际改动、真实测试、依赖顺序和限制的 DES；仅推送任务分支，不创建或合并 PR。原始 Codex 会话分享或导出仍待用户保留。
 
@@ -1743,3 +1802,13 @@ $env:TMP=$env:TEMP
 5. **测试与验证** — 现有Python3.12.14，隔离合成账户/SQLite；confirmation、confirmation_migration_rehearsal、storage、candidate_migration_startup四文件115 passed、5项既有弃用警告，16.13秒（`.runtime/main-doc-sync-89`）。文档330本地目标、路径、完整OpenAPI `088a217a…` 和diff检查通过；后续追加本条后再次检查。未重做完整业务评审/全量本地测试，远端CI推送后核对。
 6. **运行证据** — 本次Git/记录保全脚本/pytest回执，main `02d9c88`、原PR#89及隔离测试目录；本次提交和远端CI以Git/Actions实际回执为准。原始Codex会话分享或导出待用户保留。
 7. **未完成与限制** — 仅按已授权范围提交推送任务分支，合并由用户执行。#91/#93继续同步此真实提交及完整记录；#89未合入main前不创建v24独立PR，合入后按用户授权同步主线和创建PR。无新迁移、接口或APK。
+
+#### 2026-12-04 续：#91 同步#89文档收口提交
+
+1. **任务信息** — C；用户确认增量复审全部通过，按#89→#91→#93顺序同步，沿原#91分支；输入为#91 `e4f290e` 和#89 `d756f20`（含main `02d9c88`）。
+2. **技术实现** — 仅合并 `C_notice_case.md` 的末尾追加记录；确认、草稿、页面、v23及OpenAPI均保持既有已通过版本，没有重做业务。
+3. **设计与关键决策** — 对原#91及更新#89记录的所有非空行分别验证有序保留；同步同一真实前置提交，避免复制实现或覆盖任一侧记录。暂存文件清单仅此记录文件。
+4. **遇到的问题及解决** — 开发记录共同追加位置产生文档冲突，保留双方文本后解除；无业务冲突。
+5. **测试与验证** — 本轮不重复已通过的产品测试或完整评审；实际运行文档链接、路径、完整OpenAPI和diff检查，均须通过后提交。契约仍为 `67a0aead…`，业务文件暂存diff为空；最终远端CI随推送核对。
+6. **运行证据** — 实际Git/保全检查/脚本回执、原#91及#89提交；提交/CI按本轮Git/Actions回执记录。原始会话证据待用户保留。
+7. **未完成与限制** — 仅提交推送原分支，不代合并；由用户在#89后合#91。#93随后同步本次提交，无新增接口或APK。
