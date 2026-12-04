@@ -35,6 +35,7 @@ from .services.redaction import scan_document,redact_copy
 from .services.schedule_drafts import snapshot as schedule_snapshot,create_draft,commit_draft,DraftError
 from .settings import SETTINGS
 from .bootstrap import database
+from .api import task_vault_contract as task_vault
 from .api.common import stamp, data, owned, schedule_item_json
 from .api.form_context import router as form_context_router
 from .api.form_assistant import router as form_assistant_router
@@ -545,7 +546,9 @@ def task_vault_metadata(row,task_id):
  item['content_url']=f"/api/v1/tasks/{task_id}/vault/items/{item['id']}/content"
  return item
 
-@app.put('/api/v1/tasks/{task_id}/vault/items/{item_id}')
+@app.put('/api/v1/tasks/{task_id}/vault/items/{item_id}', responses={
+    **task_vault.LINK_ERRORS, 200: {"model": task_vault.TaskVaultEnvelope[task_vault.TaskVaultItem]},
+})
 def attach_task_vault_item(task_id:str,item_id:str,user=Depends(current_user)):
  owner=user['id']
  with conn() as c:
@@ -560,7 +563,9 @@ def attach_task_vault_item(task_id:str,item_id:str,user=Depends(current_user)):
    ON CONFLICT(owner_id,vault_item_id,task_id) DO NOTHING""",(owner,item_id,task_id))
  return data(task_vault_metadata(item,task_id))
 
-@app.delete('/api/v1/tasks/{task_id}/vault/items/{item_id}')
+@app.delete('/api/v1/tasks/{task_id}/vault/items/{item_id}', responses={
+    **task_vault.ACCESS_ERRORS, 200: {"model": task_vault.TaskVaultEnvelope[task_vault.TaskVaultUnlink]},
+})
 def detach_task_vault_item(task_id:str,item_id:str,user=Depends(current_user)):
  with conn() as c:
   c.execute('BEGIN IMMEDIATE')
@@ -569,7 +574,9 @@ def detach_task_vault_item(task_id:str,item_id:str,user=Depends(current_user)):
                     (user['id'],item_id,task_id)).rowcount
  return data({'id':item_id,'unlinked':bool(removed)})
 
-@app.get('/api/v1/tasks/{task_id}/vault/items')
+@app.get('/api/v1/tasks/{task_id}/vault/items', responses={
+    **task_vault.ACCESS_ERRORS, 200: {"model": task_vault.TaskVaultEnvelope[list[task_vault.TaskVaultItem]]},
+})
 def list_task_vault_items(task_id:str,user=Depends(current_user)):
  owned('tasks',task_id,user['id'])
  with conn() as c:
@@ -578,7 +585,8 @@ def list_task_vault_items(task_id:str,user=Depends(current_user)):
    WHERE l.task_id=? AND l.owner_id=? ORDER BY v.created_at DESC,v.id""",(task_id,user['id'])).fetchall()
  return data([task_vault_metadata(row,task_id) for row in rows])
 
-@app.get('/api/v1/tasks/{task_id}/vault/items/{item_id}/content')
+@app.get('/api/v1/tasks/{task_id}/vault/items/{item_id}/content',
+         response_class=Response, responses=task_vault.CONTENT_RESPONSES)
 def get_task_vault_content(task_id:str,item_id:str,download:bool=False,user=Depends(current_user)):
  with conn() as c:
   row=c.execute("""SELECT v.* FROM vault_task_links l JOIN vault_items v
