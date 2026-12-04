@@ -5,18 +5,19 @@ const copy=<T>(value:T):T=>JSON.parse(JSON.stringify(value));
 
 export function createCandidateReviewState(client=candidateSets){
  const state=reactive({data:null as CandidateSet|null,drafts:{} as Record<string,CandidateDecision>,
-  retained:[] as CandidateDecision[],targets:[] as {id:string;title:string}[],targetError:'',targetQuery:'',targetLoading:false,loading:false,saving:'',error:'',notice:'',blocked:false});
+  retained:[] as CandidateDecision[],targets:[] as {id:string;title:string}[],targetError:'',targetQuery:'',targetLoading:false,loading:false,saving:'',error:'',notice:'',blocked:false,
+  confirming:'',confirmationLocks:{} as Record<string,boolean>});
  let epoch=0,targetEpoch=0,owner='',batch='';
  function reset(nextOwner='',nextBatch=''){
   epoch++;targetEpoch++;owner=nextOwner;batch=nextBatch;
-  Object.assign(state,{data:null,drafts:{},retained:[],targets:[],targetError:'',targetQuery:'',targetLoading:false,loading:false,saving:'',error:'',notice:'',blocked:false});
+  Object.assign(state,{data:null,drafts:{},retained:[],targets:[],targetError:'',targetQuery:'',targetLoading:false,loading:false,saving:'',error:'',notice:'',blocked:false,confirming:'',confirmationLocks:{}});
  }
  function ticket(){const current=epoch,session=getSessionGeneration();return ()=>current===epoch&&session===getSessionGeneration()}
  function seed(row:SavedCandidate):CandidateDecision{return copy(row.decision||{
   action:row.candidate.kind==='case'?'create_case':'ignore',title:row.candidate.title,
   source_refs:row.candidate.kind==='case'?[...row.candidate.source_refs]:[],target_case_id:null});}
  async function load(){
-  if(!owner||!batch||state.saving)return;
+  if(!owner||!batch||state.saving||state.confirming)return;
   epoch++;targetEpoch++;state.targetLoading=false;
   const active=ticket();
   // Preserve actual local edits, not untouched defaults from an older revision.
@@ -47,11 +48,11 @@ export function createCandidateReviewState(client=candidateSets){
  }
  function canSave(row:SavedCandidate){
   const draft=state.drafts[row.id];
-  return !!state.data&&!state.data.review_required&&!row.confirmation&&!state.loading&&!state.saving&&!state.blocked&&
+  return !!state.data&&!state.data.review_required&&!row.confirmation&&!state.loading&&!state.saving&&!state.blocked&&!state.confirming&&!state.confirmationLocks[row.id]&&
    (draft?.action!=='link_case'||(!state.targetLoading&&state.targets.some(target=>target.id===draft.target_case_id)));
  }
  async function searchTargets(){
-  if(!owner||!batch||state.saving||state.loading)return;
+  if(!owner||!batch||state.saving||state.loading||state.confirming)return;
   const active=ticket(),sequence=++targetEpoch;state.targetLoading=true;state.targetError='';
   try{const targets=await client.targets(state.targetQuery);if(active()&&sequence===targetEpoch)state.targets=targets}
   catch{if(active()&&sequence===targetEpoch){state.targets=[];state.targetError='已有事项列表读取失败，请重试搜索。'}}
@@ -78,7 +79,7 @@ export function createCandidateReviewState(client=candidateSets){
  }
  function discard(id:string){
   const row=state.data?.candidates.find(item=>item.id===id);
-  if(!row||state.saving)return;
+  if(!row||state.saving||state.confirming||state.confirmationLocks[id])return;
   state.drafts[id]=seed(row);
  }
  return {state,reset,load,save,discard,canSave,searchTargets,dispose:()=>reset()};

@@ -11,6 +11,9 @@ from .bootstrap import bootstrap_owner
 
 
 OWNER_TABLES = [
+    "notice_candidate_evidence_links",
+    "notice_candidate_case_links",
+    "notice_candidate_confirmations",
     "notice_candidates",
     "notice_candidate_sets",
     "case_attachment_links",

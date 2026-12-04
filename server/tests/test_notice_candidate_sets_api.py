@@ -1,6 +1,5 @@
 """Real authenticated v21/v22 API; synthetic candidates, no model network."""
 import json
-from pathlib import Path
 
 import pytest
 
@@ -140,10 +139,8 @@ def test_invalid_input_does_not_echo_private_draft_or_write(stored_setup, mutati
 def test_formal_receipt_locks_draft_with_controlled_conflict(stored_setup, action):
     saved = publish(stored_setup)
     kwargs, connection, _ = stored_setup
-    # Apply the exact agreed payload only in this isolated test. No production
-    # registration or fake v23/v24 ledger entries are introduced.
-    path = Path(__file__).resolve().parents[2] / 'docs/development/shared-migration-review/24-confirmation-mapping.sql'
-    connection.executescript(path.read_text(encoding='utf-8'))
+    # Default v23 startup owns the tables. Produce a real terminal receipt
+    # through the public confirmation API instead of installing a test schema.
     case_id = None
     if action != 'ignore':
         case_id = client.post('/api/v1/cases', headers=headers(stored_setup),
@@ -154,10 +151,15 @@ def test_formal_receipt_locks_draft_with_controlled_conflict(stored_setup, actio
         selected['target_case_id'] = case_id
     decide(stored_setup, saved, decision=selected)
     receipt = {'action': action, 'case_id': case_id}
-    connection.execute('INSERT INTO notice_candidate_confirmations VALUES(?,?,?,?,?,?,?,?,?,?)',
-        (kwargs['owner_id'], 'formal-ignore', saved['id'], saved['candidates'][0]['id'],
-         1, action, case_id, '0' * 64, json.dumps(receipt), '2026-12-03'))
-    connection.commit()
+    from test_notice_candidate_confirmation import arguments
+    request = arguments((kwargs, connection, saved), action=action,
+        source_refs=selected['source_refs'], target_case_id=case_id if action == 'link_case' else None,
+        expected_target_review_revision=0 if action == 'link_case' else None)['request']
+    response = client.post(decision_url(saved).removesuffix('/decision') + '/confirm',
+                           headers=headers(stored_setup), json=request)
+    assert response.status_code == 200, response.text
+    if action == 'create_case':
+        receipt['case_id'] = response.json()['data']['case_id']
     before = list(connection.iterdump())
     response = client.put(decision_url(saved), headers=headers(stored_setup), json=draft(saved, 1))
     assert response.status_code == 409

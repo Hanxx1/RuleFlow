@@ -1646,3 +1646,36 @@ C；本次用户明确授权RF-015三个接口及RF-017页面后开始开发，�
 页面不创建正式Case/Task，不提供RF-016确认执行按钮或结果未知回执交互；需确认迁移/后续UI切片。历史集合读取接口/客户端可用，本页主入口恢复最新集合，不是完整历史版本管理页面。无候选时不代生成；课程多目标、重复提示/附件选择全流程等未完成，RF-017整卡不标完成。记录及代码尚未提交推送。
 
 **RF-015接口与RF-017页面提交授权补记：**用户随后明确要求“提交并推送”。再次fetch后main仍为`d2ba5ec`，远端尚无`feat/RF-015-candidate-http`。本次提交本轮18个文件（HTTP/终态服务、核对页/客户端/状态、路由入口、测试/探针/浏览器脚本、已确认OpenAPI基准和本人文档记录），不包含独立`docs/RF-015-confirmed-integration`的未提交文档。代码与本轮接口17项、组合128项、前端449项及最终构建/浏览器通过版本一致，本次不重复产品测试，提交前复核范围及空白。推送同名任务分支并提供PR DES，不创建或合并PR；本节未提交描述保留开发快照，最终SHA/远端结果以Git回执为准。前置为内部恢复`2f8f5ec`，与#89合并后另核完整契约指纹；不将推送认作完整链路或迁移上线验收，保留原始Codex会话证据。
+
+### 正式确认与结果未知恢复（2026-12-04）
+
+1. **任务信息** — C；用户要求“继续下一阶段开发”。成功fetch，main仍为`d2ba5ec`，#89已更新到`dac2d8b`。新建独立工作区`RuleFlow-RF017-confirmation`、分支`feat/RF-017-confirmation-recovery`，基于#91 `1efcfa3`；原RF-015/RF-016工作区与其他改动保留。状态：本地实现及定向验收，未提交、推送、创建或合并PR；RF-017整卡与普通新导入完整链尚未验收。
+
+2. **技术实现** — 新增`candidateConfirmations.ts`（既有确认/回执/Review版本HTTP消费、请求及回执校验、sessionStorage恢复记录）、`candidateConfirmationState.ts`（逐项同意/确认、未知/重试/错误状态及生命周期）、26项`candidateConfirmation.test.ts`；接入现有CandidateReviewView/Panel及review状态门禁。支持create/link/ignore已保存决策，关联目标读取原Review revision，未知请求原键查询/手动重发，成功禁改并跳转事项行动核对。新增3项后端公共HTTP集成测试和浏览器验证脚本。组合#89的8个前置代码/测试文件，逐文件规范化字节比对与`dac2d8b`完全一致；只在main增加其路由注册并保留#91路由，未另写确认服务/迁移或改B/D执行器。修正#91三项终态测试，使用默认v23和真实HTTP回执，保留终态/零写入断言。更新既有接入说明与本人记录。
+
+3. **设计与关键决策** — 输入必须等于已保存决策且revision>0，并逐项明确同意；草稿/版本变化清同意，未勾选/取消不发确认。POST前先保留原请求，恢复存储不可用则零发送。恢复信息仅含ID、引用、动作、预期版本/hash、操作键及同意，不含原文/标题/凭据；按owner/批次隔离，当前标签页刷新可恢复，换账户清旧账户记录、离页保留待核实请求。结果未知锁对应候选，不自动重发/换键，不把回执404当失败；其他候选可继续。仅明确零写入业务拒绝解锁并要求重读。回执核对身份、版本、动作、目标和依据映射，原成功可跨后续分析变化查询但不套给新候选。POST关闭自动鉴权重放；事项确认不创建Task，沿原Review行动门禁。无需新增公共URL/DTO；完整OpenAPI分别移除#89或#91增量后精确匹配各自原基准，再有意登记组合摘要`d1b0b2c132de7c6ca05eeb0d3961c534f95c9cc9f2a850705cf3b55d2f0be0dd`，旧接口不变。
+
+4. **遇到的问题及解决** — 新工作区junction首次使用相对目标失败，改绝对路径复用相同lock的现有依赖，无新增依赖或锁文件改动。沙箱esbuild配置访问被拒，正常本机权限运行同一命令；首次类型检查发现隐式any，补显式类型，Object.hasOwn不兼容ES2020改为既有兼容写法。测试实际发现：普通网络Error的code/status均缺失时错误比较`undefined===undefined`误判零写入，修为显式已知code和status匹配并保留网络未知回归；同意变更引入后两项旧测试未重新勾选，按真实交互补同意，未放宽产品门禁。新增多候选测试的固定键桩复用同键导致记录互相清除，修正桩为不同操作键，同时生产journal增加重复键/候选写前拒绝。组合后端首跑3项失败，定位#91测试手动重复建表，改真实默认v23/确认回执；不是删断言或跳过失败。会话在目标版本读取中变化时确保不POST且释放忙状态。
+
+5. **测试与验证** — Windows、既有Python3.12.14和Node，合成账户/来源、隔离SQLite/文件根，无真实模型或真实用户数据库。最终命令：
+
+   ```powershell
+   npm.cmd --prefix mobile test
+   npm.cmd --prefix mobile run build
+   & ../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8 -m pytest server/tests/test_candidate_confirmation_integration.py server/tests/test_notice_candidate_sets_api.py server/tests/test_notice_candidate_confirmation.py server/tests/test_confirmation_migration_rehearsal.py server/tests/test_notice_candidate_storage.py server/tests/test_candidate_migration_startup.py server/tests/test_review_api.py server/tests/test_review_service.py server/tests/test_demo_seed_evidence.py -q -p no:cacheprovider --basetemp=.runtime/rf017-related-final-2 --tb=short
+   & ../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8 scripts/check-api-contract.py
+   & ../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8 scripts/smoke-startup.py
+   # 本机回环Vite5207，PLAYWRIGHT_MODULE指向现有bundled Playwright
+   node scripts/test-candidate-confirmation-browser.cjs
+   & ../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8 scripts/check-docs.py
+   & ../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8 scripts/check-paths.py
+   node scripts/check-demo.mjs
+   ```
+
+   前端最终 **54文件475项通过**（本轮确认恢复26项），生产构建/类型检查通过，532模块；保留既有Vite CJS及大chunk提示。后端最终 **138 passed、5项既有弃用警告，16.98秒**，覆盖组合公共接口/终态投影/草稿拒改/越权、真实确认/回执/Review门禁、候选/旧库升级及Demo清理。首轮43项和前端472项是阶段结果，不重复计总数。契约检查匹配组合指纹；真实TCP HTTP启动、health、注册/登录/Case往返通过。浏览器使用真实路由/组件/账号store/HTTP客户端、合成响应，320/390/1280px两轮通过：首个响应丢失→刷新恢复→回执404仍未知→原键原请求重试→成功跳转，另测ignore/link和退出，逐尺寸4次POST、1次目标Review读取、无pageerror/横向溢出；查看390px截图。它不是实际后端到浏览器端到端。路径、8份Demo和327个文档目标检查通过；未运行全量后端、真实供应商、真实旧库或Android。
+
+6. **运行证据** — 本轮Git/pytest/Vitest/构建/契约/启动回执及测试源码。忽略目录`.runtime/rf017-integration`、`.runtime/rf017-related-final-2`、`.runtime/candidate-confirmation-browser/results.json`与`unknown-390.png`等三尺寸合成截图；不提交临时数据库/截图。前置[#91](https://github.com/Hanxx1/RuleFlow/pull/91)、[#89](https://github.com/Hanxx1/RuleFlow/pull/89)，编号安排[#92](https://github.com/Hanxx1/RuleFlow/pull/92)；本轮commit/PR不适用，无APK，原始Codex会话分享/导出待保留。
+
+7. **未完成与限制** — 合入需先集成#90/#91及#89（含v23），同步#92，不把本地组合当远端已合入；本分支已取消对#91的上游跟踪以免误推。恢复信息只在当前标签页sessionStorage，关闭标签页或跨设备不保证保留；存储损坏时安全停止新确认，不静默清空未核实请求。普通新导入仍缺公开联网生成保存/持久账本预算；RF-018重复建议、批量确认/完整历史管理、课程多目标/B/D执行器均不在本阶段。代码/记录仅本地保存，提交推送待用户授权；临时Vite验证服务结束后停止。
+
+**确认恢复提交授权补记（2026-12-04）：**用户随后明确要求“提交并推送”。本次提交22个文件，包含RF-017确认/恢复页面、客户端与状态、26项前端测试、公共HTTP组合测试、浏览器脚本、组合OpenAPI摘要、接入说明和本人记录，以及组合验证必需的#89前置文件；8个前置代码/测试文件再次比对与`dac2d8b`完全一致，非重复开发。沿用上述475项前端、138项后端、构建与浏览器实际通过结果，本次仅复核diff/依赖与空白，不重复产品测试。正常提交推送`feat/RF-017-confirmation-recovery`新分支，提供PR DES，不创建PR、发送评论或合并。首次正常权限fetch因沙箱账号创建的worktree触发Git ownership检查，核实.git指向当前RuleFlow后，仅对明确工作区使用命令级safe.directory，未改全局信任配置；刷新后最新SHA以本轮Git回执为准。前述未提交状态保留为开发阶段快照，最终commit及推送以回执为准；远端CI未核验，保留原始会话证据。
