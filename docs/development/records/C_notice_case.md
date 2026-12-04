@@ -1563,3 +1563,37 @@ $env:TMP=$env:TEMP
 ```powershell
 .runtime/c-venv/Scripts/python.exe -X utf8 -m pytest server/tests/test_schedule_boundaries.py server/tests/test_schedule_drafts.py server/tests/test_schedule_splits.py server/tests/test_schedule_preferences.py server/tests/test_schedule_series_locks.py server/tests/test_client_calendar.py -q -p no:cacheprovider
 ```
+
+
+## RF-009/010｜v24 AI 操作与预算账本内部切片（2026-12-04）
+
+### 1. 任务信息
+
+C；用户明确“AI账本继续按v24及原定方案推进”。从最新 main `fcbd7ca` 建立 `feat/RF-009-ai-ledger` / `RuleFlow-RF009-ai-ledger`，复制 #89 同一正式v23前置供本地组合；新增账本已实现及隔离自测，未提交推送、未上线或开放真实调用。
+
+### 2. 技术实现
+
+原 `23-ai-ledger.sql` 精确复用为 `db_migrations/024_ai_ledger.sql`，新 `schema_upgrades/v024_ai_ledger.py` 经原运行器注册v24，结构依赖users、requires=(2,)，连续应用顺序在v23之后。`services/ai_ledger.py` 提供 claim、reserve_attempt、finish_attempt、release_unsent_claim，owner/key规范化摘要、成功指针复放、服务器lease、锁内预算与尝试状态、真实用量和未知预留。只新增内部服务，无HTTP/Provider接线或新依赖。
+
+### 3. 设计与关键决策
+
+沿用原两表/部分唯一索引，不改已发布迁移或预算单位。输入摘要含能力/schema、隐私/提示版本、输入与模型参数；不存原文或凭据。预算回调必须是受信服务端配置并在写锁内读取，缺配置拒绝；账户/全局桶同时计算，已结算按实际、未决/unknown按预留。网络由宿主在预留提交后单次发送；明确未发送才释放、失败重试需显式授权并旋转token，超时未知不自动夺权。成功状态/安全结果指针同事务写入。Demo重置不删除费用账本，避免清空既有用量。
+
+### 4. 遇到的问题及解决
+
+新工作区首次未创建.runtime父目录导致10个fixture setup errors，未执行业务断言；补目录后10项通过，追加跨owner全局预算及已计费失败重试后11项通过。迁移失败注入验证DDL/台账完整回滚，未删除断言或跳过失败。
+
+### 5. 测试与验证
+
+Python3.12.14，真实文件SQLite/独立连接、合成账户，无网络。`pytest server/tests/test_ai_ledger.py server/tests/test_candidate_migration_startup.py server/tests/test_v022_task_evidence_scope.py server/tests/test_migration_runner.py server/tests/test_notice_candidate_storage.py -q -p no:cacheprovider --basetemp=.runtime/ledger-final --tb=short`：85 passed、5项既有弃用警告，9.18秒。11项账本测试覆盖抢占、账户/全局预算、未知计量、重放/冲突、旧token拒绝、计费失败显式重试、实际超预留、写回故障、锁边界、非空v20逐行/原件摘要及v24登记失败回滚重试。未执行全量后端或真实Provider。
+
+### 6. 运行证据
+
+实际Git/pytest回执和 `server/tests/test_ai_ledger.py`；忽略临时目录 `.runtime/ledger-final`。v24与原归档SQL逐字一致；v23前置沿用#89。当前commit/PR/CI为待补充；原始会话分享/导出待用户保留，无APK。
+
+### 7. 未完成与限制
+
+这是可评审的账本内部切片，不是RF-009/010整卡完成。A的预算单位/额度/计价、B复用宿主、真实Provider usage适配、候选发布结果指针接入及人工核清unknown流程仍待既定公共协调；进程崩溃后的running/in_flight尚无恢复入口，会保留预留并阻止重复执行；没有默认额度、自动重发或人工核销接口。不改#81预览开放范围。#89合入并同步前置后再安排本切片评审/合入；本轮未获提交推送授权。
+
+
+**本次提交推送授权补记（2026-12-04）：** 用户已明确“提交并推送”。提交前再次 fetch，最新 main 仍为 `fcbd7ca`；复核工作区、实际 diff 及无冲突状态。本轮按已汇报且验证的增量提交，保留既有实现和上游公共接口；记录中“未提交/未推送”为开发阶段快照，最终结果以本次 Git 回执为准。准备实际改动、真实测试、依赖顺序和限制的 DES；仅推送任务分支，不创建或合并 PR。原始 Codex 会话分享或导出仍待用户保留。
