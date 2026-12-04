@@ -229,3 +229,18 @@ def test_v24_registration_failure_rolls_back_and_retries(old_database, monkeypat
     assert list(c.iterdump()) == before
     runner.apply_schema_upgrades(c)
     assert c.execute('SELECT MAX(version) FROM schema_migrations').fetchone()[0] == 24
+
+
+def test_v23_boundary_has_no_ai_tables_and_v24_preserves_its_ledger(old_database, monkeypatch):
+    c, _, _, _ = old_database
+    upgrades = runner._load_upgrades()
+    assert [item.version for item in upgrades] == [21, 22, 23, 24]
+    with monkeypatch.context() as previous:
+        previous.setattr(runner, '_load_upgrades', lambda: upgrades[:3])
+        runner.apply_schema_upgrades(c)
+    assert not c.execute("SELECT 1 FROM sqlite_schema WHERE name IN ('ai_operations','ai_attempts')").fetchall()
+    original = list(c.execute('SELECT * FROM schema_migrations ORDER BY version'))
+    assert [row[0] for row in original] == list(range(1, 24))
+    runner.apply_schema_upgrades(c)
+    assert list(c.execute('SELECT * FROM schema_migrations WHERE version<=23 ORDER BY version')) == original
+    assert {row[0] for row in c.execute("SELECT name FROM sqlite_schema WHERE name IN ('ai_operations','ai_attempts')")} == {'ai_operations', 'ai_attempts'}
