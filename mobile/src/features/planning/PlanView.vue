@@ -34,7 +34,7 @@ async function changeStatus(id:string,status:string){try{await cases.setTask(id,
     </div>
     <template v-if="gridSource">
       <button class="button button--secondary" type="button" @click="gridSource=null">返回日程</button>
-      <ScheduleGridView v-if="gridSource==='sample' || account.user?.id" :key="gridSource==='sample'?'sample':account.user?.id" :source="gridSource"/>
+      <ScheduleGridView v-if="gridSource==='sample' || account.user?.id" :key="gridSource==='sample'?'sample':account.user?.id" :source="gridSource" :owner-id="account.user?.id"/>
     </template>
     <template v-else>
     <AppState v-if="cases.loading&&!cases.items.length" kind="loading" title="正在生成计划视图"/>
