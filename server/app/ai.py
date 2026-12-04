@@ -8,6 +8,7 @@ import time
 import re
 import socket
 import subprocess
+import ssl
 import sys
 from urllib.parse import urlparse
 from dataclasses import dataclass
@@ -92,6 +93,21 @@ class AIInvalidOutput(RuntimeError):
     pass
 
 
+_NOTICE_TLS_CONTEXT: ssl.SSLContext | None = None
+
+
+def initialize_notice_tls() -> None:
+    """Load trusted certificates at startup, never inside a timed preview call."""
+    global _NOTICE_TLS_CONTEXT
+    if _NOTICE_TLS_CONTEXT is None:
+        try:
+            _NOTICE_TLS_CONTEXT = httpx.create_ssl_context()
+        except (OSError, ValueError):
+            # A broken CA configuration disables this optional preview only.
+            # Do not retry certificate loading in the request or break Demo.
+            return
+
+
 # DNS in asyncio's default executor cannot be interrupted, and asyncio.run()
 # waits for that executor at exit. A short resolver process is instead killed
 # and reaped on cancellation. Only host/port/options enter it, never prompts or
@@ -174,6 +190,8 @@ class OpenAICompatibleProvider:
         """
         if len(instructions) + len(content) > min(self.max_input_chars, 80_000):
             raise AIUnavailable("模型输入超过限制")
+        if _NOTICE_TLS_CONTEXT is None:
+            raise AIUnavailable("预览 TLS 未就绪，请检查证书配置并重启服务")
         timeout = min(timeout_seconds, self.timeout_seconds, 60.0)
         if not 0 < timeout <= 60:
             raise AIUnavailable("模型时限无效")
@@ -187,7 +205,8 @@ class OpenAICompatibleProvider:
             payload['thinking'] = {'type': self.thinking}
         headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
         async def read_response():
-            async with httpx.AsyncClient(timeout=timeout, transport=httpx.AsyncHTTPTransport(retries=0)) as client:
+            async with httpx.AsyncClient(timeout=timeout, transport=httpx.AsyncHTTPTransport(
+                    verify=_NOTICE_TLS_CONTEXT, retries=0)) as client:
                 # TLS/client setup is synchronous. If it exhausted the absolute
                 # budget, reject before DNS or any request can start.
                 if time.monotonic() >= deadline:

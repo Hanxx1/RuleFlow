@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictStr
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .. import auth
-from ..ai import AIAnalysis, configured_provider
+from ..ai import AIAnalysis, configured_provider, initialize_notice_tls
 from ..services.documents import document_root
 from ..services.notice_candidate_service import preview_notice_candidates
 from ..services.notice_candidate_validation import CandidateValidationError
@@ -43,6 +43,11 @@ class PreviewRoute(APIRoute):
 
 
 router = APIRouter(route_class=PreviewRoute)
+
+
+@router.on_event('startup')
+def prepare_notice_tls():
+    initialize_notice_tls()
 
 
 class CandidatePreviewInput(BaseModel):

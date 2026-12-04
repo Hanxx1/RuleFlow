@@ -1629,3 +1629,17 @@ $env:TMP=$env:TEMP
 
 
 **推送后CI增量修复（2026-12-04）：** 第一轮提交 `d3e0df5` 已推送到原#81；最新CI run `47317342609` 的慢DNS及冷启动用例通过，但两项慢响应头/正文用例失败，2 failed/837 passed/6 skipped。日志明确显示 mock peer 未被调用（calls=[]）：旧测试仅替换AsyncClient，生产代码调用其构造前仍先求值并创建真实TLS transport，新增发送前截止检查按预期拒绝，测试未进入要测的响应阶段。将测试注入改为替换 AsyncHTTPTransport 工厂，继续使用真实 AsyncClient 和 MockTransport，让慢头/慢体测试不构造被丢弃的真实TLS上下文；保留80ms、0.6秒返回、一次请求和响应关闭全部断言，不删测试或放宽阈值。合成transport/generation/http/ai/analysis_retry五文件128 passed、5项既有警告，8.91秒（`.runtime/submit-ci-transport`）。本次仅测试及本人记录，生产代码、OpenAPI及其他已通过实现不再变化；沿用用户“提交并推送”的本轮授权追加提交到原分支，远端最终结果继续核对。
+
+
+#### 2026-12-04 续：#81 按评论简化剩余TLS初始化修复
+
+1. **任务信息** — C；用户明确收缩#81，仅处理TLS/客户端初始化突破截止时间，并要求评估评论简化方案；OCR正常日期误拦降为非阻塞。已读取评论 `7411830969`：建议优先预初始化/复用安全TLS，不扩展Provider。原分支 `feat/RF-014-live-preview`，远端head `05f2235`、main `02d9c88`；本轮最小本地增量，未提交推送或合并。
+2. **技术实现** — `ai.py` 新增一次性 `initialize_notice_tls`，HTTPX安全默认上下文保存在进程内；未就绪时调用明确不可用，预览AsyncHTTPTransport显式复用上下文。预览路由增加启动初始化钩子。新增transport两项及HTTP一项TLS回归，更新 `RF014_LIVE_PREVIEW.md` 及本记录；未改OCR生成服务、前端、配置、DDL或契约，未增依赖。
+3. **设计与关键决策** — 评论方案合理，直接消除计时请求里的证书加载，而非再包一层线程/进程或把计时起点后移。复用SSLContext而非跨asyncio.run复用AsyncClient/连接池；保留CERT_REQUIRED、check_hostname及HTTPX环境证书语义，证书变化重启。初始化失败不使Demo启动失败，预览安全503且不在请求中补做初始化。保留已通过DNS/响应取消实现；不声称能硬中断任意人为阻塞的同步代码。
+4. **遇到的问题及解决** — 原实现只能在同步初始化完成后检查deadline，无法阻止其本身占用过长。启动时预热和请求复用使这段证书I/O移出请求调用。无新增测试失败，未放宽既有deadline、删除断言或跳过测试。
+5. **测试与验证** — 既有Windows/Python3.12.14、隔离认证/SQLite与合成HTTP。首轮transport/http59 passed；新增未就绪HTTP503/health/零写入后，`pytest server/tests/test_notice_candidate_transport.py server/tests/test_notice_candidate_http.py -q -p no:cacheprovider --basetemp=.runtime/tls-preinit-final --tb=short`：60 passed、6项生命周期/测试兼容弃用警告，7.27秒。新增延迟0.3秒证书加载在启动阶段完成，两次0.15秒请求复用同一安全上下文且不再加载证书；失败初始化后两次调用均不创建客户端、不重试初始化；HTTP503/no-store/DB不变及health200通过。OpenAPI仍 `4aea7388e51efcaff728e5f5b2925d160508f5d9bdc7ea80469e35972974cc00`。真实HTTP启动冒烟、文档/路径/diff检查按本轮实际工具回执；未重做全量评审、全量后端、前端、真实模型或Android。
+6. **运行证据** — #81评论及本轮测试/源码/脚本回执；忽略目录 `.runtime/tls-preinit-final`。HTTPX官方SSL文档支持传入预建SSLContext，安装版本源码核实该路径不再load CA。无本轮commit/远端CI/APK；原始Codex会话分享/导出待用户保留。
+7. **未完成与限制** — OCR正常日期组合误拦登记为已知非阻塞，保留保守隐私检测/人工核对提示，后续正式生成接入结合实际通知验证；本轮未新增OCR样本或效果验证。预览仍默认生产关闭且不持久化，不扩展为正式生成/通用隐私系统。CA配置变更需重启；未就绪的独立内部调用必须先初始化。本次最小增量保留本地待确认，不能称远端#81已更新或已合入。
+
+
+**TLS最小修复提交授权补记（2026-12-04）：** 用户明确“提交并推送”。当前#81本地/远端head同为 `05f2235`，无分歧，已复核6个文件的实际diff及既有60项定向测试/启动/契约/文档结果。本次先提交已确认的TLS预初始化增量与OCR非阻塞说明。fetch发现main已推进至 `b83782e`（#89/#91/#93已合入），同名notice_candidates.py现为正式确认路由；后续同步须保留主线文件及所有公开接口，以独立预览模块命名消除冲突，不能选一侧覆盖。按用户授权推送原#81分支并提供DES，不代合并PR。原先“未提交”保留开发阶段快照，实际状态以Git回执为准。

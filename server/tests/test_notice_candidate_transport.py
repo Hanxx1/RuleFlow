@@ -147,6 +147,64 @@ def test_cold_transport_setup_consumes_deadline_before_dns(monkeypatch):
     assert started_dns == []
 
 
+def test_slow_certificate_loading_is_preinitialized_and_reused(monkeypatch):
+    import ssl
+    import time
+    from app.api.notice_candidates import prepare_notice_tls
+
+    monkeypatch.setattr(ai, '_NOTICE_TLS_CONTEXT', None)
+    real_create = ssl.create_default_context
+    loads, contexts, calls = [], [], []
+    def slow_certificates(*args, **kwargs):
+        loads.append(True)
+        time.sleep(0.3)  # Longer than either preview's whole request budget.
+        return real_create(*args, **kwargs)
+    monkeypatch.setattr(ssl, 'create_default_context', slow_certificates)
+    prepare_notice_tls()
+    context = ai._NOTICE_TLS_CONTEXT
+    assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
+    prepare_notice_tls()
+    assert loads == [True]
+
+    real_transport = httpx.AsyncHTTPTransport
+    def capture_context(**kwargs):
+        contexts.append(kwargs['verify'])
+        return real_transport(**kwargs)
+    async def peer(self, request):
+        calls.append(request)
+        return response()
+    monkeypatch.setattr(httpx, 'AsyncHTTPTransport', capture_context)
+    monkeypatch.setattr(real_transport, 'handle_async_request', peer)
+    # Use fresh clients/providers, as the route does. No shared event loop or
+    # connection pool is introduced; the certificate context alone is reused.
+    for _ in range(2):
+        provider = ai.OpenAICompatibleProvider('https://model.example/v1', '', 'test')
+        started = time.monotonic()
+        assert provider.complete_notice_json('system', 'input', timeout_seconds=0.15) == '{}'
+        assert time.monotonic() - started < 0.6
+    assert contexts == [context, context] and loads == [True]
+    assert len(calls) == 2
+
+
+def test_failed_tls_preinitialization_never_retries_inside_a_request(monkeypatch):
+    import ssl
+    from app.api.notice_candidates import prepare_notice_tls
+
+    monkeypatch.setattr(ai, '_NOTICE_TLS_CONTEXT', None)
+    loads = []
+    def fail(*args, **kwargs):
+        loads.append(True)
+        raise OSError('private certificate path')
+    monkeypatch.setattr(ssl, 'create_default_context', fail)
+    monkeypatch.setattr(httpx, 'AsyncClient', lambda **kwargs: pytest.fail('TLS not ready: no client'))
+    prepare_notice_tls()  # Startup stays usable for Demo/other features.
+    for _ in range(2):
+        provider = ai.OpenAICompatibleProvider('https://model.example/v1', '', 'test')
+        with pytest.raises(ai.AIUnavailable, match='TLS 未就绪'):
+            provider.complete_notice_json('system', 'input', timeout_seconds=0.15)
+    assert loads == [True] and ai._NOTICE_TLS_CONTEXT is None
+
+
 @pytest.mark.parametrize('choices', [[[]], [None], [1], ['private-output']])
 def test_malformed_choice_is_invalid_output(monkeypatch, choices):
     provider, calls = transport(monkeypatch, lambda request: httpx.Response(

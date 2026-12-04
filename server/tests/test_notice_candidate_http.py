@@ -182,6 +182,22 @@ def test_malformed_transport_output_uses_documented_502(notice, monkeypatch, raw
     assert list(auth.conn().iterdump()) == before and len(calls) == 1
 
 
+def test_tls_not_ready_is_safe_503_without_affecting_health(notice, monkeypatch):
+    from app import ai
+
+    monkeypatch.setattr(ai, '_NOTICE_TLS_CONTEXT', None)
+    monkeypatch.setattr(api, 'configured_provider',
+        lambda: ai.OpenAICompatibleProvider('https://model.example/v1', '', 'test'))
+    monkeypatch.setattr(ai.httpx, 'AsyncClient', lambda **kwargs: pytest.fail('must not initialize a client'))
+    before = list(auth.conn().iterdump())
+    response = post(notice)
+    assert response.status_code == 503
+    assert response.json()['detail']['code'] == 'CANDIDATE_ANALYSIS_UNAVAILABLE'
+    assert response.headers['cache-control'] == 'no-store'
+    assert list(auth.conn().iterdump()) == before
+    assert client.get('/health').status_code == 200
+
+
 def test_openapi_describes_actual_success_and_error_envelopes(notice):
     from app.main import app
 
