@@ -39,6 +39,14 @@ CM-003 删除影响只读预览：课程详情“总览”中可展开“预览�
 
 正式接入待 B 的认证 HTTP 客户端、课程登记、列表／范围检索 URL 和版本反馈获评审后提供；由 A 协调相应迁移和合入顺序，再给主应用装配客户端。不借用全库知识检索接口冒充按课程授权检索，不复制 B 的执行器。
 
+### CM-004 关联操作接入（2026-12-01）
+
+`CourseMaterialsPanel.vue` 组合上述读取组件，通过操作插槽加入关联、解绑及二次确认；列表、检索、失败重试和失效提示仍由 C 的读取组件负责。`CoursePreview` 保留 `materialReader` 只读注入，并新增可选 `materialClient: CourseMaterialClient`；完整客户端同时提供 list/search/available/link/unlink，优先于只读 reader，避免读写使用不同来源。成功写入刷新同一个读取组件，清除旧检索结果。身份、课程、Workspace revision、服务及有效性变化同步清除操作选择，迟到写入响应不得刷新新账户页面。
+
+主应用未注入正式客户端时仍显示未查询，不启用关联操作。独立课程样例使用单独的合成身份和内存客户端，样例数据不进入账户存储。正式 HTTP、v25/v26 迁移、幂等操作键及原件删除保护仍待联合接入。
+
+新增浏览器验证：`node scripts/test-course-material-management-browser.cjs`（同上 Vite/Playwright 配置）。覆盖关联后查询、取消/确认解绑、保留其他课程与原件、只读兼容及退出清理，检查 320/390/1280px；截图来自注入合成客户端。
+
 ## CM-007 混合建议核对样例
 
 使用同一 Vite 服务打开 `/mixed-import-preview.html`，或 `/mixed-import-preview.html?course=sample-linear` 查看课程入口上下文。两个入口复用 `MixedImportPreview.vue` 与同一纯逻辑；课程上下文不会重写其他建议的归属。该独立开发页尚未接主应用路由、统一导入页或课程详情，默认主应用生产构建不输出此 HTML。
