@@ -108,6 +108,21 @@ Python 复用 `../RuleFlow/.runtime/c-venv/Scripts/python.exe`，合成账户/�
 
 **正式注册提交授权补记（2026-12-04）：**用户明确要求“提交并推送”。提交前成功刷新远端，main仍为`d2ba5ec`，当前任务本地/远端均为`7a48eba`、无分歧。复核本轮5个文件的实际diff：正式v23注册模块、两份测试、RF-016接入说明及本人记录。业务与测试源码保持上述171项定向回归通过版本；本轮不重复产品测试。文档链接315项目标、路径及空白检查已通过。正常提交并推送现有`feat/RF-016-candidate-confirmation`使增量进入#89，不创建或合并PR；最终提交和推送结果以Git回执为准。上文未提交状态保留为开发阶段快照，另提供增量DES；远端CI与正式上线尚未核验，保留原始会话证据。
 
+
+#### 2026-12-04 增量修复：#89 操作键与回执路径兼容
+
+1. **任务信息** — C；按用户转达及 #89 对 `dac2d8b` 的独立评审要求修复。复用干净的 `feat/RF-016-candidate-confirmation`；fetch 后 origin/main 为 `fcbd7ca`，本次是原 PR 修复，不混入最新 main 的其他模块。增量本地完成、未提交推送，未代 B/D 审核或留言，未合并。
+2. **技术实现** — 确认服务的 `ConfirmationRequest.operation_key`、内部 `read_confirmation` 和 GET 路径参数统一限制为 `^[A-Za-z0-9_-]{1,200}$`；请求与查询 OpenAPI 均声明格式和长度。新增18项测试覆盖合法边界/UUID回放、非法键写前拒绝及全库零写入、内部查询不打开连接、HTTP查询和OpenAPI一致性。更新API/服务头的部署说明为正式v23，更新接入说明和契约摘要；未改迁移文件、确认事务或Task/Evidence业务。
+3. **设计与关键决策** — 不裁剪、转换或换键，保持原键同请求回放。同步 #93 工作区的同一后端修复及前端UUID生成前置验证、POST/GET/恢复记录校验；遇非法旧恢复记录保留内容并停止新确认，不静默生成新键。格式缩窄采用独立评审给出的方案。核对OpenAPI仅移除新增pattern及查询长度约束后，指纹精确还原本分支原基准 `307ab383…`，再登记新摘要 `088a217a…`，不是为通过检查盲目重写。
+4. **遇到的问题及解决** — 沙箱pytest无输出，主动中止，正常本机权限重跑。新增非法键测试首次13项失败，差异来自测试在数据库快照之后创建认证会话；把认证准备放到快照之前，保留全库零写入断言后通过。公开API限流，读取Git凭据方案被自动审批拒绝，未执行；改读公开PR网页取得评审。未读取或输出凭据。
+5. **测试与验证** — 复用既有Python环境，合成账户、隔离SQLite/原件目录。`& ../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8 -m pytest server/tests/test_notice_candidate_confirmation.py -q -p no:cacheprovider --basetemp=.runtime/key-regression-final --tb=short`：**50 passed，5项既有弃用警告，7.30秒**；`scripts/check-api-contract.py`、`git diff --check`及文档检查（326个目标）通过。#93组合接口另3项、前端74项及类型检查通过，详见该分支本人记录。本轮不重复全量测试、迁移演练、浏览器或Android验收。
+6. **运行证据** — 实际命令回执、测试源码、忽略目录`.runtime/key-regression-final`；[#89](https://github.com/Hanxx1/RuleFlow/pull/89)评审及B边界留言。本轮增量commit/推送待补充，无APK；原始Codex会话分享或导出待用户保留。
+7. **未完成与限制** — 最终检查中发现本工作区出现非本轮的27份已暂存课程资料/课表/文档改动，保持原样；本轮6份修复文件仍未暂存，未将其他改动纳入。本次本地diff尚未提交推送或发布PR评论，需后续授权；PR正文仍有旧v24措辞，建议更新为“正式v23已注册，操作键兼容修复待增量复审”。B已公开留言无新增边界阻塞，D结论以其实际留言为准，不代签。非法旧键不会自动迁移；无真实线上旧回执兼容验收。
+
+
+**2026-12-04 统一收口补记：** 用户确认其他会话暂停，由当前会话统一处理。前述27份暂存上游文件经核实为本会话将最新 main `fcbd7ca` 以 `--no-commit` 同步带入，保留为上游合并内容，并非本轮自行实现其他模块；原工作区无关未提交计划改动保持。当前操作键/迁移两文件58项通过（`.runtime/review-closeout-89`），包含默认v23、非空旧库、回滚及安全键往返；#91与#93已复制同一操作键修复并分别核对组合OpenAPI。服务及API头和载荷模块说明区分正式v23与归档v024；不改原SQL/版本常量/迁移摘要。最新main既有OpenAPI字段逐项保留，#89仅增加2路径/1模型，当前摘要 `088a217a…`。本轮增量、文档及main同步仍未提交/推送；远端PR正文未自动修改，旧措辞待提交时按实际更新。上述此前另一会话的运行/审批叙述保留为该会话历史，不代表本会话也发生相同阻塞。
+
+
 ## RF-050｜内部知识索引版本真实性核验（2026-12-01）
 
 ### 1. 任务信息
@@ -1671,3 +1686,6 @@ $env:TMP=$env:TEMP
 ```powershell
 .runtime/c-venv/Scripts/python.exe -X utf8 -m pytest server/tests/test_schedule_boundaries.py server/tests/test_schedule_drafts.py server/tests/test_schedule_splits.py server/tests/test_schedule_preferences.py server/tests/test_schedule_series_locks.py server/tests/test_client_calendar.py -q -p no:cacheprovider
 ```
+
+
+**本次提交推送授权补记（2026-12-04）：** 用户已明确“提交并推送”。提交前再次 fetch，最新 main 仍为 `fcbd7ca`；复核工作区、实际 diff 及无冲突状态。本轮按已汇报且验证的增量提交，保留既有实现和上游公共接口；记录中“未提交/未推送”为开发阶段快照，最终结果以本次 Git 回执为准。准备实际改动、真实测试、依赖顺序和限制的 DES；仅推送任务分支，不创建或合并 PR。原始 Codex 会话分享或导出仍待用户保留。

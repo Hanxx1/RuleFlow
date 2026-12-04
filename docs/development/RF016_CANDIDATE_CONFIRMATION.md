@@ -6,6 +6,7 @@
 
 - `POST /api/v1/notice-candidate-sets/{set_id}/candidates/{candidate_id}/confirm`：一个已保存核对决策的候选，执行 create_case、link_case 或 ignore。
 - `GET /api/v1/notice-candidate-confirmations/{operation_key}`：认证账户查询成功回执，其他账户或不存在的键返回 404。
+- 操作键写入和查询统一使用 `^[A-Za-z0-9_-]{1,200}$`（1～200位 ASCII 字母、数字、下划线或连字符），不裁剪、替换或重新生成调用方原键。非法 POST 在事务前拒绝；非法查询段返回 422，无法匹配路由的空/斜杠/点路径返回 404。请求及查询 OpenAPI 同步声明长度与格式。
 - 保留 data/request_id 封装，成功及认证/参数失败均 no-store。请求字段沿用[既定契约](shared-migration-review/README.md#3-rf-016-最小确认契约)。结果未知时保留原操作键及请求，查询或同键重试。
 
 BEGIN IMMEDIATE 内先查成功回执，同键同规范化请求复放，后续来源或 Review 变化不影响复放；同键异摘要冲突。首次执行重核 owner、最新集合、批次/决策/快照版本、原件字节及真实文档行。写入 Case/Evidence/Review/历史、回执、映射同一事务；任何失败回滚。ignore 只写回执，不创建正式资源。映射不产生 Task，行动仍由旧 Review 确认。
@@ -18,7 +19,7 @@ link_case 仅接受 draft/review/in_progress 的同 owner Case，锁内检查目
 
 ## v23 正式注册（2026-12-04）
 
-新增 `server/app/schema_upgrades/v023_confirmation_mapping.py`，由正式自动发现加载 `Migration(requires=(21,22), statements=STATEMENTS)`。沿用 A 在 [#92](https://github.com/Hanxx1/RuleFlow/pull/92) 确定的 v23 候选确认、v24 AI账本顺序；文档 PR 尚未合入，本任务没有代替公共评审或合并。默认 bootstrap 现在经共享运行器安装三张确认表、索引及终态触发器，并在同一事务登记实际 v23 checksum。v21/v22 的源码与已发布摘要保持。
+新增 `server/app/schema_upgrades/v023_confirmation_mapping.py`，由正式自动发现加载 `Migration(requires=(21,22), statements=STATEMENTS)`。沿用 A 在 [#92](https://github.com/Hanxx1/RuleFlow/pull/92) 确定的 v23 候选确认、v24 AI账本顺序；文档 PR #92 已合入最新 main `fcbd7ca`；本轮复用既有 v23 注册，不重做迁移。默认 bootstrap 现在经共享运行器安装三张确认表、索引及终态触发器，并在同一事务登记实际 v23 checksum。v21/v22 的源码与已发布摘要保持。
 
 `server/app/db_migrations/024_confirmation_mapping.sql` 及 `v024_confirmation_mapping.py` 保留原评审载荷身份和内容；这里的 024 是归档编号，不是正式发现版本。运行器仅从 `schema_upgrades/v023_confirmation_mapping.py` 注册 v23，不安装 AI账本或占用正式 v24。新库内存/文件启动和非空 v20/v22 升级使用同一生产路径；调用方不得再次手动执行归档载荷。迁移失败由运行器回滚 DDL/台账，可排除故障后重试；已应用名称或摘要不符时拒绝启动，不自动重写。
 

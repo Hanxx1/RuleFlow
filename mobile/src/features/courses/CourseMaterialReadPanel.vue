@@ -3,6 +3,7 @@ import {courseMaterialLabels, useCourseMaterialReadState, type CourseMaterialRea
 const props = defineProps<{ownerId: string; courseId: string; revision: number;
   enabled: boolean; unavailable: boolean; reader?: CourseMaterialReader}>();
 const {items, hits, query, error, phase, searching, searched, available, notice, refresh, search} = useCourseMaterialReadState(props);
+defineExpose({items, phase, available, refresh});
 </script>
 
 <template>
@@ -15,7 +16,8 @@ const {items, hits, query, error, phase, searching, searched, available, notice,
       <p v-if="error" role="alert">{{error}}</p>
       <template v-if="phase==='ready'">
         <p v-if="!items.length" role="status">本次查询未返回已关联资料。</p>
-        <ul v-else><li v-for="item in items" :key="item.documentId"><strong>{{item.title||'未命名资料'}}</strong><p>{{courseMaterialLabels[item.status]}}</p></li></ul>
+        <ul v-else><li v-for="item in items" :key="item.documentId"><strong>{{item.title||'未命名资料'}}</strong><p>{{courseMaterialLabels[item.status]}}</p><slot name="item-actions" :item="item" /></li></ul>
+        <slot name="actions" />
         <form @submit.prevent="search">
           <label>在本课程资料中检索<input v-model="query" type="search" maxlength="200" :disabled="!items.some(item=>item.status==='valid')"></label>
           <button class="button button--secondary" type="submit" :disabled="searching||!query.trim()||!items.some(item=>item.status==='valid')">检索</button>
