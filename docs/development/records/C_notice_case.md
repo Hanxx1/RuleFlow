@@ -56,6 +56,30 @@ Python 复用 `../RuleFlow/.runtime/c-venv/Scripts/python.exe`，合成账户/�
 
 **补测提交授权补记：**用户随后明确要求处理尚未提交推送的增量。本次再次 fetch 后 main 仍为 `d2ba5ec`，任务远端仍为 `c57198f`，与本地无分歧。提交范围仅上述两项集成测试、接入说明和本人记录，共三个文件；测试代码与90项通过版本一致，不重复执行产品测试，提交前复核实际diff及空白。已有PR为[#89](https://github.com/Hanxx1/RuleFlow/pull/89)（用户截图确认），推送原分支使增量进入同一PR，不创建新PR或合并。前述未提交状态保留为补测阶段快照；最终提交及推送以Git回执为准，提供增量DES，保留原始会话证据。
 
+### 正式迁移前的升级验收准备（2026-12-04）
+
+1. **任务信息** — C；用户明确要求开始下一开发任务，按已说明顺序先准备 RF-016 升级验收。成功 fetch 后 main 仍为 `d2ba5ec`，#92 的 `7c959f0` 尚不在 main；#89 本地/远端均为 `5956f26`，工作区原本干净。复用 `RuleFlow-RF016-confirmation` / `feat/RF-016-candidate-confirmation`。状态：测试准备及隔离演练完成，尚未正式注册 v23；未提交、推送或合并。
+
+2. **技术实现** — 新增 `server/tests/test_confirmation_migration_rehearsal.py`，更新 RF-016 接入说明和本主记录。8项用例在 pytest 临时发现目录构造拟议 v23、精确复用既定 v24 `STATEMENTS`、声明 `requires=(21,22)`，调用真实自动发现/checksum/bootstrap/runner，并在退出清理临时模块与缓存。生产发现目录、载荷、bootstrap、服务、API、OpenAPI及其他成员文件均未修改；没有新增生产迁移、依赖或真实数据库写入。
+
+3. **设计与关键决策** — #92 尚未合入，不能把测试准备变成正式占号；使用临时模块演练真实运行器，不手工伪造迁移台账。新库走实际默认初始化入口，旧库复用已有 v22 合成旧库 fixture 的历史 v20 初始化及带关联记录/原件，不通过删新表倒造旧库。已有 v22 候选通过 SQLite backup 创建独立升级副本；确认、原键恢复及行动确认走真实认证 HTTP，证明事项确认不提前创建 Task。正式注册后须切换到生产发现模块再跑相同断言，本次演练不能替代该验收。
+
+4. **遇到的问题及解决** — 首次在任务 workdir 内仍使用 `git -C RuleFlow` 相对路径，Git查询失败；改为当前仓库命令后成功核实状态。首次两个猜测的确认测试文件名不存在，按实际文件清单定位复用 `test_notice_candidate_confirmation.py`。新增测试首次8项通过，无需修改产品代码；DDL冲突、台账拒绝及摘要篡改是主动注入场景，不是发现的业务故障。
+
+5. **测试与验证** — Windows、既有 Python3.12.14 venv；TEMP/TMP 指向工作区 `.runtime`，合成账户/文件、临时 SQLite及临时模块，无真实模型或私人数据。首次新文件 **8 passed、5 warnings，1.88秒**。补升级后原 Review 行动确认及 Task 重启保全后最终执行：
+
+   ```powershell
+   & ../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8 -m pytest --rootdir=. --basetemp=.runtime/rf016-upgrade-rehearsal-final server/tests/test_confirmation_migration_rehearsal.py server/tests/test_notice_candidate_confirmation.py server/tests/test_candidate_migration_startup.py server/tests/test_migration_runner.py server/tests/test_v022_task_evidence_scope.py server/tests/test_notice_candidate_storage.py server/tests/test_review_api.py server/tests/test_review_service.py server/tests/test_notice_handoff_baseline.py -q -p no:cacheprovider --tb=short
+   ```
+
+   **134 passed、5项既有弃用警告，14.02秒，退出0**。覆盖新库/非空v20/已存候选v22、完整DDL与台账回滚/重试、改名/摘要拒绝、重复启动、旧行/ID/原件SHA-256、升级后真实确认/回执/Review链；既有缺迁移503及其他迁移测试仍通过，临时注册没有代替正式安装。`scripts/check-api-contract.py` 匹配原指纹 `307ab383e106988da281da7fedbcd088b965e69596a20017f8fa3b243dbc901e`，跟踪文件及新增文件的空白检查、315个本地文档目标及路径检查通过。未运行全量后端、前端、真实用户旧库、生产升级或Android，无APK。
+
+6. **运行证据** — 新测试源码、更新的接入说明及本轮 fetch/pytest/契约检查回执；实际隔离目录 `.runtime/rf016-upgrade-rehearsal-first`、`.runtime/rf016-upgrade-rehearsal-final`，不提交临时数据。[#89](https://github.com/Hanxx1/RuleFlow/pull/89) 与 [#92](https://github.com/Hanxx1/RuleFlow/pull/92) 提供代码/方案入口，不代表本轮增量已推送。原始 Codex 会话分享或导出待用户保留。
+
+7. **未完成与限制** — 尚需 #92 团队确认合入后同步 main、正式注册 v23 并以生产发现路径重跑升级验收；本轮仅完成可独立验收的测试准备。当前测试明确约束正式目录只有v21/v22，注册时需调整为使用正式模块，不得简单跳过。本轮没有改动迁移原编号、启用AI账本/联网生成或RF-017正式按钮，不代替真实用户旧库、前端和设备验收；其他编号/范围/分工保持原约定。改动保留本地，提交推送待用户授权。
+
+**提交授权补记（2026-12-04）：**用户明确要求“提交并推送”。提交前成功 fetch，原分支本地/远端均为 `5956f26`，main 仍为 `d2ba5ec`。复核实际 diff，本次仅提交新增升级演练测试、RF-016 接入说明及本人记录，共3个文件；测试源码与134项相关回归通过时一致，未重复产品测试。暂存区空白检查后正常推送现有 `feat/RF-016-candidate-confirmation`，使增量进入 #89；不创建新PR、不代发评论或合并。前述未提交状态保留为阶段快照，最终提交与推送以本轮Git回执为准；远端CI尚未核实。另提供本增量DES，正式v23注册及#92依赖保持上节边界。
+
 ## RF-050｜内部知识索引版本真实性核验（2026-12-01）
 
 ### 1. 任务信息
