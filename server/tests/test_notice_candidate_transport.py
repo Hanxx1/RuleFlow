@@ -8,13 +8,11 @@ from app import ai
 
 
 def transport(monkeypatch, handler):
-    real_client = httpx.AsyncClient
     calls = []
     def peer(request):
         calls.append(request)
         return handler(request)
-    monkeypatch.setattr(ai.httpx, 'AsyncClient', lambda **kwargs: real_client(
-        timeout=kwargs['timeout'], transport=httpx.MockTransport(peer)))
+    monkeypatch.setattr(ai.httpx, 'AsyncHTTPTransport', lambda **kwargs: httpx.MockTransport(peer))
     return ai.OpenAICompatibleProvider('https://model.example/v1', 'private-key', 'test-model'), calls
 
 
@@ -76,9 +74,10 @@ def test_absolute_deadline_cancels_slow_peer(monkeypatch, phase):
         if phase == 'headers':
             await asyncio.sleep(1)
         return httpx.Response(200, stream=Trickle())
-    real_client = httpx.AsyncClient
-    monkeypatch.setattr(ai.httpx, 'AsyncClient', lambda **kwargs: real_client(
-        timeout=kwargs['timeout'], transport=httpx.MockTransport(peer)))
+    # Replace the transport factory itself. Replacing only AsyncClient still
+    # constructs a real, unused TLS transport before entering that test double,
+    # which can consume the 80ms budget before the mock peer is reached on CI.
+    monkeypatch.setattr(ai.httpx, 'AsyncHTTPTransport', lambda **kwargs: httpx.MockTransport(peer))
     provider = ai.OpenAICompatibleProvider('https://model.example/v1', '', 'test')
     started = time.monotonic()
     with pytest.raises(TimeoutError):
