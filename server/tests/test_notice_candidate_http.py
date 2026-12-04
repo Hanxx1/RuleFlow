@@ -4,7 +4,7 @@ import json
 import pytest
 
 from app import auth
-from app.api import notice_candidates as api
+from app.api import notice_candidate_previews as api
 from app.ai import AIInvalidOutput, AIUnavailable, DisabledProvider
 from app.services.notice_candidate_generation import GenerationRequest
 from app.services.notice_candidate_validation import CandidateValidationError

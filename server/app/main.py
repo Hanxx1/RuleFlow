@@ -38,7 +38,9 @@ from .bootstrap import database
 from .api.common import stamp, data, owned, schedule_item_json
 from .api.form_context import router as form_context_router
 from .api.form_assistant import router as form_assistant_router
+from .api.notice_candidate_sets import router as notice_candidate_sets_router
 from .api.notice_candidates import router as notice_candidates_router
+from .api.notice_candidate_previews import router as notice_candidate_previews_router
 from .schemas import (CaseIn, CasePatch, FactIn, TaskIn, PatchTask, TextImport, UrlImport, ImportBatchIn, EdgeIn, MaterialIn, SyncChange, SyncPush, ProfileIn, AccountSettingsPatch, ScheduleItemIn, ScheduleItemPatch, SchedulePreferencesIn, CalendarBlockIn, SchedulePreviewIn, DraftCommitIn, AttachmentImportIn, TaskPlanningIn, ScheduleSeriesIn, ScheduleLockIn, ProfileInterestsIn, VaultPatch, ReviewConfirmation, KnowledgeTextIn, KnowledgeSearchIn, KnowledgeConsent, RedactIn)
 from .services.fact_history import normalize_validity,record_fact,expired
 from .services.interests import bind_interest,soft_relevance
@@ -53,7 +55,9 @@ app.add_middleware(CORSMiddleware,allow_origins=origins,allow_credentials=False,
 app.include_router(auth_router,prefix='/api/v1/auth')
 app.include_router(form_context_router)
 app.include_router(form_assistant_router)
+app.include_router(notice_candidate_sets_router)
 app.include_router(notice_candidates_router)
+app.include_router(notice_candidate_previews_router)
 
 
 def load(name):return json.loads((DEMO/name).read_text(encoding='utf-8'))

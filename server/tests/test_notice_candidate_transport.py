@@ -150,7 +150,7 @@ def test_cold_transport_setup_consumes_deadline_before_dns(monkeypatch):
 def test_slow_certificate_loading_is_preinitialized_and_reused(monkeypatch):
     import ssl
     import time
-    from app.api.notice_candidates import prepare_notice_tls
+    from app.api.notice_candidate_previews import prepare_notice_tls
 
     monkeypatch.setattr(ai, '_NOTICE_TLS_CONTEXT', None)
     real_create = ssl.create_default_context
@@ -188,7 +188,7 @@ def test_slow_certificate_loading_is_preinitialized_and_reused(monkeypatch):
 
 def test_failed_tls_preinitialization_never_retries_inside_a_request(monkeypatch):
     import ssl
-    from app.api.notice_candidates import prepare_notice_tls
+    from app.api.notice_candidate_previews import prepare_notice_tls
 
     monkeypatch.setattr(ai, '_NOTICE_TLS_CONTEXT', None)
     loads = []

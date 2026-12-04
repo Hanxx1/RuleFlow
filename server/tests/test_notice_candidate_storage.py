@@ -13,6 +13,7 @@ from app.db_migrations import v021_candidate_storage as migration
 from app.services.documents import content_path
 from app.services.notice_candidate_storage import (
     _candidate, generate_and_store_notice_candidates, read_candidate_set, save_candidate_decision,
+    read_latest_candidate_set,
 )
 from app.services.notice_candidate_validation import CandidateValidationError
 from app.services.notice_source_snapshot import SourceSnapshotError
@@ -537,3 +538,157 @@ def test_reference_conversion_covers_nested_rules_semantics_and_dates_without_ch
         assert result['content_refs'] == item['content_refs']
     assert result['title'] == alias and result['review_reasons'] == [alias]
     assert item == before
+
+
+def latest(stored_setup, **patch):
+    kwargs, _, _ = stored_setup
+    return read_latest_candidate_set(kwargs['open_connection'], **(dict(
+        owner_id=kwargs['owner_id'], batch_id=kwargs['batch_id'],
+        original_root=kwargs['original_root']) | patch))
+
+
+def test_latest_distinguishes_empty_batch_without_model_or_writes(stored_setup):
+    _, connection, rest = stored_setup
+    before = list(connection.iterdump())
+    assert latest(stored_setup) is None
+    assert rest[2].requests == []
+    assert list(connection.iterdump()) == before
+
+
+@pytest.mark.parametrize('patch', [{'owner_id': 'foreign-owner'}, {'batch_id': 'missing'}])
+@pytest.mark.parametrize('has_saved_set', [False, True])
+def test_latest_batch_authorization_before_disclosing_results(stored_setup, patch, has_saved_set):
+    if has_saved_set:
+        publish(stored_setup)
+    _, connection, _ = stored_setup
+    before = list(connection.iterdump())
+    with pytest.raises(SourceSnapshotError, match='^BATCH_NOT_FOUND$'):
+        latest(stored_setup, **patch)
+    assert list(connection.iterdump()) == before
+
+
+def test_latest_recovers_saved_decisions_and_newest_version(stored_setup):
+    first = publish(stored_setup)
+    decide(stored_setup, first)
+    assert latest(stored_setup) == restore(stored_setup, first)
+    second = publish(stored_setup)
+    _, connection, rest = stored_setup
+    calls = len(rest[2].requests)
+    before = list(connection.iterdump())
+    assert latest(stored_setup) == second
+    assert latest(stored_setup)['candidates'][0]['decision'] is None
+    assert len(rest[2].requests) == calls
+    assert list(connection.iterdump()) == before
+
+
+def test_latest_does_not_hide_stale_set_or_fall_back(stored_setup):
+    publish(stored_setup)
+    newest = publish(stored_setup)
+    kwargs, connection, _ = stored_setup
+    connection.execute('UPDATE import_batches SET revision=revision+1 WHERE id=?', (kwargs['batch_id'],))
+    connection.commit()
+    result = latest(stored_setup)
+    assert result['id'] == newest['id']
+    assert result['review_required']
+    assert 'CANDIDATE_SOURCE_STALE' in result['review_reasons']
+
+
+def test_latest_preserves_outer_transaction(stored_setup):
+    saved = publish(stored_setup)
+    _, connection, _ = stored_setup
+    connection.execute('BEGIN')
+    connection.execute('UPDATE notice_candidates SET decision_revision=1,decision_json=? WHERE id=?',
+        ('{"action":"ignore","title":"manual","source_refs":[]}', saved['candidates'][0]['id']))
+    assert latest(stored_setup)['candidates'][0]['decision_revision'] == 1
+    assert connection.in_transaction
+    connection.rollback()
+    assert latest(stored_setup)['candidates'][0]['decision_revision'] == 0
+
+
+def test_latest_empty_analysis_is_not_unsaved_or_previous_nonempty_result(stored_setup):
+    previous = publish(stored_setup)
+    decide(stored_setup, previous)
+    model = Model({'requires_course_context': False, 'candidates': []})
+    empty = publish(stored_setup, complete=lambda request, timeout: model(request))
+    _, connection, _ = stored_setup
+    calls = len(model.requests)
+    before = list(connection.iterdump())
+    restored = latest(stored_setup)
+    assert restored == empty
+    assert restored['id'] != previous['id']
+    assert restored['candidates'] == []
+    assert not restored['review_required']
+    assert len(model.requests) == calls
+    assert list(connection.iterdump()) == before
+
+
+@pytest.mark.parametrize('outer_transaction', [False, True])
+def test_latest_releases_read_view_on_error_without_ending_outer_transaction(
+        stored_setup, monkeypatch, outer_transaction):
+    from app.services import notice_candidate_storage as storage
+
+    saved = publish(stored_setup)
+    _, connection, _ = stored_setup
+    if outer_transaction:
+        connection.execute('BEGIN')
+        connection.execute('UPDATE notice_candidates SET decision_revision=1,decision_json=? WHERE id=?',
+            ('{"action":"ignore","title":"manual","source_refs":[]}', saved['candidates'][0]['id']))
+    before = list(connection.iterdump())
+
+    def fail(*args):
+        raise RuntimeError('injected read failure')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(storage, '_state', fail)
+        with pytest.raises(RuntimeError, match='injected read failure'):
+            latest(stored_setup)
+    assert connection.in_transaction == outer_transaction
+    assert list(connection.iterdump()) == before
+    with pytest.raises(sqlite3.OperationalError, match='no such savepoint'):
+        connection.execute('RELEASE SAVEPOINT notice_candidate_latest_read')
+    if outer_transaction:
+        connection.rollback()
+    assert latest(stored_setup)['candidates'][0]['decision_revision'] == 0
+
+
+def test_latest_keeps_selection_state_and_decisions_in_one_read_view(stored_setup, tmp_path, monkeypatch):
+    from app.services import notice_candidate_storage as storage
+
+    first = publish(stored_setup)
+    kwargs, connection, _ = stored_setup
+    database = tmp_path / 'latest-read-view.sqlite'
+    with closing(sqlite3.connect(database)) as target:
+        connection.backup(target)
+        assert target.execute('PRAGMA journal_mode=WAL').fetchone()[0] == 'wal'
+
+    @contextmanager
+    def reopen():
+        with closing(sqlite3.connect(database, timeout=10)) as current:
+            current.row_factory = sqlite3.Row
+            current.execute('PRAGMA foreign_keys=ON')
+            yield current
+
+    original_read = storage._read_candidate_set
+    published = []
+
+    def publish_after_selection(current, owner, set_id, root):
+        # A separate writer changes the draft and publishes a new version after
+        # latest selection, while the reader's WAL snapshot must stay unchanged.
+        if not published:
+            published.append(None)
+            save_candidate_decision(reopen, owner_id=owner, set_id=first['id'],
+                candidate_id=first['candidates'][0]['id'], expected_decision_revision=0,
+                original_root=root, decision={'action': 'ignore', 'title': '稍后处理', 'source_refs': []})
+            published[0] = generate_and_store_notice_candidates(**(kwargs | {'open_connection': reopen}))
+        return original_read(current, owner, set_id, root)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(storage, '_read_candidate_set', publish_after_selection)
+        restored = read_latest_candidate_set(reopen, owner_id=kwargs['owner_id'],
+            batch_id=kwargs['batch_id'], original_root=kwargs['original_root'])
+    assert restored == first
+    assert restored['candidates'][0]['decision_revision'] == 0
+    fresh = read_latest_candidate_set(reopen, owner_id=kwargs['owner_id'],
+        batch_id=kwargs['batch_id'], original_root=kwargs['original_root'])
+    assert fresh == published[0]
+    assert fresh['analysis_version'] == first['analysis_version'] + 1
