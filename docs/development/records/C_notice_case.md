@@ -1770,7 +1770,6 @@ C；本次用户明确授权RF-015三个接口及RF-017页面后开始开发，�
 
 **RF-015接口与RF-017页面提交授权补记：**用户随后明确要求“提交并推送”。再次fetch后main仍为`d2ba5ec`，远端尚无`feat/RF-015-candidate-http`。本次提交本轮18个文件（HTTP/终态服务、核对页/客户端/状态、路由入口、测试/探针/浏览器脚本、已确认OpenAPI基准和本人文档记录），不包含独立`docs/RF-015-confirmed-integration`的未提交文档。代码与本轮接口17项、组合128项、前端449项及最终构建/浏览器通过版本一致，本次不重复产品测试，提交前复核范围及空白。推送同名任务分支并提供PR DES，不创建或合并PR；本节未提交描述保留开发快照，最终SHA/远端结果以Git回执为准。前置为内部恢复`2f8f5ec`，与#89合并后另核完整契约指纹；不将推送认作完整链路或迁移上线验收，保留原始Codex会话证据。
 
-
 #### 2026-12-04 续：#90 文档冲突与正式编号收口
 
 1. **任务信息** — C；按用户转达的 #90 评审及 #92 已合入结论，沿用 `feat/RF-015-latest-candidate-recovery`，将 main `fcbd7ca` 合入本地索引并解冲突；尚未创建合并提交或推送。
@@ -1790,6 +1789,61 @@ C；本次用户明确授权RF-015三个接口及RF-017页面后开始开发，�
 5. **测试与验证** — 既有Python3.12.14与Node环境。`pytest` 合跑 sets_api、confirmation、confirmation_migration_rehearsal、storage、candidate_migration_startup、v022_task_evidence_scope、migration_runner、review_api、review_service 九文件：183 passed、5项既有警告（`.runtime/closeout-91-combined`）。`npm --prefix mobile test -- --run src/features/imports/candidateReview.test.ts`：32 passed。组合契约验证保留main全部字段且新增5路径/3模型，指纹 `67a0aead…`。未运行本分支全量前端、浏览器或设备。
 6. **运行证据** — 实际测试/契约回执及测试源文件，既有 #91 `1efcfa3`；日志目录 `.runtime/closeout-91-combined` 为忽略产物。原始会话分享/导出待保留。
 7. **未完成与限制** — 增量及前置装配保留本地；没有创建提交、推送或远端CI。正式联网生成、实际预算/模型及 Android未验收。需先收口 #90/#89，再增量复审 #91；合入后的完整契约必须继续保留。
+
+### 正式确认与结果未知恢复（2026-12-04）
+
+1. **任务信息** — C；用户要求“继续下一阶段开发”。成功fetch，main仍为`d2ba5ec`，#89已更新到`dac2d8b`。新建独立工作区`RuleFlow-RF017-confirmation`、分支`feat/RF-017-confirmation-recovery`，基于#91 `1efcfa3`；原RF-015/RF-016工作区与其他改动保留。状态：本地实现及定向验收，未提交、推送、创建或合并PR；RF-017整卡与普通新导入完整链尚未验收。
+
+2. **技术实现** — 新增`candidateConfirmations.ts`（既有确认/回执/Review版本HTTP消费、请求及回执校验、sessionStorage恢复记录）、`candidateConfirmationState.ts`（逐项同意/确认、未知/重试/错误状态及生命周期）、26项`candidateConfirmation.test.ts`；接入现有CandidateReviewView/Panel及review状态门禁。支持create/link/ignore已保存决策，关联目标读取原Review revision，未知请求原键查询/手动重发，成功禁改并跳转事项行动核对。新增3项后端公共HTTP集成测试和浏览器验证脚本。组合#89的8个前置代码/测试文件，逐文件规范化字节比对与`dac2d8b`完全一致；只在main增加其路由注册并保留#91路由，未另写确认服务/迁移或改B/D执行器。修正#91三项终态测试，使用默认v23和真实HTTP回执，保留终态/零写入断言。更新既有接入说明与本人记录。
+
+3. **设计与关键决策** — 输入必须等于已保存决策且revision>0，并逐项明确同意；草稿/版本变化清同意，未勾选/取消不发确认。POST前先保留原请求，恢复存储不可用则零发送。恢复信息仅含ID、引用、动作、预期版本/hash、操作键及同意，不含原文/标题/凭据；按owner/批次隔离，当前标签页刷新可恢复，换账户清旧账户记录、离页保留待核实请求。结果未知锁对应候选，不自动重发/换键，不把回执404当失败；其他候选可继续。仅明确零写入业务拒绝解锁并要求重读。回执核对身份、版本、动作、目标和依据映射，原成功可跨后续分析变化查询但不套给新候选。POST关闭自动鉴权重放；事项确认不创建Task，沿原Review行动门禁。无需新增公共URL/DTO；完整OpenAPI分别移除#89或#91增量后精确匹配各自原基准，再有意登记组合摘要`d1b0b2c132de7c6ca05eeb0d3961c534f95c9cc9f2a850705cf3b55d2f0be0dd`，旧接口不变。
+
+4. **遇到的问题及解决** — 新工作区junction首次使用相对目标失败，改绝对路径复用相同lock的现有依赖，无新增依赖或锁文件改动。沙箱esbuild配置访问被拒，正常本机权限运行同一命令；首次类型检查发现隐式any，补显式类型，Object.hasOwn不兼容ES2020改为既有兼容写法。测试实际发现：普通网络Error的code/status均缺失时错误比较`undefined===undefined`误判零写入，修为显式已知code和status匹配并保留网络未知回归；同意变更引入后两项旧测试未重新勾选，按真实交互补同意，未放宽产品门禁。新增多候选测试的固定键桩复用同键导致记录互相清除，修正桩为不同操作键，同时生产journal增加重复键/候选写前拒绝。组合后端首跑3项失败，定位#91测试手动重复建表，改真实默认v23/确认回执；不是删断言或跳过失败。会话在目标版本读取中变化时确保不POST且释放忙状态。
+
+5. **测试与验证** — Windows、既有Python3.12.14和Node，合成账户/来源、隔离SQLite/文件根，无真实模型或真实用户数据库。最终命令：
+
+   ```powershell
+   npm.cmd --prefix mobile test
+   npm.cmd --prefix mobile run build
+   & ../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8 -m pytest server/tests/test_candidate_confirmation_integration.py server/tests/test_notice_candidate_sets_api.py server/tests/test_notice_candidate_confirmation.py server/tests/test_confirmation_migration_rehearsal.py server/tests/test_notice_candidate_storage.py server/tests/test_candidate_migration_startup.py server/tests/test_review_api.py server/tests/test_review_service.py server/tests/test_demo_seed_evidence.py -q -p no:cacheprovider --basetemp=.runtime/rf017-related-final-2 --tb=short
+   & ../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8 scripts/check-api-contract.py
+   & ../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8 scripts/smoke-startup.py
+   # 本机回环Vite5207，PLAYWRIGHT_MODULE指向现有bundled Playwright
+   node scripts/test-candidate-confirmation-browser.cjs
+   & ../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8 scripts/check-docs.py
+   & ../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8 scripts/check-paths.py
+   node scripts/check-demo.mjs
+   ```
+
+   前端最终 **54文件475项通过**（本轮确认恢复26项），生产构建/类型检查通过，532模块；保留既有Vite CJS及大chunk提示。后端最终 **138 passed、5项既有弃用警告，16.98秒**，覆盖组合公共接口/终态投影/草稿拒改/越权、真实确认/回执/Review门禁、候选/旧库升级及Demo清理。首轮43项和前端472项是阶段结果，不重复计总数。契约检查匹配组合指纹；真实TCP HTTP启动、health、注册/登录/Case往返通过。浏览器使用真实路由/组件/账号store/HTTP客户端、合成响应，320/390/1280px两轮通过：首个响应丢失→刷新恢复→回执404仍未知→原键原请求重试→成功跳转，另测ignore/link和退出，逐尺寸4次POST、1次目标Review读取、无pageerror/横向溢出；查看390px截图。它不是实际后端到浏览器端到端。路径、8份Demo和327个文档目标检查通过；未运行全量后端、真实供应商、真实旧库或Android。
+
+6. **运行证据** — 本轮Git/pytest/Vitest/构建/契约/启动回执及测试源码。忽略目录`.runtime/rf017-integration`、`.runtime/rf017-related-final-2`、`.runtime/candidate-confirmation-browser/results.json`与`unknown-390.png`等三尺寸合成截图；不提交临时数据库/截图。前置[#91](https://github.com/Hanxx1/RuleFlow/pull/91)、[#89](https://github.com/Hanxx1/RuleFlow/pull/89)，编号安排[#92](https://github.com/Hanxx1/RuleFlow/pull/92)；本轮commit/PR不适用，无APK，原始Codex会话分享/导出待保留。
+
+7. **未完成与限制** — 合入需先集成#90/#91及#89（含v23），同步#92，不把本地组合当远端已合入；本分支已取消对#91的上游跟踪以免误推。恢复信息只在当前标签页sessionStorage，关闭标签页或跨设备不保证保留；存储损坏时安全停止新确认，不静默清空未核实请求。普通新导入仍缺公开联网生成保存/持久账本预算；RF-018重复建议、批量确认/完整历史管理、课程多目标/B/D执行器均不在本阶段。代码/记录仅本地保存，提交推送待用户授权；临时Vite验证服务结束后停止。
+
+**确认恢复提交授权补记（2026-12-04）：**用户随后明确要求“提交并推送”。本次提交22个文件，包含RF-017确认/恢复页面、客户端与状态、26项前端测试、公共HTTP组合测试、浏览器脚本、组合OpenAPI摘要、接入说明和本人记录，以及组合验证必需的#89前置文件；8个前置代码/测试文件再次比对与`dac2d8b`完全一致，非重复开发。沿用上述475项前端、138项后端、构建与浏览器实际通过结果，本次仅复核diff/依赖与空白，不重复产品测试。正常提交推送`feat/RF-017-confirmation-recovery`新分支，提供PR DES，不创建PR、发送评论或合并。首次正常权限fetch因沙箱账号创建的worktree触发Git ownership检查，核实.git指向当前RuleFlow后，仅对明确工作区使用命令级safe.directory，未改全局信任配置；刷新后最新SHA以本轮Git回执为准。前述未提交状态保留为开发阶段快照，最终commit及推送以回执为准；远端CI未核验，保留原始会话证据。
+
+
+#### 2026-12-04 增量修复：与 #89 对齐操作键契约
+
+1. **任务信息** — C；按 #89 独立评审明确要求同步 #93。复用干净的 `feat/RF-017-confirmation-recovery`，基线 `7f93031`，本轮增量仅本地保存，未提交推送或留言。
+2. **技术实现** — `candidateConfirmations.ts`新增安全操作键校验，POST与GET都先parsePending；journal写入/读取复用同一约束。`candidateConfirmationState.ts`在生成后、存储和发送前核验完整请求，默认仍为`crypto.randomUUID()`。新增18项前端测试，替换原斜杠键模拟测试；同步#89的两份后端模块、18项后端测试和契约约束，更新接入说明。本轮未改共享HTTP、迁移或其他成员执行器。
+3. **设计与关键决策** — 操作键仅1～200位ASCII字母、数字、下划线和连字符；不修剪、换键、自动重发。非法旧journal保持原文并阻止新确认，避免重复执行；合法原键、未知恢复及身份核验沿用。核对OpenAPI仅剔除本次操作键约束后精确还原原组合摘要`d1b0b2c1…`，再登记新摘要`67a0aead…`。
+4. **遇到的问题及解决** — 前端新增合法键用例首轮3项失败，因同一Response对象被POST/GET重复消费；改每次fetch返回新Response后通过。#89测试首次把认证会话建立算入零写入差异，调整快照时机后保留完整断言通过。两次同步文件命令因工作目录前缀重复失败，使用正确父目录路径完成；未覆盖无关文件。
+5. **测试与验证** — `npm.cmd --prefix mobile test -- src/features/imports/candidateConfirmation.test.ts src/features/imports/candidateReview.test.ts`：**74 passed**（确认44项、核对30项）；`npm.cmd --prefix mobile exec -- vue-tsc --noEmit -p mobile/tsconfig.json`通过。`& ../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8 -m pytest server/tests/test_candidate_confirmation_integration.py -q -p no:cacheprovider --basetemp=.runtime/key-integration-final --tb=short`：**3 passed，5项既有弃用警告，1.43秒**；`scripts/check-api-contract.py`通过。同字节后端实现/测试在#89工作区50项通过，非在本分支重复计数。`git diff --check`及文档检查（327个目标）通过；文档检查首次因Git目录所有权失败，重跑仅向检查子进程指定该工作区safe.directory，未修改全局配置。本轮未跑全量、生产构建、浏览器或Android。
+6. **运行证据** — 本轮命令回执、测试源码、忽略目录`.runtime/key-integration-final`；#89公开评审要求同步#93。增量commit/推送待补充，无APK；原始Codex会话分享/导出待保留。
+7. **未完成与限制** — 先合#89修复，再同步/评审#93；当前后端修复在两个工作区逐字节保持一致，迁移及各分支已有前置依赖不变。尚未提交推送、更新PR正文或评论；非法旧恢复键不自动迁移，保留待人工核对，不声称完整导入链或整卡验收通过。
+
+
+#### 2026-12-04 续：#93 未决请求分区与字段比较修复
+
+1. **任务信息** — C；用户确认由本会话统一收口 #89/#93，已通知另一会话停止写入。复用 `feat/RF-017-confirmation-recovery`，本地同步 main `fcbd7ca`、#90 文档解法、#89 操作键及 #91 草稿/状态修复；未提交推送。
+2. **技术实现** — `candidateConfirmationState.reset` 不再删除原owner未决恢复记录，仅清页面和丢弃迟到结果；`canConfirm` 使用显式 action/title/target/source字段比较。保留另一会话已有 safe operation key 校验和测试，复用 #91 同一草稿基准/可写目标修复。新增换账户及退出重登原键恢复、恢复草稿编辑再改回原值回归。
+3. **设计与关键决策** — B账户不能读/覆盖A分区，A回来只能查询/手动重试原键原请求；404不是执行失败，未知不换键。JSON对象键顺序不具有业务意义；比较引用按选中集合。保留20项上限、sessionStorage当前标签页和原有Review行动门禁。
+4. **遇到的问题及解决** — 工作区所有者使Git子进程检查拒绝；仅在检查进程环境追加精确safe.directory后，文档/路径检查通过，没有修改全局配置。main文档冲突沿用#90解法。旧账号测试原断言要求删记录，与本轮需求冲突，改为核实保留及正确分区/原键重试。
+5. **测试与验证** — `npm --prefix mobile test`：58文件521 passed；`npm --prefix mobile run build`：类型及生产Web通过，538 modules（既有Vite CJS/chunk及测试生命周期警告）。`pytest` sets_api、confirmation、confirmation_migration_rehearsal三文件：80 passed、5项既有警告（`.runtime/closeout-93-combined`）。两个状态文件合跑78 passed；完整OpenAPI与#91一致 `67a0aead…`，main旧字段逐项保留。真实HTTP启动/登录/Case、337个文档目标、路径及diff检查通过（随后文档变更再执行最终检查）。未重跑浏览器脚本/真机。
+6. **运行证据** — 实际工具/构建/测试回执，原有 #93 `7f93031`；`.runtime/closeout-93-combined` 为隔离产物。无新增远端CI/commit/APK，原始会话分享或导出待保留。
+7. **未完成与限制** — 当前标签页存储，不承诺关页或跨设备同步；不扩为通用同步系统。未开放联网生成或课程多目标执行，未调用真实模型。本轮增量及main同步仍为本地待提交；用户确认内容后才提交推送，不代合并PR。
 
 **本次提交推送授权补记（2026-12-04）：** 用户已明确“提交并推送”。提交前再次 fetch，最新 main 仍为 `fcbd7ca`；复核工作区、实际 diff 及无冲突状态。本轮按已汇报且验证的增量提交，保留既有实现和上游公共接口；记录中“未提交/未推送”为开发阶段快照，最终结果以本次 Git 回执为准。准备实际改动、真实测试、依赖顺序和限制的 DES；仅推送任务分支，不创建或合并 PR。原始 Codex 会话分享或导出仍待用户保留。
 
@@ -1812,3 +1866,13 @@ C；本次用户明确授权RF-015三个接口及RF-017页面后开始开发，�
 5. **测试与验证** — 本轮不重复已通过的产品测试或完整评审；实际运行文档链接、路径、完整OpenAPI和diff检查，均须通过后提交。契约仍为 `67a0aead…`，业务文件暂存diff为空；最终远端CI随推送核对。
 6. **运行证据** — 实际Git/保全检查/脚本回执、原#91及#89提交；提交/CI按本轮Git/Actions回执记录。原始会话证据待用户保留。
 7. **未完成与限制** — 仅提交推送原分支，不代合并；由用户在#89后合#91。#93随后同步本次提交，无新增接口或APK。
+
+#### 2026-12-04 续：#93 同步#91/#89文档收口提交
+
+1. **任务信息** — C；用户确认#93增量复审通过，本轮仅沿原分支同步前置。输入为#93 `669591f`、#91 `f61d095`，后者含#89 `d756f20`和最新main `02d9c88`。
+2. **技术实现** — Git自动合并C开发记录；无业务冲突，不修改已通过的恢复/操作键/草稿/Review逻辑、v23或完整OpenAPI。
+3. **设计与关键决策** — 原#93和更新#91的完整记录逐行有序保全检查通过；暂存diff仅 `C_notice_case.md`，沿真实提交链保留依赖关系，不重新复制实现。
+4. **遇到的问题及解决** — 无特殊问题，前置记录自动合并成功；工作区Git所有者差异仅用精确命令/进程级safe.directory处理，不修改全局配置。
+5. **测试与验证** — 本轮不重做完整评审或重复产品测试；运行文档、路径、完整OpenAPI、diff及记录保全检查，通过后提交。契约仍为#91/#93组合 `67a0aead…`；最终CI随推送核对。
+6. **运行证据** — 实际Git/保全/脚本回执，原#93及更新#91/#89提交，最终提交及CI以Git/Actions回执为准；原始会话分享或导出待用户保留。
+7. **未完成与限制** — 本轮仅推送，不代合并。由用户按#89→#91→#93顺序合入；#89合入后再启动v24账本主线同步和独立PR，未提前创建。无新接口/迁移/APK。
