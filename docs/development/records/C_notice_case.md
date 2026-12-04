@@ -80,6 +80,34 @@ Python 复用 `../RuleFlow/.runtime/c-venv/Scripts/python.exe`，合成账户/�
 
 **提交授权补记（2026-12-04）：**用户明确要求“提交并推送”。提交前成功 fetch，原分支本地/远端均为 `5956f26`，main 仍为 `d2ba5ec`。复核实际 diff，本次仅提交新增升级演练测试、RF-016 接入说明及本人记录，共3个文件；测试源码与134项相关回归通过时一致，未重复产品测试。暂存区空白检查后正常推送现有 `feat/RF-016-candidate-confirmation`，使增量进入 #89；不创建新PR、不代发评论或合并。前述未提交状态保留为阶段快照，最终提交与推送以本轮Git回执为准；远端CI尚未核实。另提供本增量DES，正式v23注册及#92依赖保持上节边界。
 
+### 正式 v23 注册与升级验收（2026-12-04）
+
+1. **任务信息** — C；用户在最新远端推进条件核查后明确“开始推进”。沿用 A 在 #92 `7c959f0` 确定的 v23 确认映射/回执、v24 AI账本顺序，先实现最近的 RF-016 迁移切片。复用 `RuleFlow-RF016-confirmation` / `feat/RF-016-candidate-confirmation`，基于已推送 #89 `7a48eba`；刷新后 main 仍为 `d2ba5ec`。本轮正式注册及本机定向验收完成，增量未提交、推送或合并；不代表整卡或生产库验收完成。
+
+2. **技术实现** — 新增 `server/app/schema_upgrades/v023_confirmation_mapping.py`，正式自动发现 `Migration(requires=(21,22), statements=STATEMENTS)`。复用归档 `db_migrations/v024_confirmation_mapping.py` 的精确载荷，不改归档 SQL/模块、运行器、bootstrap 或已发布 v21/v22。`test_confirmation_migration_rehearsal.py` 改为加载生产模块，去掉临时发现目录并保留全部8项业务/升级/故障断言；新增历史 v22 fixture 在独立文件库经原历史升级组装候选和决策，再恢复默认发现升级副本。`test_notice_candidate_confirmation.py` 普通确认用默认初始化，归档载荷回滚用真正历史 v22，缺表保护用显式不完整部署验证。更新 RF-016 接入说明；未修改 B/D 记录或执行器。
+
+3. **设计与关键决策** — 正式版本身份由发现模块 v023 和运行器规范化 checksum 决定，保留原 v024 文件名作为评审归档身份，避免改写已经确认的 SQL。无空迁移、不跳号、不伪造成功台账、不安装尚未实现的AI账本。历史 v22 fixture 仅在组装旧库时限制真实升级集合，正式验收使用完整生产发现路径。事项确认仍只准备 Review，原行动确认另建 Task；重启和同键查询/重发保留既有结果。#92 尚未合入，本次实施依据其明确的负责人安排及用户继续推进授权，未代签公共评审、未自行合并。
+
+4. **遇到的问题及解决** — 首次 fetch TLS 握手失败，重试成功；确认原任务分支无远端分歧后复用。一次定向命令误用了不存在的 `test_source_snapshot.py`，未收集测试；用实际文件清单定位 `test_notice_source_snapshot.py` 后运行。故障回滚及身份篡改均为主动注入验证，未发现需修改确认业务或公共运行器的问题；没有删断言或跳过失败。
+
+5. **测试与验证** — Windows、现有 Python3.12.14 venv；合成账户/原件，隔离内存/文件 SQLite，未访问真实供应商或真实用户库。实际命令：
+
+   ```powershell
+   & ../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8 -m pytest server/tests/test_confirmation_migration_rehearsal.py server/tests/test_notice_candidate_confirmation.py -q -p no:cacheprovider --basetemp=.runtime/v23-registration-tests --tb=short
+   & ../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8 -m pytest server/tests/test_confirmation_migration_rehearsal.py server/tests/test_notice_candidate_confirmation.py server/tests/test_notice_candidate_storage.py server/tests/test_candidate_migration_startup.py server/tests/test_migration_runner.py server/tests/test_v022_task_evidence_scope.py server/tests/test_review_api.py server/tests/test_review_service.py -q -p no:cacheprovider --basetemp=.runtime/v23-related-regression --tb=short
+   & ../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8 -m pytest server/tests/test_notice_handoff_baseline.py server/tests/test_notice_source_snapshot.py server/tests/test_review_deadline_evidence.py server/tests/test_case_task_writes.py server/tests/test_demo_seed_evidence.py -q -p no:cacheprovider --basetemp=.runtime/v23-consumer-regression --tb=short
+   & ../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8 scripts/check-api-contract.py
+   & ../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8 scripts/smoke-startup.py
+   ```
+
+   首轮40项通过；最终两组不重叠文件分别 **131 passed（16.79秒）** 和 **40 passed（7.05秒）**，各5项既有弃用警告，退出0。涵盖内存/文件新库、非空v20和保存候选v22升级、旧列/ID/完成状态/原件摘要、DDL及台账回滚/可重试、改名/checksum拒绝、升级后认证确认/回执/同键复放/Review行动创建Task/重启保全，以及旧消费者、来源和Demo清理。API指纹仍匹配 `307ab383e106988da281da7fedbcd088b965e69596a20017f8fa3b243dbc901e`；真实TCP HTTP启动、health、注册、登录及Case往返通过。Git核对v21/v22模块与main一致、归档载荷与HEAD一致。未执行全量后端、前端/浏览器、真实用户旧库或Android。
+
+6. **运行证据** — 本轮命令回执、新正式发现模块及更新后的测试源码；实际隔离目录为上述 `.runtime/v23-*`，忽略不提交。现有 PR [#89](https://github.com/Hanxx1/RuleFlow/pull/89)、编号安排 [#92](https://github.com/Hanxx1/RuleFlow/pull/92)；本轮新增commit不适用，原始Codex会话分享链接/导出待用户保留，无APK。
+
+7. **未完成与限制** — 本轮交付正式迁移注册的本地可评审切片。合入仍需公共评审并同步#92；没有执行任何真实账户数据库升级。RF-017正式确认按钮/结果未知恢复尚需后续切片结合#90/#91与本确认服务集成，联网正式生成仍需账本/预算，课程真实写入仍需B/D公共能力。本轮未新增提交推送授权，保留本地改动。
+
+**正式注册提交授权补记（2026-12-04）：**用户明确要求“提交并推送”。提交前成功刷新远端，main仍为`d2ba5ec`，当前任务本地/远端均为`7a48eba`、无分歧。复核本轮5个文件的实际diff：正式v23注册模块、两份测试、RF-016接入说明及本人记录。业务与测试源码保持上述171项定向回归通过版本；本轮不重复产品测试。文档链接315项目标、路径及空白检查已通过。正常提交并推送现有`feat/RF-016-candidate-confirmation`使增量进入#89，不创建或合并PR；最终提交和推送结果以Git回执为准。上文未提交状态保留为开发阶段快照，另提供增量DES；远端CI与正式上线尚未核验，保留原始会话证据。
+
 ## RF-050｜内部知识索引版本真实性核验（2026-12-01）
 
 ### 1. 任务信息

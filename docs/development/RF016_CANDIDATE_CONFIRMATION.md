@@ -1,6 +1,6 @@
 # 有绪 CampusWeave｜RF-016 单候选确认接入
 
-2026-12-03，C；基线 main `d2ba5ec`（含 #75、#86），分支 `feat/RF-016-candidate-confirmation`。用户本次明确确认沿用既有 v24 DDL 和 RF-016 最小确认契约。本切片未提交、推送或整卡验收。
+2026-12-04 更新，C；基线 main `d2ba5ec`（含 #75、#86），分支 `feat/RF-016-candidate-confirmation`。既有确认实现及升级演练已推送至 #89 `7a48eba`；本轮用户要求“开始推进”，按 A 在 #92 确定的编号完成正式 v23 注册，随后授权将增量提交推送至同一分支及PR，结果以Git回执及C记录为准。下方历史测试保留原阶段边界，RF-016～018 整卡尚未验收。
 
 ## HTTP 与事务
 
@@ -16,15 +16,17 @@ link_case 仅接受 draft/review/in_progress 的同 owner Case，锁内检查目
 
 错误：422 为 CONFIRMATION_INVALID、CONFIRMATION_CONSENT_REQUIRED、CONFIRMATION_SOURCE_SELECTION_INVALID、CANDIDATE_KIND_UNSUPPORTED；404 为 CANDIDATE_NOT_FOUND、CONFIRMATION_NOT_FOUND；409 为 OPERATION_KEY_CONFLICT、CANDIDATE_STALE、SOURCE_STALE、CASE_REVIEW_STALE、CASE_NOT_WRITABLE、CANDIDATE_ALREADY_FINAL。
 
-## v24 上线依赖
+## v23 正式注册（2026-12-04）
 
-`server/app/db_migrations/024_confirmation_mapping.sql` 与既定 v24 SQL 完全一致；`v024_confirmation_mapping.py` 只提供锁内载荷，不提交、不登记台账、不修改运行器。
+新增 `server/app/schema_upgrades/v023_confirmation_mapping.py`，由正式自动发现加载 `Migration(requires=(21,22), statements=STATEMENTS)`。沿用 A 在 [#92](https://github.com/Hanxx1/RuleFlow/pull/92) 确定的 v23 候选确认、v24 AI账本顺序；文档 PR 尚未合入，本任务没有代替公共评审或合并。默认 bootstrap 现在经共享运行器安装三张确认表、索引及终态触发器，并在同一事务登记实际 v23 checksum。v21/v22 的源码与已发布摘要保持。
 
-**当前 main 只有 v21/v22，运行器要求编号连续。** 本分支不向自动发现的 schema_upgrades 目录加入 v24，不跳号或占用 v23。待原方案 v23 就绪，由 A 协调适配注册 `Migration(requires=(21,22), statements=STATEMENTS)`，再验证初始化/台账摘要/重入。本分支尚未完成该注册，普通初始化不安装 v24；缺表时两条入口明确返回 503 / CONFIRMATION_MIGRATION_REQUIRED，旧服务仍可启动。
+`server/app/db_migrations/024_confirmation_mapping.sql` 及 `v024_confirmation_mapping.py` 保留原评审载荷身份和内容；这里的 024 是归档编号，不是正式发现版本。运行器仅从 `schema_upgrades/v023_confirmation_mapping.py` 注册 v23，不安装 AI账本或占用正式 v24。新库内存/文件启动和非空 v20/v22 升级使用同一生产路径；调用方不得再次手动执行归档载荷。迁移失败由运行器回滚 DDL/台账，可排除故障后重试；已应用名称或摘要不符时拒绝启动，不自动重写。
 
-定向测试在真实隔离 v21/v22 库、FK ON 写事务内应用原 v24 载荷，不伪造 v23/24 台账。已验证载荷回滚、FK、并发和旧链路；不能据此声称生产升级完成。
+确认服务及 API 的缺表保护仍保留，异常不完整部署返回 503 / CONFIRMATION_MIGRATION_REQUIRED。生产发现路径的8项升级用例保持新库/旧库、文件摘要、DDL及台账故障、重入、身份篡改和升级后真实认证确认/Review/Task/回执恢复断言；不再注入临时注册模块。普通确认用例直接使用默认初始化结果。仅在组装历史 v22 数据的 fixture 中暂时限制历史升级集合，随后恢复正式发现执行 v23，未删新表倒造旧库。
 
-## 验证与后续
+本轮两文件首轮 **40 passed**；确认/候选存储/启动/运行器/v22/Review 八文件回归 **131 passed、5项既有弃用警告，16.79秒**。这些是合成数据隔离验收，未执行真实用户数据库迁移、真实 Provider、浏览器或 Android。RF-017 正式按钮及生成保存链继续按下一切片接入。
+
+## 首次实现验证与后续（历史：2026-12-03）
 
 实际定向 pytest：**137 passed，5 warnings，26.44s**，命令见 C 工作记录。覆盖确认与旧 Review、回执、双连接竞争、来源/原件/版本过期零写入、故障回滚、跨 owner、忽略、别名、旧文本、跨 Case 依据、关联保留已完成 Task、Demo 清理及运行器。
 
@@ -42,7 +44,7 @@ OpenAPI 仅新增上述两条路径与 ConfirmationRequest。移除这三个增�
 
 最终确认、存储、Review API/服务及v22五个文件合跑 **90 passed，5项既有弃用警告，12.92秒**，命令见C记录。使用隔离认证/SQLite及合成模型，不是公网端到端或生产迁移验收；v24仍由测试fixture应用既定载荷，自动上线与正式候选生成/恢复页面依赖保持不变。本轮无生产代码变更、APK或真实模型效果结论。
 
-## 正式迁移前的隔离升级验收准备（2026-12-04）
+## 正式迁移前的隔离升级验收准备（历史：2026-12-04）
 
 本轮再次 fetch，main 仍为 `d2ba5ec`，[#92 编号调整方案](https://github.com/Hanxx1/RuleFlow/pull/92)尚未合入。本节只准备并运行升级验收，不改正式发现目录、现有 v24 载荷身份或已发布迁移。本轮工作区基于 #89 `5956f26`，新增[隔离用例](../../server/tests/test_confirmation_migration_rehearsal.py)，其他生产代码保持原样。
 

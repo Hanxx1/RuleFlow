@@ -1,4 +1,4 @@
-"""v21/v22 real DB plus the exact v24 payload; no live model or private data."""
+"""Default v23 initialization and confirmation; no live model or private data."""
 from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
@@ -19,14 +19,12 @@ from helpers import client, head
 from test_notice_candidate_service import setup
 from test_notice_candidate_storage import stored_setup, publish, decide
 from test_notice_candidate_generation import Model
+from test_v022_task_evidence_scope import old_database
 
 
 @pytest.fixture
 def ready(stored_setup):
     kwargs, connection, _ = stored_setup
-    connection.execute('BEGIN IMMEDIATE')
-    migration.apply(connection)
-    connection.commit()
     result = publish(stored_setup)
     decide(stored_setup, result)
     return kwargs, connection, result
@@ -337,8 +335,13 @@ def test_competing_connections_create_only_one_case_and_receipt(ready, tmp_path,
         assert connection.execute('PRAGMA foreign_key_check').fetchall() == []
 
 
-def test_v24_payload_is_exact_reviewed_sql_and_transactional(setup):
-    _, c, *_ = setup
+def test_archived_payload_is_exact_reviewed_sql_and_transactional(old_database, monkeypatch):
+    from app import migration_runner as runner
+    c, *_ = old_database
+    upgrades = runner._load_upgrades()
+    with monkeypatch.context() as previous:
+        previous.setattr(runner, '_load_upgrades', lambda: upgrades[:2])
+        runner.apply_schema_upgrades(c)
     reviewed = Path(__file__).resolve().parents[2] / 'docs/development/shared-migration-review/24-confirmation-mapping.sql'
     assert migration.SQL == reviewed.read_text(encoding='utf-8')
     with pytest.raises(RuntimeError, match='active FK-on transaction'):
@@ -350,9 +353,14 @@ def test_v24_payload_is_exact_reviewed_sql_and_transactional(setup):
     assert list(c.iterdump()) == before
 
 
-def test_http_without_v24_is_explicitly_unavailable(setup):
+def test_http_with_missing_confirmation_tables_is_explicitly_unavailable(setup):
     from app.auth import issue
-    kwargs, _, *_ = setup
+    kwargs, c, *_ = setup
+    # Simulate an incomplete deployment; the API must retain its missing-schema gate.
+    for table in ('notice_candidate_evidence_links', 'notice_candidate_case_links',
+                  'notice_candidate_confirmations'):
+        c.execute(f'DROP TABLE {table}')
+    c.commit()
     headers = {'Authorization': 'Bearer ' + issue(kwargs['owner_id'], 'access')}
     response = client.get('/api/v1/notice-candidate-confirmations/unknown', headers=headers)
     assert response.status_code == 503
@@ -364,9 +372,6 @@ def test_legacy_text_confirmation_does_not_fabricate_document_lines(stored_setup
     kwargs, c, _ = stored_setup
     c.execute('DELETE FROM source_documents')
     c.execute("UPDATE import_sources SET kind='text',metadata_json='{}',extracted_text='请申请奖学金。'")
-    c.commit()
-    c.execute('BEGIN IMMEDIATE')
-    migration.apply(c)
     c.commit()
     result = publish(stored_setup)
     decide(stored_setup, result)
@@ -408,9 +413,6 @@ def test_shared_source_aliases_and_unsupported_conditions_are_preserved(stored_s
             payload['unsupported_conditions'] = [{'value': blocks[0]['id'], **deepcopy(refs)}]
         return json.dumps(payload, ensure_ascii=False)
 
-    c.execute('BEGIN IMMEDIATE')
-    migration.apply(c)
-    c.commit()
     result = publish(stored_setup, complete=complete)
     decide(stored_setup, result)
     receipt = confirm_candidate(**arguments((kwargs, c, result)))

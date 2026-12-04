@@ -1,17 +1,11 @@
-"""Pending v23 rehearsal only: no module is installed in schema_upgrades.
-
-The temporary registry uses the exact reviewed v24 payload under the proposed
-v23 identity. These tests do not constitute production registration approval.
-"""
+"""Real v23 discovery, startup and recovery on isolated synthetic databases."""
 from contextlib import closing, contextmanager
-from importlib import invalidate_caches
 from pathlib import Path
 import sqlite3
-import sys
 
 import pytest
 
-from app import auth, bootstrap, migration_runner as runner, schema_upgrades
+from app import auth, bootstrap, migration_runner as runner
 from app.db_migrations import v024_confirmation_mapping as payload
 from app.services.notice_candidate_storage import read_candidate_set
 from helpers import client
@@ -26,33 +20,16 @@ TABLES = ('notice_candidate_confirmations', 'notice_candidate_case_links',
 
 
 @pytest.fixture
-def pending_registry(tmp_path, monkeypatch):
-    """Exercise the real loader/checksum/runner, but only in a pytest directory."""
-    path = tmp_path / 'pending-registry'
-    path.mkdir()
-    name = 'app.schema_upgrades.v023_confirmation_mapping'
-    assert name not in sys.modules
-    shipped = runner._load_upgrades()
-    assert [item.version for item in shipped] == [21, 22]
-    (path / 'v023_confirmation_mapping.py').write_text(
-        'from app.db_migrations.v024_confirmation_mapping import STATEMENTS\n'
-        'from app.migration_runner import Migration\n'
-        'MIGRATION = Migration(requires=(21,22), statements=STATEMENTS)\n', encoding='utf-8')
-    monkeypatch.setattr(schema_upgrades, '__path__', [*schema_upgrades.__path__, str(path)])
-    invalidate_caches()
+def registered_upgrade():
+    """Load the shipped registry without injecting a module or a fake ledger."""
     runner._load_upgrades.cache_clear()
-    try:
-        upgrades = runner._load_upgrades()
-        assert [item.version for item in upgrades] == [21, 22, 23]
-        assert upgrades[:2] == shipped
-        upgrade = upgrades[-1]
-        assert upgrade.name == 'confirmation_mapping'
-        assert upgrade.migration.requires == (21, 22)
-        assert upgrade.migration.statements == payload.STATEMENTS
-        yield upgrade
-    finally:
-        sys.modules.pop(name, None)
-        runner._load_upgrades.cache_clear()
+    upgrades = runner._load_upgrades()
+    assert [item.version for item in upgrades] == [21, 22, 23]
+    upgrade = upgrades[-1]
+    assert upgrade.name == 'confirmation_mapping'
+    assert upgrade.migration.requires == (21, 22)
+    assert upgrade.migration.statements == payload.STATEMENTS
+    return upgrade
 
 
 def ledger(db):
@@ -78,7 +55,7 @@ def registered(db, upgrade):
 
 
 @pytest.mark.parametrize('memory', [True, False])
-def test_sandbox_empty_startup_registers_and_restarts_unchanged(tmp_path, monkeypatch, pending_registry, memory):
+def test_registered_empty_startup_registers_and_restarts_unchanged(tmp_path, monkeypatch, registered_upgrade, memory):
     monkeypatch.setattr(auth, 'DB', ':memory:' if memory else tmp_path / 'fresh.sqlite')
     if memory:
         auth._memory_connection.close()
@@ -88,25 +65,25 @@ def test_sandbox_empty_startup_registers_and_restarts_unchanged(tmp_path, monkey
     try:
         assert [row[0] for row in ledger(db)] == [1, 2]
         bootstrap.database()
-        registered(db, pending_registry)
+        registered(db, registered_upgrade)
         assert all(db.execute(f'SELECT count(*) FROM {table}').fetchone()[0] == 0 for table in TABLES)
         before = list(db.iterdump())
         bootstrap.database()
         bootstrap.database()
         assert list(db.iterdump()) == before
-        registered(db, pending_registry)
+        registered(db, registered_upgrade)
     finally:
         if not memory:
             db.close()
 
 
-def test_sandbox_nonempty_v20_upgrades_preserve_rows_files_and_old_ids(old_database, pending_registry, tmp_path):
+def test_registered_nonempty_v20_upgrades_preserve_rows_files_and_old_ids(old_database, registered_upgrade, tmp_path):
     db, rehearsal, columns, original = old_database
     files = rehearsal['files_sha'](tmp_path)
     assert len(files) == 2
     assert [row[0] for row in ledger(db)] == list(range(1, 21))
     bootstrap.database()
-    registered(db, pending_registry)
+    registered(db, registered_upgrade)
     assert rehearsal['rows'](db, columns) == original
     assert rehearsal['files_sha'](tmp_path) == files
     assert db.execute('SELECT id,status,case_id FROM tasks ORDER BY id').fetchall() == [
@@ -116,22 +93,26 @@ def test_sandbox_nonempty_v20_upgrades_preserve_rows_files_and_old_ids(old_datab
     bootstrap.database()
     with closing(sqlite3.connect(db_path)) as reopened:
         reopened.execute('PRAGMA foreign_keys=ON')
-        registered(reopened, pending_registry)
+        registered(reopened, registered_upgrade)
         assert list(reopened.iterdump()) == before
         assert rehearsal['rows'](reopened, columns) == original
     assert rehearsal['files_sha'](tmp_path) == files
 
 
 @pytest.fixture
-def populated_v22(old_database):
+def populated_v22(old_database, monkeypatch):
     db, *_ = old_database
-    runner.apply_schema_upgrades(db)
+    upgrades = runner._load_upgrades()
+    # Assemble a genuine pre-v23 database through the unchanged v21/v22 code.
+    with monkeypatch.context() as previous:
+        previous.setattr(runner, '_load_upgrades', lambda: upgrades[:2])
+        runner.apply_schema_upgrades(db)
     assert ledger(db)[-1][0] == 22
     return old_database
 
 
 @pytest.mark.parametrize('fault', ['ledger', 'ddl'])
-def test_sandbox_failure_rolls_back_schema_and_ledger_then_retries(populated_v22, pending_registry, fault):
+def test_registered_failure_rolls_back_schema_and_ledger_then_retries(populated_v22, registered_upgrade, fault):
     db, rehearsal, columns, original = populated_v22
     old_ledger = ledger(db)
     if fault == 'ledger':
@@ -154,13 +135,13 @@ def test_sandbox_failure_rolls_back_schema_and_ledger_then_retries(populated_v22
                else 'DROP TABLE notice_candidate_evidence_links')
     db.commit()
     bootstrap.database()
-    registered(db, pending_registry)
+    registered(db, registered_upgrade)
     assert ledger(db)[:22] == old_ledger
     assert rehearsal['rows'](db, columns) == original
 
 
 @pytest.mark.parametrize('field', ['name', 'checksum'])
-def test_sandbox_changed_applied_identity_stops_without_rewrite(populated_v22, pending_registry, field):
+def test_registered_changed_applied_identity_stops_without_rewrite(populated_v22, registered_upgrade, field):
     db, *_ = populated_v22
     bootstrap.database()
     db.execute(f"UPDATE schema_migrations SET {field}='changed-by-fixture' WHERE version=23")
@@ -172,11 +153,23 @@ def test_sandbox_changed_applied_identity_stops_without_rewrite(populated_v22, p
     healthy(db)
 
 
-def test_sandbox_saved_decision_upgrades_then_confirms_and_recovers_after_restart(
-        stored_setup, pending_registry, tmp_path, monkeypatch):
-    kwargs, source_db, _ = stored_setup
-    saved = publish(stored_setup)
-    decide(stored_setup, saved)
+@pytest.fixture
+def v22_stored_setup(tmp_path, monkeypatch, request):
+    monkeypatch.setattr(auth, 'DB', tmp_path / 'source-v22.sqlite')
+    upgrades = runner._load_upgrades()
+    with monkeypatch.context() as previous:
+        previous.setattr(runner, '_load_upgrades', lambda: upgrades[:2])
+        bootstrap.database()
+        result = request.getfixturevalue('stored_setup')
+    assert ledger(result[1])[-1][0] == 22
+    return result
+
+
+def test_registered_saved_decision_upgrades_then_confirms_and_recovers_after_restart(
+        v22_stored_setup, registered_upgrade, tmp_path, monkeypatch):
+    kwargs, source_db, _ = v22_stored_setup
+    saved = publish(v22_stored_setup)
+    decide(v22_stored_setup, saved)
     previous_ledger = ledger(source_db)
     assert previous_ledger[-1][0] == 22
     db_path = tmp_path / 'saved-v22.sqlite'
@@ -192,7 +185,7 @@ def test_sandbox_saved_decision_upgrades_then_confirms_and_recovers_after_restar
     bootstrap.database()
     bootstrap.database()
     with reopen() as db:
-        registered(db, pending_registry)
+        registered(db, registered_upgrade)
         assert ledger(db)[:22] == previous_ledger
         assert [tuple(row) for row in db.execute('SELECT * FROM notice_candidate_sets')] == [
             tuple(row) for row in source_db.execute('SELECT * FROM notice_candidate_sets')]
@@ -219,7 +212,7 @@ def test_sandbox_saved_decision_upgrades_then_confirms_and_recovers_after_restar
     assert client.post(path, headers=headers, json=args['request']).json()['data'] == receipt
     with reopen() as db:
         assert list(db.iterdump()) == before_restart
-        registered(db, pending_registry)
+        registered(db, registered_upgrade)
     case_id = receipt['case_id']
     review_response = client.get(f'/api/v1/cases/{case_id}/reviews', headers=headers)
     assert review_response.status_code == 200
@@ -238,7 +231,7 @@ def test_sandbox_saved_decision_upgrades_then_confirms_and_recovers_after_restar
     assert client.get('/api/v1/notice-candidate-confirmations/confirm-1', headers=headers).json()['data'] == receipt
     with reopen() as db:
         assert [tuple(row) for row in db.execute('SELECT id,owner_id,case_id,status FROM tasks ORDER BY id')] == tasks
-        registered(db, pending_registry)
+        registered(db, registered_upgrade)
     # The source v22 copy is not migrated or populated with formal resources.
     assert ledger(source_db) == previous_ledger
     assert source_db.execute('SELECT count(*) FROM cases').fetchone()[0] == 0
