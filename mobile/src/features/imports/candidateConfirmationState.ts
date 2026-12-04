@@ -1,7 +1,7 @@
 import {reactive,watch} from 'vue';
 import {getSessionGeneration} from '../../core/http';
-import {candidateConfirmations,confirmationJournal,type ConfirmationJournal,type PendingConfirmation,type ConfirmationReceipt} from './candidateConfirmations';
-import type {SavedCandidate} from './candidateSets';
+import {candidateConfirmations,confirmationJournal,parsePending,type ConfirmationJournal,type PendingConfirmation,type ConfirmationReceipt} from './candidateConfirmations';
+import {sameCandidateDecision,type SavedCandidate} from './candidateSets';
 import type {CandidateReviewController} from './candidateReviewState';
 
 export function createCandidateConfirmationState(review:CandidateReviewController,client=candidateConfirmations,
@@ -13,7 +13,8 @@ export function createCandidateConfirmationState(review:CandidateReviewControlle
  function locks(){review.state.confirmationLocks=Object.fromEntries(state.pending.map(p=>[p.candidateId,true]))}
  function reset(nextOwner:string,nextBatch:string){
   epoch++;
-  if(owner&&nextOwner!==owner){try{store().clearOwner(owner)}catch{/* Reads remain owner scoped even if storage is inaccessible. */}}
+  // A session change clears only this view. Unknown requests remain in the
+  // original owner's partition until a receipt or a proven zero-write failure.
   owner=nextOwner;batch=nextBatch;
   Object.assign(state,{pending:[],consent:{},receipts:[],busy:'',error:'',notice:'',storageError:false});
   if(owner&&batch){try{state.pending=store().read(owner,batch)}catch{state.storageError=true;state.error='本次确认的恢复信息无法读取，暂不能发起新确认。请保留当前页面并检查浏览器存储。'}}
@@ -23,7 +24,7 @@ export function createCandidateConfirmationState(review:CandidateReviewControlle
  function canConfirm(row:SavedCandidate){
   return !!owner&&!state.storageError&&!state.busy&&state.pending.length<20&&!review.state.confirming&&review.canSave(row)&&
    row.decision_revision>0&&!!row.decision&&
-   JSON.stringify(review.state.drafts[row.id])===JSON.stringify(row.decision)&&state.consent[row.id]===true;
+   sameCandidateDecision(review.state.drafts[row.id],row.decision)&&state.consent[row.id]===true;
  }
  function persist(values:PendingConfirmation[]){store().write(owner,batch,values);state.pending=values;locks()}
  function accept(p:PendingConfirmation,receipt:ConfirmationReceipt){
@@ -65,11 +66,13 @@ export function createCandidateConfirmationState(review:CandidateReviewControlle
   try{
    const targetRevision=decision.action==='link_case'?await client.targetRevision(decision.target_case_id!):null;
    if(!active())return;
-   const pending:PendingConfirmation={setId:set.id,candidateId:row.id,request:{operation_key:key(),
+   // randomUUID uses only the server's safe operation-key alphabet. Validate
+   // before storage/POST as well, including when a custom key factory is used.
+   const pending=parsePending({setId:set.id,candidateId:row.id,request:{operation_key:key(),
     expected_analysis_version:set.analysis_version,expected_batch_revision:set.batch_revision,
     expected_snapshot_sha256:set.snapshot_sha256,expected_decision_revision:row.decision_revision,
     action:decision.action,source_refs:[...decision.source_refs],target_case_id:decision.target_case_id,
-    expected_target_review_revision:targetRevision,consent:true}};
+    expected_target_review_revision:targetRevision,consent:true}});
    // Durably retain the exact request before POST. Failure here sends nothing.
    persist([...state.pending,pending]);
    await execute(pending,false);

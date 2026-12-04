@@ -13,12 +13,13 @@ export interface ConfirmationReceipt {
  review_revision:number|null;review_status:string|null;confirmed_at:string;
 }
 const id=(x:unknown):x is string=>typeof x==='string'&&x.trim().length>0&&x.length<=200;
+const operationKey=(x:unknown):x is string=>typeof x==='string'&&x.length>=1&&x.length<=200&&!/[^A-Za-z0-9_-]/.test(x);
 const integer=(x:unknown):x is number=>Number.isSafeInteger(x)&&Number(x)>=0;
 const invalid=():never=>{throw Error('确认信息无法核验，请查询原请求结果')};
 
 export function parsePending(value:any):PendingConfirmation {
  const r=value?.request;
- if(!id(value?.setId)||!id(value?.candidateId)||!r||!id(r.operation_key)||
+ if(!id(value?.setId)||!id(value?.candidateId)||!r||!operationKey(r.operation_key)||
   !integer(r.expected_analysis_version)||r.expected_analysis_version<1||
   !integer(r.expected_batch_revision)||!integer(r.expected_decision_revision)||r.expected_decision_revision<1||
   typeof r.expected_snapshot_sha256!=='string'||!/^[a-f0-9]{64}$/.test(r.expected_snapshot_sha256)||
@@ -62,7 +63,8 @@ export const candidateConfirmations={
    {method:'POST',cache:'no-store',body:JSON.stringify(safe.request)},false),safe);
  },
  async receipt(pending:PendingConfirmation){
-  return parseReceipt(await api(`/api/v1/notice-candidate-confirmations/${encodeURIComponent(pending.request.operation_key)}`,{cache:'no-store'}),pending);
+  const safe=parsePending(pending);
+  return parseReceipt(await api(`/api/v1/notice-candidate-confirmations/${encodeURIComponent(safe.request.operation_key)}`,{cache:'no-store'}),safe);
  },
 };
 

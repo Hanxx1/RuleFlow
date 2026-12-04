@@ -57,6 +57,23 @@ describe('saved candidate transport',()=>{
 });
 
 describe('candidate review lifecycle',()=>{
+ it.each([false,true])('retains the edit baseline across a failed read (edited=%s)',async edited=>{
+  const client=fakeClient(),c=createCandidateReviewState(client);c.reset('owner','batch');await c.load();
+  if(edited)c.state.drafts.candidate.title='我的本地修改';
+  client.latest.mockRejectedValueOnce(Error('offline'));await c.load();
+  expect(c.state.blocked).toBe(true);await c.save('candidate');expect(client.save).not.toHaveBeenCalled();
+  const newer=sample();newer.candidates[0].decision_revision=2;
+  newer.candidates[0].decision={action:'ignore',title:'另一端已保存',source_refs:[],target_case_id:null};
+  client.latest.mockResolvedValue(newer);await c.load();
+  expect(c.state.drafts.candidate.title).toBe(edited?'我的本地修改':'另一端已保存');
+  expect(c.state.notice.includes('原输入已保留')).toBe(edited);
+  client.save.mockImplementationOnce(async(_set,row,decision)=>{
+   expect(row.decision_revision).toBe(2);
+   return {candidate_id:row.id,decision_revision:3,decision};
+  });
+  await c.save('candidate');
+  expect(client.save.mock.calls[0][2].title).toBe(edited?'我的本地修改':'另一端已保存');
+ });
  it('uses newer server drafts when the local copy was not edited',async()=>{
   const client=fakeClient(),c=createCandidateReviewState(client);c.reset('owner','batch');await c.load();
   const newer=sample();newer.candidates[0].decision_revision=1;

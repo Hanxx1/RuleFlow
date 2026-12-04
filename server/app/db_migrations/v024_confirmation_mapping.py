@@ -1,7 +1,8 @@
-"""RF-016 v24 payload only. The shared runner owns locks and ledger writes.
+"""RF-016 archived v024 payload, registered formally as v23 by #89.
 
+The archived VERSION=24 is not a discovery registration or the AI ledger v24.
 No bootstrap registration, commit, executescript or migration ledger mutation.
-The SQL is the confirmed v24 payload; CHECKSUM uses its UTF-8 LF-normalized text
+The SQL retains its reviewed archive identity; CHECKSUM uses its UTF-8 LF-normalized text
 so Git's Windows checkout line endings cannot change the registered digest.
 """
 import hashlib

@@ -1,12 +1,13 @@
-"""Authenticated RF-016 confirmation and recovery; v24 is a deployment gate."""
+"""Authenticated RF-016 confirmation and recovery; v23 is a deployment gate."""
 from contextlib import contextmanager
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Path
 
 from .. import auth
 from ..services.documents import document_root
 from ..services.notice_candidate_confirmation import (
-    ConfirmationError, ConfirmationRequest, confirm_candidate, read_confirmation,
+    ConfirmationError, ConfirmationRequest, OPERATION_KEY_PATTERN, confirm_candidate, read_confirmation,
 )
 from .common import data
 from .form_context import NoStoreRoute
@@ -35,7 +36,8 @@ def confirm(set_id: str, candidate_id: str, body: ConfirmationRequest, user=Depe
 
 
 @router.get('/api/v1/notice-candidate-confirmations/{operation_key}')
-def receipt(operation_key: str, user=Depends(auth.current_user)):
+def receipt(operation_key: Annotated[str, Path(min_length=1, max_length=200,
+        pattern=OPERATION_KEY_PATTERN)], user=Depends(auth.current_user)):
     try:
         result = read_confirmation(_connection, owner_id=user['id'], operation_key=operation_key)
     except ConfirmationError as exc:

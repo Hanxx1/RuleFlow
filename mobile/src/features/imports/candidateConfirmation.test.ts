@@ -47,13 +47,28 @@ describe('confirmation transport and journal',()=>{
   expect(fetch).toHaveBeenCalledTimes(1);expect(fetch.mock.calls[0][1]).toMatchObject({method:'POST',cache:'no-store',headers:{Authorization:'Bearer access'}});
   expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual(pending().request);
  });
- it('checks receipt identity for both POST and GET and encodes keys',async()=>{
-  const p=pending();p.request.operation_key='key/one';
+ it('checks receipt identity for both POST and GET with a safe operation key',async()=>{
+  const p=pending();p.request.operation_key='Key_09-one';
   const fetch=vi.fn().mockResolvedValue(response({data:receipt(p)}));vi.stubGlobal('fetch',fetch);
-  await expect(candidateConfirmations.receipt(p)).resolves.toMatchObject({operation_key:'key/one'});
-  expect(fetch.mock.calls[0][0]).toContain('key%2Fone');
+  await expect(candidateConfirmations.receipt(p)).resolves.toMatchObject({operation_key:'Key_09-one'});
+  expect(fetch.mock.calls[0][0]).toContain('/notice-candidate-confirmations/Key_09-one');
   fetch.mockResolvedValue(response({data:{...receipt(p),candidate_id:'other'}}));
   await expect(candidateConfirmations.confirm(p)).rejects.toThrow('无法核验');
+ });
+ it.each(['A','a'.repeat(200),'550e8400-e29b-41d4-a716-446655440000'])('accepts safe boundary and UUID keys: %s',async key=>{
+  const p=pending();p.request.operation_key=key;
+  const fetch=vi.fn().mockImplementation(async()=>response({data:receipt(p)}));vi.stubGlobal('fetch',fetch);
+  await expect(candidateConfirmations.confirm(p)).resolves.toEqual(receipt(p));
+  await expect(candidateConfirmations.receipt(p)).resolves.toEqual(receipt(p));
+  const j=confirmationJournal(memory());j.write('owner','batch',[p]);expect(j.read('owner','batch')).toEqual([p]);
+ });
+ it.each(['','a'.repeat(201),'key/one','key\\one','.', '..','key%2Fone','key?one','key#one',' key','key ','key\n','键'])('rejects unsafe keys before transport or journal writes: %j',async key=>{
+  const p=pending();p.request.operation_key=key;const fetch=vi.fn();vi.stubGlobal('fetch',fetch);
+  await expect(candidateConfirmations.confirm(p)).rejects.toThrow();
+  await expect(candidateConfirmations.receipt(p)).rejects.toThrow();expect(fetch).not.toHaveBeenCalled();
+  const storage=memory(),j=confirmationJournal(storage);expect(()=>j.write('owner','batch',[p])).toThrow();expect(storage.length).toBe(0);
+  storage.setItem('campusweave:candidate-confirmation:owner:batch',JSON.stringify([p]));
+  expect(()=>j.read('owner','batch')).toThrow();expect(storage.length).toBe(1);
  });
  it.each(['case_id','evidence','revision','action','timestamp'])('rejects invalid receipt %s',kind=>{
   const value:any=receipt();if(kind==='case_id')value.case_id=null;if(kind==='evidence')value.evidence_map=[];
@@ -81,6 +96,17 @@ describe('confirmation transport and journal',()=>{
 });
 
 describe('confirmation lifecycle',()=>{
+ it('stops on an unsafe recovered key without replacing it or sending a request',async()=>{
+  const storage=memory(),p=pending();p.request.operation_key='legacy/key';
+  storage.setItem('campusweave:candidate-confirmation:owner:batch',JSON.stringify([p]));
+  const {c,client,key}=await fixture(storage);await c.confirm('candidate');await c.recover('legacy/key',true);
+  expect(c.state.storageError).toBe(true);expect(client.confirm).not.toHaveBeenCalled();expect(key).not.toHaveBeenCalled();
+  expect(storage.getItem('campusweave:candidate-confirmation:owner:batch')).toBe(JSON.stringify([p]));
+ });
+ it('validates a generated key before persisting or sending it',async()=>{
+  const {c,client,key,journal}=await fixture();key.mockReturnValue('bad/key');await c.confirm('candidate');
+  expect(client.confirm).not.toHaveBeenCalled();expect(journal.read('owner','batch')).toEqual([]);expect(c.state.error).toContain('未发送');
+ });
  it('requires a saved unchanged decision and explicit consent',async()=>{
   const {c,review,client}=await fixture();const row=review.state.data!.candidates[0];
   c.state.consent.candidate=false;await c.confirm('candidate');expect(client.confirm).not.toHaveBeenCalled();
@@ -164,10 +190,36 @@ describe('confirmation lifecycle',()=>{
   const storage=memory(),j=confirmationJournal(storage);j.write('owner','batch',[pending()]);storage.setItem(storage.key(0)!,'bad json');
   const {c,client}=await fixture(storage);await c.confirm('candidate');expect(c.state.storageError).toBe(true);expect(client.confirm).not.toHaveBeenCalled();
  });
- it('clears old owner recovery state and discards late POST results on account switch',async()=>{
+ it('keeps an unknown request in its original owner partition across account switches',async()=>{
   const {c,review,client,journal}=await fixture(),d=deferred<any>();client.confirm.mockReturnValue(d.promise);
   const work=c.confirm('candidate');review.reset('other','batch');c.reset('other','batch');d.resolve(receipt());await work;
-  expect(journal.read('owner','batch')).toEqual([]);expect(c.state.pending).toEqual([]);expect(c.state.notice).toBe('');expect(review.state.data).toBeNull();
+  const original=pending();
+  expect(journal.read('owner','batch')).toEqual([original]);expect(c.state.pending).toEqual([]);expect(c.state.notice).toBe('');expect(review.state.data).toBeNull();
+  expect(journal.read('other','batch')).toEqual([]);
+  await c.recover('original-key',true);expect(client.confirm).toHaveBeenCalledTimes(1);
+  review.reset('owner','batch');await review.load();c.reset('owner','batch');
+  expect(c.state.pending).toEqual([original]);expect(c.canConfirm(review.state.data!.candidates[0])).toBe(false);
+  client.receipt.mockRejectedValueOnce({status:404,code:'CONFIRMATION_NOT_FOUND'});
+  await c.recover('original-key');expect(client.receipt).toHaveBeenCalledWith(original);
+  await c.recover('original-key',true);expect(client.confirm).toHaveBeenLastCalledWith(original);
+  expect(journal.read('owner','batch')).toEqual([]);
+ });
+ it('retains an unknown request across logout and login without creating another key',async()=>{
+  const {c,review,client,journal,key}=await fixture();client.confirm.mockRejectedValueOnce(Error('response lost'));
+  await c.confirm('candidate');const original=journal.read('owner','batch')[0];
+  review.reset();c.reset('','');expect(c.state.pending).toEqual([]);expect(journal.read('owner','batch')).toEqual([original]);
+  review.reset('owner','batch');await review.load();c.reset('owner','batch');
+  await c.confirm('candidate');expect(key).toHaveBeenCalledTimes(1);
+  await c.recover(original.request.operation_key);expect(client.receipt).toHaveBeenCalledWith(original);
+ });
+ it('confirms a restored draft after editing and reverting values regardless of field order',async()=>{
+  const {c,review,client}=await fixture(),row=review.state.data!.candidates[0];
+  // Server JSON and reconstructed local objects can have different insertion order.
+  review.state.drafts.candidate={target_case_id:null,source_refs:['src:one'],title:row.decision!.title,action:'create_case'};
+  c.state.consent.candidate=true;expect(c.canConfirm(row)).toBe(true);
+  review.state.drafts.candidate.title='临时修改';c.state.consent.candidate=true;expect(c.canConfirm(row)).toBe(false);
+  review.state.drafts.candidate.title=row.decision!.title;c.state.consent.candidate=true;
+  await c.confirm('candidate');expect(client.confirm).toHaveBeenCalledTimes(1);
  });
  it('ignores a late response after a session generation change',async()=>{
   setSession('first','');const {c,review,client}=await fixture(),d=deferred<any>();client.confirm.mockReturnValue(d.promise);

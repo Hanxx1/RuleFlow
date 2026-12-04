@@ -14,13 +14,13 @@
 
 集合显式返回id、batch_id、analysis_version、batch_revision、snapshot_sha256、created_at、persisted、review_required、review_reasons、candidates。候选项包含id、decision_revision、decision及confirmation。候选内容只投影kind、title、course_id、UNKNOWN资格、source_refs、quoted_sources、review_reasons、summary和references；references为对应原句、source_id、Document/line定位。不返回内部source_snapshot、owner、磁盘路径、来源元数据或整个内部分析对象。
 
-`confirmation`是同owner/集合/候选的最小成功回执投影：`{action, case_id}`，没有已知回执返回null。读取与投影处于同一SAVEPOINT。v24表未安装时不造表，读取与草稿可独立工作；存在回执表时，保存服务在同一BEGIN IMMEDIATE锁内先查终态，create/link/ignore正式确认过的候选统一409 CANDIDATE_ALREADY_FINAL。数据库原有终态触发器继续保留。
+`confirmation`是同owner/集合/候选的最小成功回执投影：`{action, case_id}`，没有已知回执返回null。读取与投影处于同一SAVEPOINT。v23 确认表未安装时不造表，读取与草稿可独立工作；存在回执表时，保存服务在同一BEGIN IMMEDIATE锁内先查终态，create/link/ignore正式确认过的候选统一409 CANDIDATE_ALREADY_FINAL。数据库原有终态触发器继续保留。
 
 错误包括401未登录、404不存在/越权/目标不可用、422草稿格式或来源引用无效、409版本/来源过期、决策CAS冲突或候选已终态。不可预期失败返回500 CANDIDATE_INTERNAL_ERROR及no-store，不回显底层错误。生成POST接口没有注册。
 
 ## 页面及状态
 
-来源页新增“核对已保存候选”，进入`/imports/{batch_id}/review`；替换原工具占位页，旧单事项分析入口保持原行为。页面加载现有候选，查看已授权原句，编辑标题、选择引用和create/link/ignore，保存核对草稿。关联目标复用已有认证Case列表接口，按名称搜索、每次最多100项，仅提供draft/review/in_progress目标；不要求用户填写数据库ID，保存时服务端再次核owner。
+来源页新增“核对已保存候选”，进入`/imports/{batch_id}/review`；替换原工具占位页，旧单事项分析入口保持原行为。页面加载现有候选，查看已授权原句，编辑标题、选择引用和create/link/ignore，保存核对草稿。关联目标复用已有认证Case列表接口，按名称搜索、每次最多100项，仅提供draft/review/in_progress目标；不要求用户填写数据库ID，保存时服务端在同一写锁内再次核 owner 及 draft/review/in_progress 状态，其他状态返回 CASE_NOT_WRITABLE。
 
 - 未保存、最新零候选、过期、读取失败分别呈现；不自动生成或以样例替代。
 - 同一候选重读时只保留实际改过的本地输入，未编辑的旧值采用服务器新草稿，避免覆盖其他端改动。
@@ -53,7 +53,7 @@ node scripts/test-candidate-review-browser.cjs
 
 页面现在消费既有 `POST /api/v1/notice-candidate-sets/{set_id}/candidates/{candidate_id}/confirm` 和 `GET /api/v1/notice-candidate-confirmations/{operation_key}`，不新增接口或DTO。先保存核对草稿，当前输入必须与已保存决策一致，并逐项明确同意，才能 create_case/link_case/ignore。草稿或保存版本变化会清除同意。关联已有事项时，先读取该目标原 Review 接口的当前 revision；明确无 Review 使用0，读取失败不发送确认。取消或未同意零发送。成功后草稿禁改，可打开事项继续核对日期与行动，事项确认本身不创建Task。
 
-POST前，将精确请求保存在当前标签页 sessionStorage，按 owner/批次隔离；只含操作键、集合/候选ID、预期版本/hash、动作、目标及来源引用，不存原文、标题、模型结果或凭据。存储不可用或记录损坏时不发新确认。恢复记录最多20项，不自动覆盖未核实请求；离开页面保留，刷新重开可读。当前页面退出/换账户时清除原账户恢复记录并丢弃迟到结果；卸载清内存、保留原账户待核实请求。仅支持当前浏览器标签页的刷新/重开，不承诺关闭标签页后保留，也不跨设备同步。
+POST前，将精确请求保存在当前标签页 sessionStorage，按 owner/批次隔离；只含操作键、集合/候选ID、预期版本/hash、动作、目标及来源引用，不存原文、标题、模型结果或凭据。存储不可用或记录损坏时不发新确认。恢复记录最多20项，不自动覆盖未核实请求；离开页面保留，刷新重开可读。当前页面退出/换账户时只清空内存状态并丢弃迟到结果，原账户未决请求保留在其分区；切回原账户后只能查询原回执或按原键原请求手动重试；卸载清内存、保留原账户待核实请求。仅支持当前浏览器标签页的刷新/重开，不承诺关闭标签页后保留，也不跨设备同步。
 
 传输失败、非法成功响应、未知HTTP错误及操作键冲突均保持结果未知，锁定对应候选的草稿和新确认，其他候选可继续。用户可查询原回执，或手动按原键及原请求重试；POST禁用自动鉴权重放，不自动换键、重试或更新目标版本。回执404仅表示暂未查到成功，不视作失败。仅服务端明确的零写入业务拒绝会解除该请求，要求重新读取核对。回执严格核 operation/set/candidate、分析及决策版本、动作、目标和依据映射；来源或新分析变化不阻止查询旧成功回执，也不将其套用到新候选。
 
@@ -64,3 +64,14 @@ POST前，将精确请求保存在当前标签页 sessionStorage，按 owner/批
 复现：按根README启动后端，前端运行 `npm.cmd --prefix mobile run dev -- --host 127.0.0.1 --port 5207 --strictPort`；仅执行浏览器合成验证时，配置本机已有 `PLAYWRIGHT_MODULE` 并运行 `node scripts/test-candidate-confirmation-browser.cjs`。输出 `.runtime/candidate-confirmation-browser/results.json` 和合成截图。前后端定向命令及失败记录见[C记录](records/C_notice_case.md)。
 
 合入前置为 #90/#91 和 #89（含正式v23注册），编号安排同步 #92；未代合并任何PR。现增量不开放联网生成保存、课程多目标执行、RF-018重复建议或批量确认，不代表从普通新导入到多事项办理的完整链路已验收。未运行真实模型、真实用户旧库或Android，无APK；当前改动仅本地保存。
+
+
+## 2026-12-04 增量复审收口
+
+同步 main `fcbd7ca`、#90 文档解冲突及 #89 操作键修复。两份独立路由注册均保留；与最新 main 逐字段比较，既有 OpenAPI 不变，仅新增确认/草稿共5条路径及3个请求模型。#91/#93 组合契约一致，摘要为 `67a0aead2d6d320d5d4d69d58aa4c3d74445f7d4c78bfb71e7de48d4d67210f3`。
+
+重读失败后保留最后成功读取的草稿基准并阻止保存；重读成功时未编辑旧稿采用服务端新稿，真实本地编辑继续保留并提示核对。关联目标的可写状态在草稿 CAS 同一事务内检查，归档或完成事项不可关联。#91 终态测试现在使用默认 v23 和真实确认服务，不手工重复建表。
+
+正式确认以 action/title/target_case_id/source_refs 的字段值核对草稿，不依赖 JSON 键顺序。退出和换账户仅清页面，未核实请求不会删除；迟到响应不能写入新账户分区。操作键在生成、POST、GET 和恢复读取时均按 `[A-Za-z0-9_-]{1,200}` 校验。新增回归覆盖 A 响应丢失→B→A、退出重登、恢复后编辑改回原值及原键恢复。
+
+本轮前端58文件521项、类型检查及Web构建通过；后端正式接口/确认/迁移三文件80项通过。启动、组合契约、文档及路径检查通过。未重跑浏览器脚本、真实模型或 Android；详细命令及限制见C记录。增量未提交推送，未代合并PR。

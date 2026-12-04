@@ -5,6 +5,7 @@ from contextlib import closing, contextmanager
 import json
 from pathlib import Path
 import sqlite3
+from urllib.parse import quote
 
 import pytest
 
@@ -205,6 +206,64 @@ def test_http_envelope_auth_no_store_and_receipt(ready):
     recovered = client.get('/api/v1/notice-candidate-confirmations/confirm-1', headers=headers)
     assert recovered.json()['data'] == response.json()['data']
     assert recovered.headers['cache-control'] == 'no-store'
+
+
+@pytest.mark.parametrize('key', ['A', 'Ab09_-', 'a' * 200,
+    '550e8400-e29b-41d4-a716-446655440000'])
+def test_safe_operation_keys_roundtrip_and_replay(ready, key):
+    from app.auth import issue
+    kwargs, c, result = ready
+    headers = {'Authorization': 'Bearer ' + issue(kwargs['owner_id'], 'access')}
+    path = f"/api/v1/notice-candidate-sets/{result['id']}/candidates/{result['candidates'][0]['id']}/confirm"
+    request = arguments(ready, operation_key=key)['request']
+    response = client.post(path, headers=headers, json=request)
+    assert response.status_code == 200, response.text
+    expected = response.json()['data']
+    before = list(c.iterdump())
+    recovered = client.get('/api/v1/notice-candidate-confirmations/' + key, headers=headers)
+    assert recovered.status_code == 200, recovered.text
+    assert recovered.json()['data'] == expected
+    assert recovered.headers['cache-control'] == 'no-store'
+    assert client.post(path, headers=headers, json=request).json()['data'] == expected
+    assert list(c.iterdump()) == before
+
+
+@pytest.mark.parametrize('key', ['', 'a' * 201, 'key/one', 'key\\one', '.', '..',
+    'key%2Fone', 'key?one', 'key#one', ' key', 'key ', 'key\n', '键'])
+def test_unsafe_operation_keys_rejected_before_writes_or_reads(ready, key):
+    from app.auth import issue
+    kwargs, c, result = ready
+    headers = {'Authorization': 'Bearer ' + issue(kwargs['owner_id'], 'access')}
+    before = list(c.iterdump())
+    with pytest.raises(ConfirmationError, match='^CONFIRMATION_INVALID$'):
+        confirm_candidate(**arguments(ready, operation_key=key))
+    # Even internal receipt consumers reject the key before opening a connection.
+    def unopened():
+        pytest.fail('invalid key must not open a database connection')
+    with pytest.raises(ConfirmationError, match='^CONFIRMATION_INVALID$'):
+        read_confirmation(unopened, owner_id=kwargs['owner_id'], operation_key=key)
+    path = f"/api/v1/notice-candidate-sets/{result['id']}/candidates/{result['candidates'][0]['id']}/confirm"
+    rejected = client.post(path, headers=headers, json=arguments(ready, operation_key=key)['request'])
+    assert rejected.status_code == 422
+    assert rejected.headers['cache-control'] == 'no-store'
+    recovered = client.get('/api/v1/notice-candidate-confirmations/' + quote(key, safe=''), headers=headers)
+    # Empty/dot/slash segments do not resolve this route; other invalid segments
+    # are rejected by its declared path validator.
+    assert recovered.status_code in (404, 422), recovered.text
+    if recovered.status_code == 422:
+        assert recovered.headers['cache-control'] == 'no-store'
+    assert list(c.iterdump()) == before
+
+
+def test_operation_key_openapi_constraints_match_post_and_get():
+    from app.main import app
+    schema = app.openapi()
+    body = schema['components']['schemas']['ConfirmationRequest']['properties']['operation_key']
+    lookup = schema['paths']['/api/v1/notice-candidate-confirmations/{operation_key}']['get']
+    parameter = next(p['schema'] for p in lookup['parameters'] if p['name'] == 'operation_key')
+    for item in (body, parameter):
+        assert item['pattern'] == r'^[A-Za-z0-9_-]{1,200}$'
+        assert item['minLength'] == 1 and item['maxLength'] == 200
 
 
 def test_two_candidates_http_confirmation_keeps_action_confirmation_separate(ready):

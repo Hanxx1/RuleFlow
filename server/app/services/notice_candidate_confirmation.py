@@ -1,11 +1,12 @@
 """RF-016 single-candidate confirmation, with no Provider or Task execution.
 
 The host supplies authenticated identity, an idle connection and controlled
-original storage. v24 must be installed by the shared runner before exposure.
+original storage. v23 must be installed by the shared runner before exposure.
 """
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from typing import Literal
 
@@ -23,9 +24,12 @@ class ConfirmationError(ValueError):
         super().__init__(code)
 
 
+OPERATION_KEY_PATTERN = r'^[A-Za-z0-9_-]{1,200}$'
+
+
 class ConfirmationRequest(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
-    operation_key: str = Field(min_length=1, max_length=200)
+    operation_key: str = Field(min_length=1, max_length=200, pattern=OPERATION_KEY_PATTERN)
     expected_analysis_version: int = Field(gt=0)
     expected_batch_revision: int = Field(ge=0)
     expected_snapshot_sha256: str = Field(pattern=r'^[0-9a-f]{64}$')
@@ -62,6 +66,8 @@ def _ready(connection):
 
 
 def read_confirmation(open_connection, *, owner_id, operation_key):
+    if not isinstance(operation_key, str) or re.fullmatch(OPERATION_KEY_PATTERN, operation_key) is None:
+        raise ConfirmationError('CONFIRMATION_INVALID', 422)
     with open_connection() as connection:
         _ready(connection)
         row = connection.execute('SELECT response_json FROM notice_candidate_confirmations '
