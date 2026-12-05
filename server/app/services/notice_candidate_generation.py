@@ -8,7 +8,9 @@ Each invocation owns its counters; they are NOT RF-009/010 durable budgets.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 import json
+import re
 from typing import Callable
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -58,8 +60,58 @@ def _json(value):
     return json.dumps(value, ensure_ascii=False, separators=(',', ':'))
 
 
+def _privacy_result(text):
+    # Inspect bounded adjacent token windows rather than compacting the whole
+    # document: unrelated numeric rows must not hide an embedded split phone.
+    # All offsets and the actual text sent to the model remain original.
+    groups = list(re.finditer(r'[0-9]+', text))
+    for index, first in enumerate(groups):
+        pieces = [first.group()]
+        prior, size = first, len(pieces[0])
+        for following in groups[index + 1:index + 20]:
+            gap = text[prior.end():following.start()]
+            size += len(following.group())
+            if not gap.isspace() or len(gap) > 8 or size > 20:
+                break
+            pieces.append(following.group())
+            prior = following
+            if size < 8:
+                continue
+            # A complete, valid YYYY / MM / DD is an ordinary split date.
+            if len(pieces) == 3 and [len(p) for p in pieces] == [4, 2, 2]:
+                try:
+                    date(*(int(p) for p in pieces))
+                except ValueError:
+                    pass
+                else:
+                    prefix = text[max(0, first.start() - 16):first.start()]
+                    if not re.search(r'(学号|证件|身份证|卡号|手机|电话)\s*[:：]?\s*$', prefix):
+                        continue
+            _reject('CANDIDATE_PRIVACY_REVIEW_REQUIRED')
+    # Email windows include at most five whitespace-separated ASCII fragments
+    # and at most 344 characters. Do not combine unrelated rows globally.
+    groups = list(re.finditer(r'[A-Za-z0-9@._+\-]+', text))
+    for index, first in enumerate(groups):
+        compact, prior = first.group(), first
+        positions = list(range(first.start(), first.end()))
+        for following in groups[index + 1:index + 5]:
+            gap = text[prior.end():following.start()]
+            compact += following.group()
+            if not gap.isspace() or len(gap) > 8 or len(compact) > 344:
+                break
+            prior = following
+            positions.extend(range(following.start(), following.end()))
+            if '@' in compact:
+                for finding in analyze_privacy(compact)['findings']:
+                    if (finding.get('type') == 'email'
+                            and positions[finding['end'] - 1] - positions[finding['start']] + 1
+                            != finding['end'] - finding['start']):
+                        _reject('CANDIDATE_PRIVACY_REVIEW_REQUIRED')
+    return analyze_privacy(text)
+
+
 def _private_text(text):
-    result = analyze_privacy(text)
+    result = _privacy_result(text)
     if result['unsupported_types']:
         _reject('CANDIDATE_PRIVACY_REVIEW_REQUIRED')
     return result['redacted_text']
@@ -70,7 +122,7 @@ def _private_rows(rows):
     # across that whole body, then intersect original code-point intervals
     # with each row. Never derive locations from the shorter redacted body.
     text = '\n'.join(value for _, value in rows)
-    result = analyze_privacy(text)
+    result = _privacy_result(text)
     if result['unsupported_types'] or result['offset_unit'] != 'unicode_code_point':
         _reject('CANDIDATE_PRIVACY_REVIEW_REQUIRED')
     findings = result['findings']

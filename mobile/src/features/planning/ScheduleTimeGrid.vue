@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,nextTick,onMounted,ref,watch} from 'vue';
-import {layoutDays,kindLabels,minuteLabel,type GridItem,type Segment} from './scheduleGrid';
-const props=defineProps<{sample?:boolean;items:GridItem[];days:string[];evidence:Record<string,string>}>();
+import {layoutDays,gridEvidence,gridKind,minuteLabel,type GridItem,type Segment} from './scheduleGrid';
+const props=defineProps<{sample?:boolean;incomplete?:boolean;items:GridItem[];days:string[];evidence:Record<string,string>}>();
 const emit=defineEmits<{select:[item:GridItem,trigger:HTMLElement];day:[day:string]}>();
 const scroller=ref<HTMLElement|null>(null);
 const layout=computed(()=>layoutDays(props.items,props.days));
@@ -26,19 +26,19 @@ const shortSlots=computed(()=>layout.value.days.flatMap(day=>day.segments.filter
 const minuteHeight=3;
 const columns=computed(()=>`38px repeat(${layout.value.days.length}, minmax(0,1fr))`);
 const style=(s:Segment)=>({top:`${s.start*minuteHeight}px`,height:`${(s.end-s.start)*minuteHeight}px`,left:`calc(${s.lane*100/s.lanes}% + 1px)`,width:`calc(${100/s.lanes}% - 2px)`});
-function needsReview(item:GridItem){return !item.evidence_ids.length||item.evidence_ids.some(id=>!props.evidence[id])}
+function needsReview(item:GridItem){return !item.evidence_ids.length||item.evidence_ids.some(id=>!gridEvidence(item,id,props.evidence))}
 function choose(item:GridItem,event:Event){emit('select',item,event.currentTarget as HTMLElement)}
 onMounted(()=>{if(scroller.value)scroller.value.scrollTop=480*minuteHeight});
 </script>
 <template>
  <div :class="['time-grid-shell',{'time-grid-shell--week':days.length>1}]">
   <p v-if="layout.errors.length" class="notice notice--danger" role="alert">{{layout.errors.join('；')}}</p>
-  <p v-if="layout.days.every(d=>!d.segments.length)" class="grid-empty" role="status">{{days.length===1?'当天':'本周'}}没有{{sample?'样例':''}}安排</p>
+  <p v-if="!incomplete && layout.days.every(d=>!d.segments.length)" class="grid-empty" role="status">{{days.length===1?'当天':'本周'}}没有{{sample?'样例':''}}安排</p>
   <section v-if="shortSlots.length" class="grid-short-slots" aria-label="短时段完整标题">
    <h3>短时段</h3>
    <p>完整标题在这里查看，点击打开详情。</p>
    <button v-for="s in shortSlots" :key="s.day+s.item.id" type="button" :data-short-item="s.item.id" @click="choose(s.item,$event)">
-    <span class="short-slot-time">{{days.length>1?s.day.slice(5)+' · ':''}}{{minuteLabel(s.start)}}–{{minuteLabel(s.end)}} · {{kindLabels[s.item.kind]}}</span>
+    <span class="short-slot-time">{{days.length>1?s.day.slice(5)+' · ':''}}{{minuteLabel(s.start)}}–{{minuteLabel(s.end)}} · {{gridKind(s.item)}}</span>
     <strong>{{s.item.title}}</strong><span v-if="needsReview(s.item)" class="short-slot-status">待核对</span><span v-if="s.conflict" class="short-slot-status">时间重叠</span>
    </button>
   </section>
@@ -48,17 +48,17 @@ onMounted(()=>{if(scroller.value)scroller.value.scrollTop=480*minuteHeight});
     <button v-for="day in days" :key="'header'+day" class="grid-date" type="button" :aria-label="'查看'+day+'日视图'" @click="emit('day',day)"><span>{{['日','一','二','三','四','五','六'][new Date(day+'T00:00:00Z').getUTCDay()]}}</span><small>{{Number(day.slice(8))}}</small></button>
     <div class="grid-ruler"><span v-for="hour in 25" :key="hour" :style="{top:`${(hour-1)*60*minuteHeight}px`}">{{minuteLabel((hour-1)*60)}}</span></div>
     <div v-for="day in displayDays" :key="day.day" class="grid-day" :data-day="day.day">
-     <button v-for="s in day.visible" :key="s.item.id" type="button" :class="['grid-block','grid-block--'+s.item.kind,{'grid-block--compact':(s.end-s.start)*minuteHeight<54,'grid-block--tiny':(s.end-s.start)*minuteHeight<16}]" :style="style(s)" :data-item="s.item.id" :aria-label="`${kindLabels[s.item.kind]} ${s.item.title} ${minuteLabel(s.start)}至${minuteLabel(s.end)}${s.conflict?'，时间重叠':''}${needsReview(s.item)?'，待核对':''}`" @click="choose(s.item,$event)"><strong>{{needsReview(s.item)?'待核对 · ':''}}{{s.item.title}}</strong><span>{{kindLabels[s.item.kind]}} · {{minuteLabel(s.start)}}</span><span v-if="s.conflict">时间重叠</span></button>
+     <button v-for="s in day.visible" :key="s.item.id" type="button" :class="['grid-block','grid-block--'+s.item.kind,{'grid-block--compact':(s.end-s.start)*minuteHeight<54,'grid-block--tiny':(s.end-s.start)*minuteHeight<16}]" :style="style(s)" :data-item="s.item.id" :aria-label="`${gridKind(s.item)} ${s.item.title} ${minuteLabel(s.start)}至${minuteLabel(s.end)}${s.conflict?'，时间重叠':''}${needsReview(s.item)?'，待核对':''}`" @click="choose(s.item,$event)"><strong>{{needsReview(s.item)?'待核对 · ':''}}{{s.item.title}}</strong><span>{{gridKind(s.item)}} · {{minuteLabel(s.start)}}</span><span v-if="s.conflict">时间重叠</span></button>
      <button v-for="g in day.groups" :key="'group'+g.start" type="button" class="grid-block grid-overlap" :data-overlap-count="g.segments.length" :style="{top:`${g.start*minuteHeight}px`,height:`${(g.end-g.start)*minuteHeight}px`}" :aria-label="`${day.day} ${minuteLabel(g.start)}至${minuteLabel(g.end)}，${g.segments.length}项时间重叠，展开安排`" @click="openOverlap(g,$event)"><strong>{{g.segments.length}}项</strong><span>重叠</span><span>点看</span><span v-if="g.segments.some(s=>needsReview(s.item))">待核对</span></button>
     </div>
    </div>
   </div>
   <dialog ref="overlapDialog" class="overlap-dialog" aria-label="重叠时段安排" @cancel.prevent="closeOverlap" @click="($event.target===overlapDialog)&&closeOverlap()">
    <template v-if="activeGroup"><header><h3>{{activeGroup.segments.length}}项安排 · 时间重叠</h3><button type="button" aria-label="关闭重叠安排" @click="closeOverlap">关闭</button></header><p>{{activeGroup.segments[0].day}} · 各项实际时间如下</p>
-    <button v-for="s in activeGroup.segments" :key="s.item.id" class="overlap-item" :data-overlap-item="s.item.id" type="button" @click="chooseOverlap(s.item)"><span>{{minuteLabel(s.start)}}–{{minuteLabel(s.end)}} · {{kindLabels[s.item.kind]}}</span><strong>{{s.item.title}}</strong><span v-if="needsReview(s.item)">待核对</span><span>查看详情 ›</span></button>
+    <button v-for="s in activeGroup.segments" :key="s.item.id" class="overlap-item" :data-overlap-item="s.item.id" type="button" @click="chooseOverlap(s.item)"><span>{{minuteLabel(s.start)}}–{{minuteLabel(s.end)}} · {{gridKind(s.item)}}</span><strong>{{s.item.title}}</strong><span v-if="needsReview(s.item)">待核对</span><span>查看详情 ›</span></button>
    </template>
   </dialog>
-  <details class="grid-index"><summary>时段索引 · 短时段也可在这里查看详情</summary><section v-for="day in layout.days" :key="day.day"><h3>{{day.day}}</h3><p v-if="!day.segments.length">当天没有{{sample?'样例':''}}安排</p><button v-for="s in day.segments" :key="s.item.id" type="button" :data-index-item="s.item.id" @click="choose(s.item,$event)">{{minuteLabel(s.start)}}–{{minuteLabel(s.end)}} · {{kindLabels[s.item.kind]}} · {{s.item.title}}<span v-if="needsReview(s.item)"> · 待核对</span><span v-if="s.conflict"> · 时间重叠</span></button></section></details>
+  <details class="grid-index"><summary>时段索引 · 短时段也可在这里查看详情</summary><section v-for="day in layout.days" :key="day.day"><h3>{{day.day}}</h3><p v-if="!incomplete && !day.segments.length">当天没有{{sample?'样例':''}}安排</p><button v-for="s in day.segments" :key="s.item.id" type="button" :data-index-item="s.item.id" @click="choose(s.item,$event)">{{minuteLabel(s.start)}}–{{minuteLabel(s.end)}} · {{gridKind(s.item)}} · {{s.item.title}}<span v-if="needsReview(s.item)"> · 待核对</span><span v-if="s.conflict"> · 时间重叠</span></button></section></details>
  </div>
 </template>
 <style scoped>

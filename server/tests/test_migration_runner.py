@@ -34,6 +34,13 @@ def modules(tmp_path, monkeypatch):
     runner._load_upgrades.cache_clear()
 
 
+@pytest.fixture(autouse=True)
+def isolated_application(modules, isolated_application):
+    # Run these registry/fault-injection tests against their own empty registry,
+    # before application startup, independently of shipped migration modules.
+    yield
+
+
 @pytest.fixture
 def db(tmp_path):
     with closing(sqlite3.connect(tmp_path / "v20.sqlite")) as connection:

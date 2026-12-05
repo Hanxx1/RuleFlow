@@ -170,7 +170,7 @@ def confirm_review(connection, owner_id: str, case_id: str, revision: int, actio
     timestamp = now()
     if source == "user_input":
         ref = "block:" + str(uuid.uuid4())
-        connection.execute("INSERT INTO evidence(id, owner_id, case_id, source_name, text, locator, page, created_at) VALUES(?,?,?,?,?,?,?,?)",
+        connection.execute("INSERT INTO evidence(id, owner_id, case_id, source_name, text, locator, page, created_at,source_kind) VALUES(?,?,?,?,?,?,?,?,'user_input')",
                            (ref, owner_id, case_id, "用户确认", f"用户确认截止日期为 {value}", "用户确认记录，不代表官方文件", None, timestamp))
         refs = [ref]
     connection.execute("UPDATE cases SET deadline=?,deadline_source=?,deadline_evidence_ids_json=?,updated_at=? WHERE id=? AND owner_id=?",
@@ -188,11 +188,12 @@ def confirm_review(connection, owner_id: str, case_id: str, revision: int, actio
         task_value, date_refs, task_source=resolved.get(action_id,(value,refs,source))
         if action_id in resolved and task_source=='user_input':
             ref='block:'+str(uuid.uuid4())
-            connection.execute('INSERT INTO evidence(id, owner_id, case_id, source_name, text, locator, page, created_at) VALUES(?,?,?,?,?,?,?,?)',(ref,owner_id,case_id,'用户确认',f'用户确认任务截止日期为 {task_value}','用户确认记录，不代表官方文件',None,timestamp))
+            connection.execute('INSERT INTO evidence(id, owner_id, case_id, source_name, text, locator, page, created_at,source_kind) VALUES(?,?,?,?,?,?,?,?,\'user_input\')',(ref,owner_id,case_id,'用户确认',f'用户确认任务截止日期为 {task_value}','用户确认记录，不代表官方文件',None,timestamp))
             date_refs=[ref]
         task_refs=sorted(set(action['evidence_ids'])|set(date_refs)|({planning['evidence_id']} if planning else set()))
-        connection.execute("""INSERT INTO tasks(id,owner_id,case_id,title,status,deadline,evidence_ids_json,created_at,updated_at,duration_minutes)
-            VALUES(?,?,?,?,'todo',?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+        connection.execute("""INSERT INTO tasks(id,owner_id,case_id,title,status,deadline,evidence_ids_json,created_at,updated_at,duration_minutes,origin)
+            VALUES(?,?,?,?,'todo',?,?,?,?,?,'review_confirmed') ON CONFLICT(id) DO UPDATE SET
+            content_revision=tasks.content_revision+(tasks.deadline IS NOT excluded.deadline OR tasks.evidence_ids_json IS NOT excluded.evidence_ids_json),
             deadline=excluded.deadline,evidence_ids_json=excluded.evidence_ids_json,updated_at=excluded.updated_at,
             status=CASE WHEN tasks.status='skipped' THEN 'todo' ELSE tasks.status END""", (task_id, owner_id, case_id, action["title"], task_value,
             json.dumps(task_refs), timestamp, timestamp, action.get("duration_minutes")))
@@ -204,7 +205,7 @@ def confirm_review(connection, owner_id: str, case_id: str, revision: int, actio
             before = compiled_task_id(owner_id, case_id, edge['before_action_id'], actions[edge['before_action_id']])
             after = compiled_task_id(owner_id, case_id, edge['after_action_id'], actions[edge['after_action_id']])
             edge_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f'review-edge:{owner_id}:{case_id}:{before}:{after}'))
-            connection.execute('INSERT OR IGNORE INTO task_edges VALUES(?,?,?,?,?)', (edge_id, owner_id, case_id, before, after))
+            connection.execute('INSERT OR IGNORE INTO task_edges(id,owner_id,case_id,before_task_id,after_task_id) VALUES(?,?,?,?,?)', (edge_id, owner_id, case_id, before, after))
             connection.execute('INSERT OR IGNORE INTO task_edge_evidence VALUES(?,?,?,?)',(edge_id,owner_id,json.dumps(edge['evidence_ids']),'document'))
     connection.execute("UPDATE case_reviews SET status='confirmed',decision_json=?,confirmed_at=? WHERE owner_id=? AND case_id=? AND revision=?",
                        (json.dumps(decision, ensure_ascii=False), timestamp, owner_id, case_id, revision))
