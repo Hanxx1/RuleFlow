@@ -15,6 +15,7 @@ const emit = defineEmits<{
 const OriginalCopyEditor = defineAsyncComponent(()=>import('./OriginalCopyEditor.vue'))
 const extended = shallowRef<File>()
 const draft = useImportDraftStore()
+const hasImportedDraft = Boolean(draft.text.trim() || draft.files.length)
 const text = ref(draft.text)
 const source = ref('导入的通知正文')
 const files = ref<File[]>([...draft.files])
@@ -240,7 +241,8 @@ async function accept(mappingSelection?:GenericMappingSelection) {
 <template>
   <section class="intake" aria-label="通知与附件">
     <h2>1. 核对通知和附件</h2>
-    <p>从导入页带入文字与已选文件。填写和导出在本机完成。</p>
+    <p v-if="hasImportedDraft">已带入当前导入草稿中的文字或文件，请先核对。</p>
+    <p>粘贴通知正文或选择通知文件，再选取申请表原件。填写和导出在本机完成。</p>
     <label v-if="noticeFiles.length">从已选文件指定通知正文
       <select :value="noticeIndex ?? ''" :disabled="disabled" @change="chooseImportedNotice">
         <option value="" disabled>选择已导入的通知文件</option>

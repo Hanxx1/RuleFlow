@@ -1,12 +1,17 @@
-import {ApiError,api} from '../../core/http'
+import {ApiError,api,assertCurrentSession,getSessionGeneration} from '../../core/http'
 import {readFormContext,type FormContext,type FormContextSource} from '../imports/formContext'
 import {readFormOriginal} from '../imports/formOriginal'
 import {analyzeNotice,isExtendedOriginal,isLegacyXls,isPdfAttachment,matchAttachment,noticeTargetMatches,type NoticeEvidence} from './noticeIntake'
 
 export async function loadSavedNotice(batchId: string) {
+  const generation = getSessionGeneration()
   const read = async () => {
+    assertCurrentSession(generation)
     const batch = await api('/api/v1/import-batches/'+encodeURIComponent(batchId),{cache:'no-store'})
-    return readFormContext(batchId,batch.revision)
+    assertCurrentSession(generation)
+    const context = await readFormContext(batchId,batch.revision)
+    assertCurrentSession(generation)
+    return context
   }
   try {
     return await read()

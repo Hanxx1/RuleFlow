@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {computed,onMounted,ref} from 'vue';
+import {getSessionGeneration} from '../core/http';
 import {useAccountStore} from '../stores/account';
 import {useCasesStore} from '../features/cases/store';
 import {useDashboardStore} from '../stores/dashboard';
@@ -10,84 +11,121 @@ import FeatureShortcut from '../components/FeatureShortcut.vue';
 import HeroCard from '../components/HeroCard.vue';
 import SectionHeader from '../components/SectionHeader.vue';
 import TaskTimeline from '../components/TaskTimeline.vue';
-import AppBottomSheet from '../components/AppBottomSheet.vue';
-import {quickStart} from '../content/guide';
+import {displayDeadline,displayScheduledTime} from './homeDates';
 
 const account=useAccountStore(),cases=useCasesStore(),dashboard=useDashboardStore();
-const guideOpen=ref(false),guideStep=ref(0);
-const guide=quickStart;
+const shortcuts=[
+  {label:'智能填表',icon:'/assets/icons/actions/icon_attach.svg',to:'/forms/import?from=home'},
+  {label:'我的课程',icon:'/assets/icons/features/icon_courses.svg',to:'/courses'},
+  {label:'材料库',icon:'/assets/icons/features/icon_材料库.svg',to:'/vault'},
+  {label:'知识库',icon:'/assets/icons/features/icon_知识库.svg',to:'/knowledge'},
+];
 const recentCases=computed(()=>account.signedIn?(dashboard.data?.recent_cases||[]):cases.items.slice(0,4));
-const todayTasks=computed(()=>dashboard.data?.today_tasks.map(task=>({...task,display_time:task.scheduled_start?`今日 ${new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false,timeZone:dashboard.data?.timezone||'Asia/Shanghai'}).format(new Date(task.scheduled_start))}`:(task.deadline?'今日截止':null)}))||[]);
-const stats=computed(()=>dashboard.data?[['全部事项',dashboard.data.total_cases,'all'],['进行中',dashboard.data.in_progress_cases,'in_progress'],['即将截止',dashboard.data.due_soon_cases,'due_soon'],['已完成',dashboard.data.completed_cases,'completed']]:[]);
+const timeZone=computed(()=>dashboard.data?.timezone||'Asia/Shanghai');
+const todayTasks=computed(()=>{
+  const current=dashboard.data;
+  if(!current)return [];
+  return current.today_tasks.map(task=>{
+    const scheduled=displayScheduledTime(task.scheduled_start,timeZone.value,current.date);
+    return {...task,display_time:scheduled||(task.deadline?displayDeadline(task.deadline,timeZone.value):null)};
+  });
+});
+const taskError=ref('');
 onMounted(loadHome);
-async function loadHome(){try{if(account.signedIn)await dashboard.load();else await cases.load()}catch{/* store 保留可重试错误 */}}
-async function changeTask(id:string,status:string){try{await dashboard.setTask(id,status)}catch{/* store 保留可重试错误 */}}
-function nextGuide(){if(guideStep.value<guide.length-1)guideStep.value++;else closeGuide()}
-function openGuide(){guideStep.value=0;guideOpen.value=true}
-function closeGuide(){guideOpen.value=false;localStorage.setItem('zhishi-onboarding-complete','1')}
+
+async function loadHome(){
+  taskError.value='';
+  try{if(account.signedIn)await dashboard.load();else await cases.load()}
+  catch{/* The stores expose their retry states. */}
+}
+
+async function changeTask(id:string,status:string){
+  const generation=getSessionGeneration();
+  taskError.value='';
+  try{await dashboard.setTask(id,status)}
+  catch{
+    if(generation===getSessionGeneration()&&!dashboard.error)taskError.value='任务状态更新失败，请重试。';
+  }
+}
 </script>
 
 <template>
   <div class="page page--home">
-    <AppHeader title="知事" subtitle="让每一条通知，都变成清晰的行动">
-      <template #action><RouterLink class="icon-button" to="/help" aria-label="帮助与说明"><img src="/assets/icons/status/icon_info.svg" alt=""></RouterLink></template>
+    <AppHeader title="有绪 CampusWeave">
+      <template #leading><img class="home-brand" src="/assets/brand/campusweave-logo.svg" alt=""></template>
+      <template #action><RouterLink class="text-link home-guide" to="/guide?from=/home">使用指南</RouterLink></template>
     </AppHeader>
 
-    <div v-if="!account.signedIn" class="mode-banner"><span class="mode-banner__dot"></span><div><b>演示模式</b><p>当前只展示明确标记的离线样例，不会混入账户数据。</p></div><RouterLink to="/auth/login">登录</RouterLink></div>
-
-    <HeroCard title="把通知交给我，剩下的交给知事。" description="自动解析通知，整理事项、规则与执行步骤。" image="/assets/illustrations/hero_notice_checklist.png">
-      <RouterLink class="button button--hero" to="/imports/new">导入并分析</RouterLink>
+    <HeroCard title="整理通知，核对后再办理" description="按通知提取材料和行动建议。" image="/assets/illustrations/hero_notice_checklist.png">
+      <RouterLink class="button button--hero" to="/imports/new">导入通知</RouterLink>
     </HeroCard>
 
-    <section v-if="account.signedIn&&stats.length" class="dashboard-stats" aria-label="事项统计">
-      <RouterLink v-for="([label,value,filter]) in stats" :key="String(filter)" :to="{path:'/cases',query:{status:filter}}" class="dashboard-stat"><strong>{{value}}</strong><span>{{label}}</span></RouterLink>
+    <section class="home-shortcuts" aria-label="常用功能">
+      <FeatureShortcut v-for="shortcut in shortcuts" :key="shortcut.to" v-bind="shortcut" compact/>
     </section>
 
-    <section class="shortcut-grid" aria-label="常用功能">
-      <FeatureShortcut label="我的事项" icon="/assets/icons/features/icon_我的事项.svg" to="/cases" hint="查看全部事项"/>
-      <FeatureShortcut label="材料库" icon="/assets/icons/features/icon_材料库.svg" to="/vault" hint="分类与关联材料"/>
-      <FeatureShortcut label="使用指南" icon="/assets/icons/features/icon_使用指南.svg" to="/guide?from=/home" hint="完整流程与常见问题"/>
-      <FeatureShortcut label="我的课程" icon="/assets/icons/features/icon_courses.svg" to="/courses" hint="课程档案与要求样例"/>
-    </section>
-    <p class="home-guide-entry">第一次使用？<button type="button" @click="openGuide">查看四步快速上手 →</button></p>
+    <div v-if="account.signedIn&&dashboard.error" class="notice notice--danger dashboard-error" role="alert">
+      <span>{{dashboard.error}}</span><button class="button button--small button--secondary" type="button" @click="loadHome">重试</button>
+    </div>
+    <AppState v-else-if="account.signedIn&&dashboard.loading&&!dashboard.data" kind="loading" title="正在读取工作台"/>
 
-    <div v-if="account.signedIn&&dashboard.error" class="notice notice--danger dashboard-error"><span>{{dashboard.error}}</span><button class="button button--small button--secondary" type="button" @click="loadHome">重试</button></div>
-    <AppState v-else-if="account.signedIn&&dashboard.loading&&!dashboard.data" kind="loading" title="正在整理工作台" description="正在汇总事项与今日安排。"/>
-
-    <template v-if="account.signedIn&&!dashboard.loading&&dashboard.data">
-      <SectionHeader title="今日任务" :description="`${dashboard.data.date} · 截止与已排程任务`">
-        <template #action><RouterLink to="/plan?tab=schedule" class="text-link">查看日程</RouterLink></template>
+    <section v-if="account.signedIn&&dashboard.data" class="home-section">
+      <SectionHeader title="今日任务">
+        <template #action><RouterLink to="/plan?tab=schedule" class="text-link home-section-link">查看计划 <span aria-hidden="true">›</span></RouterLink></template>
       </SectionHeader>
-      <AppState v-if="!todayTasks.length" title="今天没有待处理任务" description="今日截止与今日已排程的待办都会显示在这里。"/>
-      <TaskTimeline v-else :tasks="todayTasks" @change="changeTask"/>
-    </template>
+      <p v-if="taskError" class="notice notice--danger" role="alert">{{taskError}}</p>
+      <TaskTimeline v-if="todayTasks.length" :tasks="todayTasks" class="home-list" compact @change="changeTask"/>
+      <p v-else class="home-list home-empty">今天没有待处理任务</p>
+    </section>
 
-    <SectionHeader title="最近事项" :description="account.signedIn?'按最近更新时间排列':'以下内容为演示数据'">
-      <template #action><RouterLink to="/cases" class="text-link">查看全部</RouterLink></template>
-    </SectionHeader>
-    <AppState v-if="!account.signedIn&&cases.loading" kind="loading" title="正在整理事项" description="很快就好，请稍候。"/>
-    <div v-else-if="!account.signedIn&&cases.error" class="notice notice--danger">{{cases.error}}</div>
-    <AppState v-else-if="!recentCases.length&&!dashboard.loading&&!(account.signedIn&&dashboard.error)" title="还没有事项" description="导入一份通知，知事会帮你整理成清晰的行动步骤。"><RouterLink class="button button--primary" to="/imports/new">导入第一份通知</RouterLink></AppState>
-    <div v-else-if="recentCases.length" class="case-list"><CaseCard v-for="item in recentCases" :key="item.id" :item="item"/></div>
-
-    <AppBottomSheet :open="guideOpen" title="快速上手" @close="closeGuide">
-      <div class="home-onboarding">
-        <p class="home-onboarding__progress" role="status">第 {{guideStep+1}} 步，共 {{guide.length}} 步</p>
-        <h2>{{guide[guideStep].title}}</h2><p>{{guide[guideStep].description}}</p>
-        <div class="home-onboarding__actions"><button v-if="guideStep>0" class="button button--secondary" type="button" @click="guideStep--">上一步</button><button class="button button--primary" type="button" @click="nextGuide">{{guideStep===guide.length-1?'完成引导':'下一步'}}</button></div>
-        <RouterLink class="text-link" to="/guide?from=/home" @click="closeGuide">查看完整使用指南 →</RouterLink>
+    <section class="home-section">
+      <SectionHeader :title="account.signedIn?'最近事项':'示例事项'" :description="account.signedIn?undefined:'离线样例 · 访客可体验'">
+        <template #action><RouterLink to="/cases" class="text-link home-section-link">查看全部 <span aria-hidden="true">›</span></RouterLink></template>
+      </SectionHeader>
+      <AppState v-if="!account.signedIn&&cases.loading" kind="loading" title="正在读取离线样例"/>
+      <div v-else-if="!account.signedIn&&cases.error" class="notice notice--danger" role="alert">{{cases.error}}</div>
+      <div v-else-if="recentCases.length" class="home-list">
+        <CaseCard v-for="item in recentCases" :key="item.id" :item="item" compact :deadline-label="displayDeadline(item.deadline,timeZone)"/>
       </div>
-    </AppBottomSheet>
+      <p v-else-if="!dashboard.loading&&!dashboard.error" class="home-list home-empty">还没有事项，可从导入通知开始。</p>
+      <RouterLink v-if="!account.signedIn" class="text-link home-visitor-link" to="/auth/login">登录查看账户事项</RouterLink>
+    </section>
   </div>
 </template>
 
 <style scoped>
-.home-guide-entry{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin:0 2px 16px;font-size:12px}
-.home-guide-entry button{min-height:36px;padding:6px 0;border:0;background:transparent;color:var(--color-primary-strong);font-size:12px;cursor:pointer}
-.home-onboarding{padding:8px 0}
-.home-onboarding__progress{color:var(--color-primary-strong);font-size:13px}
-.home-onboarding h2{margin-top:14px;font-size:23px}
-.home-onboarding h2+p{margin-top:10px;font-size:14px;line-height:1.8}
-.home-onboarding__actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px;margin:24px 0 18px}
-.home-onboarding>.text-link{display:block;padding:8px 0;font-size:13px;text-align:center}
+.page--home { min-height: 0; }
+.page--home :deep(.hero-card h2) { text-wrap: balance; }
+.page--home :deep(.app-header) { margin-bottom: 12px; }
+.page--home :deep(.app-header h1) { font-size: clamp(19px, 5.8vw, 26px); }
+.home-brand { width: 33px; height: 33px; flex: none; border-radius: 9px; background: #e8f8f4; }
+.home-guide, .home-section-link, .home-visitor-link {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  min-height: 40px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.home-shortcuts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  background: white;
+}
+.home-section { margin-top: 14px; }
+.home-section :deep(.section-header) { margin: 0 2px 4px; }
+.home-section :deep(.section-header h2) { font-size: 18px; }
+.home-list { border: 1px solid var(--color-border); border-radius: 14px; background: white; }
+.home-list :deep(.case-card-new) { border: 0; }
+.home-list :deep(.case-card-new:first-child) { border-radius: 14px 14px 0 0; }
+.home-list :deep(.case-card-new:last-child) { border-radius: 0 0 14px 14px; }
+.home-list :deep(.case-card-new:only-child) { border-radius: 14px; }
+.home-list :deep(.case-card-new + .case-card-new),
+.home-list :deep(.timeline-item + .timeline-item) { border-top: 1px solid var(--color-border); }
+.home-empty { padding: 12px; font-size: 13px; }
+.home-visitor-link { margin-left: 2px; }
 </style>
