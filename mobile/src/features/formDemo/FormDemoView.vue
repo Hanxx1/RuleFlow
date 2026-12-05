@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import {computed,onBeforeUnmount,onMounted,ref,shallowRef,watch} from 'vue'
+import {useRoute} from 'vue-router'
 import {useAccountStore} from '../../stores/account'
 import {loadWorkspace} from '../../services/clientWorkspace'
-import {useImportDraftStore} from '../imports/draftStore'
 import NoticeIntake from './NoticeIntake.vue'
 import SavedNoticeIntake from './SavedNoticeIntake.vue'
 import AccountProfileFill from './AccountProfileFill.vue'
@@ -27,8 +27,14 @@ import {loadDemoProfile,profileKey,resolveDemoProfile,updateDemoProfile,type Dem
 import {exampleValues,isCompetitionNotice,leaveDays,proposedFilename,reviewForm,formTextLength,scenarioFields,scenarios,validateFilename,type FormValues,type Scenario} from './scenarios'
 
 const props = defineProps<{fromNotice?:boolean;savedBatchId?:string}>()
+const route = useRoute()
+const returnLink = computed(() => {
+  if (props.savedBatchId) return {to:`/imports/${props.savedBatchId}/sources`, label:'返回导入通知'}
+  if (!props.fromNotice || route.query.from === 'me') return {to:'/me', label:'返回我的'}
+  if (route.query.from === 'home') return {to:'/home', label:'返回工作台'}
+  return {to:{path:'/imports/new',query:{share:route.query.share}}, label:'返回导入通知'}
+})
 const account = useAccountStore()
-const importDraft = useImportDraftStore()
 const owner = ref<FormProfileOwner>(props.fromNotice?'local:notice':'demo:forms')
 const intake = ref<NoticeSelection>()
 const intakeKey = ref(0)
@@ -475,7 +481,6 @@ watch([()=>props.fromNotice,()=>props.savedBatchId],([enabled])=>{
 watch(()=>account.user?.id,()=>{
   if (!props.fromNotice) return
   invalidateIntake()
-  importDraft.reset()
   intakeKey.value++
   void switchOwner('local:notice')
 })
@@ -776,7 +781,7 @@ function displayed(value: string, sensitive?: boolean) {
 <template>
   <main class="form-demo">
     <header class="intro">
-      <RouterLink :to="savedBatchId?`/imports/${savedBatchId}/sources`:fromNotice?'/imports/new':'/me'">{{ fromNotice?'← 返回导入通知':'← 返回我的' }}</RouterLink>
+      <RouterLink :to="returnLink.to">← {{ returnLink.label }}</RouterLink>
       <p class="eyebrow">有绪 CampusWeave · {{ fromNotice?'本机处理':'离线演示' }}</p>
       <h1>{{ fromNotice?'按通知填写附件':'智能填表' }}</h1>
       <RouterLink v-if="!fromNotice" to="/imports/new">导入自己的通知和附件</RouterLink>
