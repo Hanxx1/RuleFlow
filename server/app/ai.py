@@ -2,14 +2,20 @@
 from __future__ import annotations
 
 import json
+import asyncio
 import os
 import time
 import re
+import socket
+import subprocess
+import ssl
+import sys
 from urllib.parse import urlparse
 from dataclasses import dataclass
 from typing import Any, Protocol
 
 import httpx
+import anyio
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from .rules import ALLOWED_OPS,ALLOWED_FIELDS
 from .services.profile_facts import valid_value,PROFILE_SCHEMA
@@ -69,6 +75,9 @@ class AIAnalysis(BaseModel):
 class LLMProvider(Protocol):
     model_id: str
 
+    def complete_notice_json(self, instructions: str, content: str, *, timeout_seconds: float) -> str:
+        """One bounded, non-retrying completion for multi-notice preview."""
+
     def complete_json(self, instructions: str, content: str, schema: dict) -> dict:
         """Return an untrusted JSON object for a task-specific validator."""
 
@@ -84,11 +93,76 @@ class AIInvalidOutput(RuntimeError):
     pass
 
 
+_NOTICE_TLS_CONTEXT: ssl.SSLContext | None = None
+
+
+def initialize_notice_tls() -> None:
+    """Load trusted certificates at startup, never inside a timed preview call."""
+    global _NOTICE_TLS_CONTEXT
+    if _NOTICE_TLS_CONTEXT is None:
+        try:
+            _NOTICE_TLS_CONTEXT = httpx.create_ssl_context()
+        except (OSError, ValueError):
+            # A broken CA configuration disables this optional preview only.
+            # Do not retry certificate loading in the request or break Demo.
+            return
+
+
+# DNS in asyncio's default executor cannot be interrupted, and asyncio.run()
+# waits for that executor at exit. A short resolver process is instead killed
+# and reaped on cancellation. Only host/port/options enter it, never prompts or
+# credentials. -I also excludes project imports and Python environment hooks.
+_NOTICE_DNS_SCRIPT = '''import json, socket, sys
+try:
+    result = {'addresses': socket.getaddrinfo(*json.loads(sys.argv[1]))}
+except socket.gaierror as exc:
+    result = {'error': [exc.errno, exc.strerror]}
+sys.stdout.write(json.dumps(result))
+'''
+
+
+async def _notice_getaddrinfo(host, port, *, family=0, type=0, proto=0, flags=0):
+    if isinstance(host, bytes):
+        host = host.decode('ascii')
+    if isinstance(port, bytes):
+        port = port.decode('ascii')
+    arguments = json.dumps([host, port, family, type, proto, flags])
+    process = await asyncio.create_subprocess_exec(
+        sys.executable, '-I', '-c', _NOTICE_DNS_SCRIPT, arguments,
+        stdin=subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        env={key: value for key, value in os.environ.items()
+             if key.upper() in {'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP'}},
+        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    try:
+        output, _ = await process.communicate()
+        if process.returncode != 0 or len(output) > 1_048_576:
+            raise socket.gaierror(socket.EAI_FAIL, 'DNS resolution failed')
+        result = json.loads(output)
+        if 'error' in result:
+            raise socket.gaierror(*result['error'])
+        return [(af, kind, protocol, name, tuple(address))
+                for af, kind, protocol, name, address in result['addresses']]
+    finally:
+        if process.returncode is None:
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
+        # httpcore's AnyIO cancellation is level-triggered: shield cleanup so
+        # it cannot repeatedly cancel the wait and leave a live child/pipe.
+        with anyio.CancelScope(shield=True):
+            await process.communicate()
+
+
 @dataclass(frozen=True)
 class DisabledProvider:
     model_id: str = "none"
 
     def complete_json(self, instructions: str, content: str, schema: dict) -> dict:
+        raise AIUnavailable("LLM 服务未配置")
+
+    def complete_notice_json(self, instructions: str, content: str, *, timeout_seconds: float) -> str:
         raise AIUnavailable("LLM 服务未配置")
 
     def analyze(self, evidence: list[dict[str, str]]) -> AIAnalysis:
@@ -106,6 +180,75 @@ class OpenAICompatibleProvider:
         self.thinking = thinking
         # Per-instance, content-free telemetry; never record credentials or prompts.
         self.request_metrics: list[dict[str, Any]] = []
+
+    def complete_notice_json(self, instructions: str, content: str, *, timeout_seconds: float) -> str:
+        """One bounded HTTP attempt for RF-014; no implicit retries or accounting.
+
+        The caller validates the returned content against the phase schema.
+        An async deadline cancels header/body reads in addition to httpx's
+        per-operation timeouts. No prompts or responses are logged.
+        """
+        if len(instructions) + len(content) > min(self.max_input_chars, 80_000):
+            raise AIUnavailable("模型输入超过限制")
+        if _NOTICE_TLS_CONTEXT is None:
+            raise AIUnavailable("预览 TLS 未就绪，请检查证书配置并重启服务")
+        timeout = min(timeout_seconds, self.timeout_seconds, 60.0)
+        if not 0 < timeout <= 60:
+            raise AIUnavailable("模型时限无效")
+        deadline = time.monotonic() + timeout
+        payload = {"model": self.model_id, "temperature": 0,
+                   "response_format": {"type": "json_object"},
+                   "max_tokens": min(self.max_output_tokens, 16384),
+                   "messages": [{"role": "system", "content": instructions},
+                                {"role": "user", "content": content}]}
+        if self.thinking is not None and (urlparse(self.base_url).hostname or '').lower() == 'api.deepseek.com':
+            payload['thinking'] = {'type': self.thinking}
+        headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+        async def read_response():
+            async with httpx.AsyncClient(timeout=timeout, transport=httpx.AsyncHTTPTransport(
+                    verify=_NOTICE_TLS_CONTEXT, retries=0)) as client:
+                # TLS/client setup is synchronous. If it exhausted the absolute
+                # budget, reject before DNS or any request can start.
+                if time.monotonic() >= deadline:
+                    raise TimeoutError()
+                async with client.stream('POST', f'{self.base_url}/chat/completions', headers=headers, json=payload) as response:
+                    response.raise_for_status()
+                    body = bytearray()
+                    async for chunk in response.aiter_bytes():
+                        if len(body) + len(chunk) > 1_048_576:
+                            raise AIInvalidOutput("模型响应超过限制")
+                        body.extend(chunk)
+                    return body
+
+        async def bounded_response():
+            # This loop belongs solely to this synchronous preview attempt.
+            # AnyIO/httpcore use its getaddrinfo, including proxy resolution.
+            asyncio.get_running_loop().getaddrinfo = _notice_getaddrinfo
+            # Cancellation covers headers, every body read and resource cleanup;
+            # a peer sending small chunks cannot renew the absolute deadline.
+            return await asyncio.wait_for(read_response(), max(0, deadline - time.monotonic()))
+
+        try:
+            body = asyncio.run(bounded_response())
+            if time.monotonic() >= deadline:
+                raise TimeoutError()
+            raw = json.loads(body)
+            if (not isinstance(raw, dict) or not isinstance(raw.get('choices'), list)
+                    or not raw['choices'] or not isinstance(raw['choices'][0], dict)):
+                raise AIInvalidOutput("模型响应结构无效")
+            choice = raw['choices'][0]
+            if choice.get('finish_reason') != 'stop':
+                raise AIInvalidOutput("模型响应未完整结束")
+            result = choice['message']['content']
+            if not isinstance(result, str) or len(result) > 120_000:
+                raise AIInvalidOutput("模型响应结构无效")
+            return result
+        except httpx.TimeoutException:
+            raise TimeoutError() from None
+        except httpx.HTTPError:
+            raise AIUnavailable("模型连接失败") from None
+        except (KeyError, IndexError, TypeError, ValueError, RecursionError):
+            raise AIInvalidOutput("模型响应结构无效") from None
 
     def complete_json(self, instructions: str, content: str, schema: dict) -> dict:
         if len(content) > self.max_input_chars:
