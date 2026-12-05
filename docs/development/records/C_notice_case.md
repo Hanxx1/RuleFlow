@@ -2009,3 +2009,6 @@ C；本次用户明确授权RF-015三个接口及RF-017页面后开始开发，�
 5. **测试与验证** — Python3.12.14，隔离合成账户及 SQLite；执行 `pytest server/tests/test_ai_ledger.py server/tests/test_notice_candidate_confirmation.py server/tests/test_confirmation_migration_rehearsal.py server/tests/test_candidate_migration_startup.py server/tests/test_v022_task_evidence_scope.py server/tests/test_migration_runner.py server/tests/test_notice_candidate_storage.py -q -p no:cacheprovider --basetemp=.runtime/ledger-main-1205 --tb=short`：156 passed、6 项既有弃用警告，23.66秒。完整 OpenAPI、342 个本地文档目标、路径及 diff 检查通过。未执行全量后端、真实 Provider、生产库或 Android 验收。
 6. **运行证据** — 本轮 Git/pytest/检查回执及 `.runtime/ledger-main-1205` 隔离产物；原提交 `36b90c8`，最终同步提交、PR 及 CI 以实际远端回执为准。原始 Codex 会话分享/导出待用户保留，无 APK。
 7. **未完成与限制** — 仅内部账本可评审切片。A 的预算单位/额度/计价、B 宿主复用、真实 usage 结算、生成发布结果指针、unknown/崩溃核清及正式生成 API/页面仍未完成。预览继续默认生产关闭且 persisted:false；不得据此宣布 RF-009/010 或冻结核心闭环通过。
+
+
+**2026-12-05 #94 首轮 CI 兼容修复：** 新 PR #94 的首轮两路 CI 后端失败；已读取实际日志，pull_request 路为 1 failed、952 passed、6 skipped，唯一失败是 main 新合入的 `test_candidate_confirmation_integration.py` 仍断言默认最新迁移为23。本轮将默认最新预期改为24，并增加确认 v23 名称仍为 confirmation_mapping 的断言，保留其原公共确认/回执/Review业务断言，未改生产逻辑或降低校验。该文件与账本、正式升级三文件23 passed、6项既有警告（`.runtime/ledger-ci-compat-1205`，5.72秒）；远端全量 CI 须以追加推送的新 head 为准。相对 main 增量现为7文件；不得将失败首轮记为通过。
