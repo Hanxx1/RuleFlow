@@ -91,8 +91,8 @@ async function request<T>(path:string,init:RequestInit,read:(response:Response)=
  }
 }
 
-export async function checkApiHealth(){
- const response=await send('/health');
+export async function checkApiHealth(signal?:AbortSignal){
+ const response=await send('/health',signal?{signal}:undefined);
  if(!response.ok)throw Error(`服务返回 HTTP ${response.status}`);
  return response.json();
 }
