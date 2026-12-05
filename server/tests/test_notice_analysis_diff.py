@@ -101,6 +101,50 @@ def test_provenance_changes_are_distinct_from_content_changes(mode):
     assert change['kind'] == 'evidence_changed' and change['changed_fields'] == []
 
 
+@pytest.mark.parametrize('op', ['and', 'or'])
+def test_swapped_branch_bindings_are_evidence_changes_but_reordering_is_not(op):
+    refs = ['block:a', 'block:b']
+    leaves = [{'op': 'eq', 'field': 'profile.major', 'value': '物理', 'evidence': [refs[0]]},
+              {'op': 'eq', 'field': 'profile.college', 'value': '理学院', 'evidence': [refs[1]]}]
+    old = analysis(rules=[{'label': '范围', 'ast': {'op': op, 'args': leaves},
+                          'evidence_ids': refs, 'evidence_quotes': {ref: '原句' for ref in refs}}])
+    new = deepcopy(old)
+    args = new['rules'][0]['ast']['args']
+    args[0]['evidence'], args[1]['evidence'] = args[1]['evidence'], args[0]['evidence']
+    evidence = {ref: '原句' for ref in refs}
+    change, = compare(snapshot(1, old, evidence=evidence), snapshot(2, new, evidence=evidence))['changes']
+    assert change['kind'] == 'evidence_changed' and change['changed_fields'] == []
+    reordered = deepcopy(old)
+    reordered['rules'][0]['ast']['args'].reverse()
+    assert compare(snapshot(1, old, evidence=evidence), snapshot(2, reordered, evidence=evidence))['changes'] == []
+
+
+@pytest.mark.parametrize('text,short', [
+    ('报名截止2026-12-10 18:00北京时间。', '报名截止2026-12-10'),
+    ('报名截止2026-12-10 18:00 UTC。', '报名截止2026-12-10 18:00'),
+    ('报名截止2026-12-10 18:00北京时间。', '报名截止2026-12-10 18:00'),
+])
+def test_truncated_date_quote_cannot_hide_full_source_time_or_zone(text, short):
+    dates = extract_dates([('block:notice', short)])
+    result = compare(snapshot(1, dates=dates, evidence={'block:notice': text}),
+                     snapshot(2, dates=dates, evidence={'block:notice': text}))
+    assert 'DATE_EXTRACTION_MISMATCH' in result['review_reasons']
+    assert result['review_required'] and result['applied'] is False
+
+
+def test_full_source_date_can_use_short_quote_if_values_match_and_ambiguous_quotes_require_review():
+    text = '报名截止2026-12-10 18:00北京时间。'
+    dates = extract_dates([('block:notice', text)])
+    dates[0]['quote'] = '报名截止2026-12-10'
+    result = compare(snapshot(1, dates=dates, evidence={'block:notice': text}),
+                     snapshot(2, dates=dates, evidence={'block:notice': text}))
+    assert 'DATE_EXTRACTION_MISMATCH' not in result['review_reasons']
+    repeated = text + text.replace('18:00', '19:00')
+    result = compare(snapshot(1, dates=dates, evidence={'block:notice': repeated}),
+                     snapshot(2, dates=dates, evidence={'block:notice': repeated}))
+    assert 'DATE_EXTRACTION_MISMATCH' in result['review_reasons']
+
+
 @pytest.mark.parametrize('section', ['materials', 'tasks'])
 def test_duplicate_titles_do_not_pair_using_list_position(section):
     field = 'state' if section == 'materials' else 'duration_minutes'

@@ -106,7 +106,39 @@ def _ast_refs(node):
         ref for child in node.get('args', []) for ref in _ast_refs(child)}
 
 
-def _entry(section, key, value, evidence):
+def _ast_bindings(node):
+    # Keep each node's refs attached to that node; a union loses branch swaps.
+    result = {key: value for key, value in node.items() if key not in {'evidence', 'args'}}
+    result['evidence'] = sorted(set(node.get('evidence', [])))
+    if 'args' in node:
+        children = [_ast_bindings(child) for child in node['args']]
+        result['args'] = sorted(children, key=_json) if node['op'] in {'and', 'or'} else children
+    return result
+
+
+def _date_matches_source(original, evidence, extracted):
+    fields = ('raw', 'value', 'precision', 'role', 'inferred')
+    refs = original['evidence_ids']
+    if not refs or not original['quote'].strip():
+        return False
+    for ref in refs:
+        text = evidence.get(ref)
+        if text is None:
+            return False
+        spans, offset = [], 0
+        while (start := text.find(original['quote'], offset)) >= 0:
+            spans.append((start, start + len(original['quote'])))
+            offset = start + 1
+        # Saved offsets are not business identities. Resolve through the quote
+        # in the full source, and require an unambiguous matching occurrence.
+        matches = [item for item in extracted.get(ref, [])
+                   if any(start <= item['start'] and item['end'] <= end for start, end in spans)]
+        if len(matches) != 1 or not all(matches[0][name] == original[name] for name in fields):
+            return False
+    return True
+
+
+def _entry(section, key, value, evidence, extracted=None):
     original = _copy(value)
     refs = original.get('evidence_ids', [])
     quotes = original.get('evidence_quotes', {})
@@ -138,17 +170,15 @@ def _entry(section, key, value, evidence):
         reasons.extend(original['review_reasons'])
         if original['value'] is None:
             reasons.append('DATE_VALUE_UNKNOWN')
-        # Quote presence alone does not prove a parsed date. Reuse the existing
-        # extractor on the bounded original quote, never a second date parser.
-        fields = ('raw', 'value', 'precision', 'role', 'inferred')
-        if not any(all(candidate[name] == original[name] for name in fields)
-                   for candidate in extract_dates([('block:comparison', original['quote'])])):
+        # Full source context may contain a clock/zone omitted by the short quote.
+        if not _date_matches_source(original, evidence, extracted or {}):
             reasons.append('DATE_EXTRACTION_MISMATCH')
     if original.get('condition_type') == 'unsupported':
         reasons.append('UNSUPPORTED_CONDITION')
     if original.get('inferred'):
         reasons.append('INFERRED_VALUE')
     return {'section': section, 'key': key, 'content': content, 'citations': citations,
+            'evidence_bindings': _ast_bindings(original['ast']) if 'ast' in original else None,
             'original': original, 'review_reasons': sorted(set(reasons))}
 
 
@@ -210,14 +240,15 @@ def snapshot_notice_analysis(*, owner_id, case_id, revision, analysis, dates, ev
     for section, values in (('materials', checked.materials), ('steps', checked.tasks)):
         for item in values:
             entries.append(_entry(section, item.title, item.model_dump(), raw['evidence']))
+    extracted = {ref: extract_dates([(ref, text)]) for ref, text in raw['evidence'].items()} if checked_dates else {}
     for item in checked_dates:
-        entries.append(_entry('dates', item['role'], item, raw['evidence']))
+        entries.append(_entry('dates', item['role'], item, raw['evidence'], extracted))
     return NoticeAnalysisSnapshot(owner_id, case_id, revision,
         _json({'entries': entries, 'manual_overrides': overrides}))
 
 
 def _signature(entry):
-    return _json({key: entry[key] for key in ('content', 'citations', 'review_reasons')})
+    return _json({key: entry[key] for key in ('content', 'citations', 'evidence_bindings', 'review_reasons')})
 
 
 def compare_notice_analyses(before: NoticeAnalysisSnapshot, after: NoticeAnalysisSnapshot):
@@ -270,7 +301,8 @@ def compare_notice_analyses(before: NoticeAnalysisSnapshot, after: NoticeAnalysi
             fields = sorted(name for name in a['content'].keys() | b['content'].keys()
                             if _json(a['content'].get(name)) != _json(b['content'].get(name)))
             kind = ('content_changed' if fields else 'evidence_changed'
-                    if a['citations'] != b['citations'] else 'review_state_changed')
+                    if a['citations'] != b['citations'] or a['evidence_bindings'] != b['evidence_bindings']
+                    else 'review_state_changed')
         if (section, key) in manual_keys:
             group_reasons.append('MANUAL_VALUE_PRESERVED')
         changes.append({'section': section, 'key': key, 'kind': kind, 'changed_fields': fields,

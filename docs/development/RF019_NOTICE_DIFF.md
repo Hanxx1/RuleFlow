@@ -26,9 +26,9 @@
 
 唯一提示键下分为added、removed、content_changed、evidence_changed、review_state_changed；changed_fields列出变化的顶层内容字段。重命名列为新增／移除观察，不模糊匹配；重复标题／条件或同角色多日期的剩余项统一ambiguous，不按位置配对，即使恰好只剩一对也不擅自推断身份。removed仅表示新分析没有该观察，不意味着补充通知明确撤销旧要求。
 
-双方保留原始内容和原句，引用信息含ref、quote、source状态及提供文本的SHA-256；不输出整份来源正文。仅短引在提供文本中逐字存在才标available，它只表示文字定位，不代表语义正确或永久可用。来源缺失、无短引、短引不符、重复引用及未支持条件保留待核对原因，不自动补写引文。相同内容但来源ID／短引／源文本摘要变化单列依据变化。
+双方保留原始内容和原句，引用信息含ref、quote、source状态及提供文本的SHA-256；不输出整份来源正文。仅短引在提供文本中逐字存在才标available，它只表示文字定位，不代表语义正确或永久可用。来源缺失、无短引、短引不符、重复引用及未支持条件保留待核对原因，不自动补写引文。相同内容但来源ID／短引／源文本摘要变化单列依据变化。AST 每个节点保留与其绑定的依据，分支间互换依据列为 evidence_changed；and/or 子节点纯重排仍不产生误报。
 
-日期同时复用既有 `extract_dates` 在有界原句内核对raw／value／precision／role／inferred；候选日期与原句提取结果不符标DATE_EXTRACTION_MISMATCH。缺年份、时区待核对、多个截止等原原因保留，value为空不推断年份或转FALSE。即使字符串是合法ISO日期，也不能据此认定它由通知支持。
+日期同时复用既有 `extract_dates` 在完整的已提供来源文本中提取，再按短引定位唯一对应日期并核对raw／value／precision／role／inferred；候选日期与完整来源提取结果不符或短引无法可靠定位唯一日期时标DATE_EXTRACTION_MISMATCH，不让截短短引遗漏截止时刻或时区。缺年份、时区待核对、多个截止等原原因保留，value为空不推断年份或转FALSE。即使字符串是合法ISO日期，也不能据此认定它由通知支持。
 
 ## 人工值和缺失历史
 

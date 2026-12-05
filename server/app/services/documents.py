@@ -72,7 +72,7 @@ def bind_document(c,owner_id,case_id,document_id,source_name):
     evidence=[]
     for row in rows:
         evidence_id='block:'+str(uuid.uuid5(uuid.NAMESPACE_URL,f'{case_id}:{row["id"]}'))
-        c.execute('INSERT OR IGNORE INTO evidence(id, owner_id, case_id, source_name, text, locator, page, created_at) VALUES(?,?,?,?,?,?,?,?)',(evidence_id,owner_id,case_id,source_name,row['text'],row['locator'],row['page'],datetime.now(timezone.utc).isoformat()))
+        c.execute('INSERT OR IGNORE INTO evidence(id, owner_id, case_id, source_name, text, locator, page, created_at,source_kind) VALUES(?,?,?,?,?,?,?,?,\'notice\')',(evidence_id,owner_id,case_id,source_name,row['text'],row['locator'],row['page'],datetime.now(timezone.utc).isoformat()))
         c.execute('INSERT OR IGNORE INTO evidence_lines VALUES(?,?,?,?)',(owner_id,evidence_id,document_id,row['id']))
         evidence.append((evidence_id,row['text']))
     return evidence

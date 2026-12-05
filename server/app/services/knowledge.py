@@ -4,6 +4,7 @@ import math
 import re
 import uuid
 from collections import Counter
+from collections.abc import Collection
 from datetime import datetime,timezone
 
 
@@ -50,11 +51,16 @@ def index_document(c,owner_id,document_id,title,category='other',publisher='ç”¨æ
     return knowledge_id
 
 
-def search(c,owner_id,query,top_k=5,category=None):
+def search(c,owner_id,query,top_k=5,category=None,*,document_ids: Collection[str] | None = None):
     # Authorization is applied before building the scoring corpus.
-    rows=c.execute("SELECT k.*,d.title,d.publisher,d.effective_date,d.document_id,d.category FROM knowledge_chunks k JOIN knowledge_documents d ON d.id=k.knowledge_id AND d.owner_id=k.owner_id WHERE k.owner_id=? AND d.status='indexed' AND (? IS NULL OR d.category=?) ORDER BY k.id LIMIT 5001",(owner_id,category,category)).fetchall()
+    scope = None if document_ids is None else json.dumps(list(document_ids))
+    rows=c.execute("""SELECT k.*,d.title,d.publisher,d.effective_date,d.document_id,d.category
+        FROM knowledge_chunks k JOIN knowledge_documents d ON d.id=k.knowledge_id AND d.owner_id=k.owner_id
+        WHERE k.owner_id=? AND d.status='indexed' AND (? IS NULL OR d.category=?)
+        AND (? IS NULL OR d.document_id IN (SELECT value FROM json_each(?)))
+        ORDER BY k.id LIMIT 5001""",(owner_id,category,category,scope,scope)).fetchall()
     if len(rows)>5000:return {'status':'unavailable','items':[],'reason':'knowledge_search_capacity_exceeded'}
-    if not rows:return {'status':'unavailable','items':[],'reason':'knowledge_provider_not_configured'}
+    if not rows and document_ids is None:return {'status':'unavailable','items':[],'reason':'knowledge_provider_not_configured'}
     counters=[tokens(row['title']+' '+row['text']) for row in rows];query_tokens=tokens(query)
     frequency=Counter(term for counter in counters for term in counter)
     weights={term:math.log((len(rows)+1)/(frequency[term]+1))+1 for term in set(query_tokens).union(frequency)}

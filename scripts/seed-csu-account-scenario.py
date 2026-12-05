@@ -85,13 +85,13 @@ def main():
             c.execute('INSERT INTO cases(id,owner_id,title,category,status,relevance,deadline,created_at,updated_at,deadline_source,deadline_evidence_ids_json) VALUES(?,?,?,?,?,?,?,?,?,?,?)',(case_id,owner,sample['title']+'【演示进度】',category_from(sample['title']),'review','UNKNOWN',None,now,now,None,'[]'))
             for i,block in enumerate(rows):
                 ref='block:'+identity(owner,sample['id']+':evidence:'+str(i));source_rows.append((ref,block['text']))
-                c.execute('INSERT INTO evidence VALUES(?,?,?,?,?,?,?,?)',(ref,owner,case_id,sample['title']+'（官方公开原文）',block['text'],block['locator'],block.get('page'),now))
+                c.execute('INSERT INTO evidence(id,owner_id,case_id,source_name,text,locator,page,created_at) VALUES(?,?,?,?,?,?,?,?)',(ref,owner,case_id,sample['title']+'（官方公开原文）',block['text'],block['locator'],block.get('page'),now))
             state_ref='block:'+identity(owner,'progress:'+sample['id'])
             progress='已完成' if index in COMPLETED else '已确认、进行中' if index in CONFIRMED else '待确认'
-            c.execute('INSERT INTO evidence VALUES(?,?,?,?,?,?,?,?)',(state_ref,owner,case_id,'用户授权演示设定',f'用户要求编写多种任务进度；本事项设为{progress}，仅用于演示，不证明真实报名、参加、获奖或办理。原通知发布于{sample["published"]}；原日期不改写。','2026-10-14 用户授权的模拟进度记录',None,now))
+            c.execute('INSERT INTO evidence(id,owner_id,case_id,source_name,text,locator,page,created_at) VALUES(?,?,?,?,?,?,?,?)',(state_ref,owner,case_id,'用户授权演示设定',f'用户要求编写多种任务进度；本事项设为{progress}，仅用于演示，不证明真实报名、参加、获奖或办理。原通知发布于{sample["published"]}；原日期不改写。','2026-10-14 用户授权的模拟进度记录',None,now))
             for link in links[:10]:
                 ref='block:'+identity(owner,'link:'+link['url']+sample['id'])
-                c.execute('INSERT INTO evidence VALUES(?,?,?,?,?,?,?,?)',(ref,owner,case_id,'官网附件线索',link['title']+' '+link['url'],'附件链接仅发现，未上传或校验内容',None,now))
+                c.execute('INSERT INTO evidence(id,owner_id,case_id,source_name,text,locator,page,created_at) VALUES(?,?,?,?,?,?,?,?)',(ref,owner,case_id,'官网附件线索',link['title']+' '+link['url'],'附件链接仅发现，未上传或校验内容',None,now))
                 c.execute('INSERT OR IGNORE INTO case_attachment_links VALUES(?,?,?,?,?)',(owner,case_id,link['url'],link['title'],ref))
         candidate=_local_candidates(source_rows)
         candidate['title']=sample['title'];candidate['summary']=f'中南大学官网公开通知，发布于{sample["published"]}。进度是用户授权的演示设定；仅抽取明确行动和条件，复杂资格、模糊日期、缺失附件保留待核对。'
@@ -100,7 +100,7 @@ def main():
             with conn() as c:
                 ref='block:'+identity(owner,'read-plan:'+sample['id'])
                 quote='用户授权演示计划：阅读公开通知，核对个人资格、原日期及附件是否齐全。'
-                c.execute('INSERT INTO evidence VALUES(?,?,?,?,?,?,?,?)',(ref,owner,case_id,'用户制定的阅读计划',quote,'用户计划，非官方要求',None,now))
+                c.execute('INSERT INTO evidence(id,owner_id,case_id,source_name,text,locator,page,created_at) VALUES(?,?,?,?,?,?,?,?)',(ref,owner,case_id,'用户制定的阅读计划',quote,'用户计划，非官方要求',None,now))
             source_rows.append((ref,quote));candidate['tasks']=[{'title':'阅读通知并核对资格与附件（用户演示计划）','origin':'user_input','deadline':None,'evidence_ids':[ref],'evidence_quotes':{ref:quote}}]
         candidate['review_reasons'].append('模拟进度不代表真实办理；原文件中的复杂资格和附件需核对')
         candidate['_evidence_rows']=source_rows
