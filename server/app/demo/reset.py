@@ -11,6 +11,11 @@ from .bootstrap import bootstrap_owner
 
 
 OWNER_TABLES = [
+    "notice_candidate_evidence_links",
+    "notice_candidate_case_links",
+    "notice_candidate_confirmations",
+    "notice_candidates",
+    "notice_candidate_sets",
     "case_attachment_links",
     "case_attachment_documents",
     "case_interest_evidence",
@@ -46,9 +51,10 @@ OWNER_TABLES = [
     "analysis_metadata",
     "conflicts",
     "materials",
+    "independent_task_create_receipts",
+    "evidence",
     "tasks",
     "rules",
-    "evidence",
     "facts",
     "analysis_jobs",
     "imports",

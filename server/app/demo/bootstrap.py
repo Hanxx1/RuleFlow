@@ -193,7 +193,7 @@ def bootstrap_owner(owner_id: str) -> dict[str, str | bool]:
 
         for before, after in task_graph["edges"]:
             connection.execute(
-                "INSERT INTO task_edges VALUES(?,?,?,?,?)",
+                "INSERT INTO task_edges(id,owner_id,case_id,before_task_id,after_task_id) VALUES(?,?,?,?,?)",
                 (
                     _id(owner_id, f"edge:{before}:{after}"),
                     owner_id,

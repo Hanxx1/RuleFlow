@@ -11,8 +11,36 @@ function setup(read=vi.fn(async(_owner:string)=>workspace())){
  return {owner,caseId,state,read,stop:()=>scope.stop()};
 }
 const flush=async()=>{await Promise.resolve();await Promise.resolve()};
-afterEach(()=>vi.useRealTimers());
+afterEach(()=>{vi.restoreAllMocks();vi.useRealTimers()});
 describe('RF-023 local profile read lifecycle',()=>{
+ it('uses one clock sample for the day and next midnight even if the clock crosses while scheduling',async()=>{
+  vi.useFakeTimers();vi.setSystemTime(new Date('2026-12-01T15:59:59Z'));
+  const w=workspace();w.assertions[0].validUntil='2026-12-01';
+  const s=setup(vi.fn(async()=>w));
+  try{
+   await s.state.refresh();
+   const before=Date.parse('2026-12-01T15:59:59.999Z'),after=before+2;
+   vi.spyOn(Date,'now').mockReturnValueOnce(before).mockReturnValueOnce(before).mockReturnValue(after);
+   await s.state.refresh();
+   // Both refresh start and scheduling see the old day; timer is only 1ms away.
+   expect(s.state.relevance.value).toBe('TRUE');
+   await vi.advanceTimersToNextTimerAsync();expect(s.state.relevance.value).toBe('UNKNOWN');
+  }finally{s.stop()}
+ });
+ it.each(['success','failure'])('coalesces resume events during a %s read and never publishes its stale result',async outcome=>{
+  const first=deferred(),second=deferred(),s=setup();
+  s.read.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+  try{
+   const pending=s.state.refresh();s.state.resume();s.state.resume();s.state.resume();
+   if(outcome==='success')first.resolve(workspace());else first.reject(Error('old failure'));
+   await pending;await flush();
+   expect(s.read).toHaveBeenCalledTimes(2);expect(s.state.loading.value).toBe(true);
+   expect(s.state.relevance.value).toBe('UNKNOWN');expect(s.state.result.value.facts).toEqual({});
+   expect(s.state.error.value).toBe('');
+   second.resolve(workspace('one',30));await flush();
+   expect(s.state.relevance.value).toBe('FALSE');expect(s.read).toHaveBeenCalledTimes(2);
+  }finally{s.stop()}
+ });
  it('expires cached facts at Shanghai midnight without another storage read',async()=>{
   vi.useFakeTimers();vi.setSystemTime(new Date('2026-12-01T15:59:59Z'));
   const w=workspace();w.assertions[0].validUntil='2026-12-01';

@@ -7,7 +7,7 @@ $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'environment.ps1')
 $PythonPath=Resolve-ProjectPython $PythonPath
 $Adb=$null
-$Apk=Join-Path $ProjectRoot 'deliverables\Zhishi-RuleFlow-usb-debug.apk'
+$Apk=Join-Path $ProjectRoot 'deliverables\CampusWeave-usb-debug.apk'
 
 function Invoke-Adb {
   & $Adb @script:DeviceArgs @args
@@ -25,15 +25,10 @@ function Select-Device {
 
 switch($Action){
   'Prepare' {
-    $previousBase=$env:VITE_API_BASE
-    try {
-      $env:VITE_API_BASE='http://127.0.0.1:8000'
-      & (Join-Path $PSScriptRoot 'build-android.ps1')
-      if($LASTEXITCODE -ne 0){throw 'APK构建失败。'}
-      Copy-Item -LiteralPath (Join-Path $ProjectRoot 'deliverables\Zhishi-RuleFlow-debug.apk') -Destination $Apk -Force
-      Write-Output ('USB联调包：'+$Apk)
-      Write-Output ('SHA256：'+(Get-FileHash -LiteralPath $Apk -Algorithm SHA256).Hash)
-    } finally {$env:VITE_API_BASE=$previousBase}
+    & (Join-Path $PSScriptRoot 'build-android.ps1') -ApiBase 'http://127.0.0.1:8000'
+    Copy-Item -LiteralPath (Join-Path $ProjectRoot 'deliverables\CampusWeave-debug.apk') -Destination $Apk -Force
+    Write-Output ('USB联调包：'+$Apk)
+    Write-Output ('SHA256：'+(Get-FileHash -LiteralPath $Apk -Algorithm SHA256).Hash)
   }
   'Server' {
     $runtime=Join-Path $ProjectRoot '.runtime\android-usb'
@@ -82,8 +77,8 @@ switch($Action){
   }
   'TestShares' {
     Select-Device
-    $testApk=Join-Path $ProjectRoot 'deliverables\Zhishi-RuleFlow-androidTest.apk'
-    if(!(Test-Path -LiteralPath $testApk)){throw '测试APK不存在，请先编译assembleDebugAndroidTest并复制测试产物。'}
+    $testApk=Join-Path $ProjectRoot 'deliverables\CampusWeave-androidTest.apk'
+    if(!(Test-Path -LiteralPath $testApk)){throw '测试 APK 不存在，请先运行 .\scripts\build-android.ps1 -WithTests。'}
     Invoke-Adb install -r $testApk
     Invoke-Adb shell am instrument -w -e class com.zhishi.ruleflow.ShareReceiverInstrumentedTest com.zhishi.ruleflow.test/androidx.test.runner.AndroidJUnitRunner
     Write-Output '请核对输出中的OK及测试数量；ADB命令成功不等于断言通过。运行期间不要同时发送真实分享内容。'

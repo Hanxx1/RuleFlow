@@ -155,6 +155,8 @@ RF-003 的唯一正式决策入口为 `docs/development/records/D_public_interfa
 
 **2026-11-26 团队确认。** 首版产品行为见[开发指导 §4、§11](../development/NEXT_PHASE_DEVELOPMENT_GUIDE.md)及 [RF-003 决策表](../development/records/D_public_interface_questions.md)。C/D 核对 skipped 放行和恢复待办的兼容性，D 核未来提醒。B 的 Evidence 读取与旧 ID、Document 原文行兼容要求继续沿用。C/D 先区分 RF-015 的候选及来源映射与 RF-038/039 的 Task/Evidence 改表，再由 A/B 结合影响确认公共关系、权限、接口、DDL、迁移编号、合入顺序和跨模块写入方案。
 
+**2026-12-03 公共迁移编号。** A 确定在 v23/v24 发布前对调两者。v21 候选存储、v22 Task/Evidence 公共结构和 v25–v27 保持原安排。C 在 [PR #89](https://github.com/Hanxx1/RuleFlow/pull/89) 注册 v23 正式候选确认映射及回执，依赖 v21/v22。RF-009/010 AI 调用账本改为 v24，范围、职责和生产开放条件沿用原计划。具体依赖、合入顺序和归档对照见[现行迁移顺序](../development/shared-migration-review/README.md#1-编号实施者和顺序)。
+
 具体新 URL、Schema 和迁移编号经上述评审确定；推荐字段不是已实现接口。以一份样例和决策表达成一致即可，不引入复杂审批层级。
 
 ### 4.2 先做可行性验证

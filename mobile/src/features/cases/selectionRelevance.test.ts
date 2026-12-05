@@ -1,0 +1,45 @@
+import {beforeEach,describe,it,expect,vi} from 'vitest';
+import {createPinia,setActivePinia} from 'pinia';
+import {useCasesStore} from './store';
+import {emptyWorkspace,formAssertions} from '../../services/clientWorkspace';
+const mocks=vi.hoisted(()=>({api:vi.fn(),workspace:vi.fn(),account:{user:{id:'owner'} as {id:string}|null}}));
+vi.mock('../account/request',()=>({accountApi:mocks.api}));
+vi.mock('../../stores/account',()=>({useAccountStore:()=>mocks.account}));
+vi.mock('../../services/clientWorkspace',async importOriginal=>({...await importOriginal<any>(),loadWorkspace:mocks.workspace}));
+function deferred(){let resolve!:(value:any)=>void;const promise=new Promise<any>(yes=>{resolve=yes});return {promise,resolve}}
+const resources=(rank:number)=>({rules:[{id:'rank',label:'排名',ast:{op:'lte',field:'profile.rank_percent',value:rank},evidence_ids:['block:notice']}],evidence:[{id:'block:notice',text:'排名要求'}]});
+beforeEach(()=>{setActivePinia(createPinia());vi.clearAllMocks();mocks.account.user={id:'owner'};mocks.workspace.mockImplementation(async()=>({...emptyWorkspace('owner'),assertions:formAssertions({rank_percent:10})}))});
+describe('RF-023 selected case and evidence read isolation',()=>{
+ it('does not apply old rules while the next case is still loading',async()=>{
+  const store=useCasesStore();store.selected={id:'first',relevance:'TRUE'};store.resources=resources(20);
+  const next=deferred();mocks.api.mockReturnValueOnce(next.promise);
+  const loading=store.loadOne('second');expect(store.selected).toBeNull();expect(store.resources).toBeNull();
+  next.resolve({id:'second',relevance:'TRUE'});await loading;
+  expect(store.selected.relevance).toBe('UNKNOWN');expect(store.resources).toBeNull();
+ });
+ it('rejects a late case response after switching to another case',async()=>{
+  const store=useCasesStore(),old=deferred();mocks.api.mockReturnValueOnce(old.promise).mockResolvedValueOnce({id:'second'});
+  const first=store.loadOne('first');await store.loadOne('second');old.resolve({id:'first'});await first;
+  expect(store.selected.id).toBe('second');expect(store.resources).toBeNull();
+ });
+ it('rejects late evidence from the old case and publishes only the current pair',async()=>{
+  const store=useCasesStore();mocks.api.mockResolvedValueOnce({id:'first'});await store.loadOne('first');
+  const old=deferred();mocks.api.mockReturnValueOnce(old.promise);const reading=store.loadResources('first');
+  mocks.api.mockResolvedValueOnce({id:'second'}).mockResolvedValueOnce(resources(5));
+  await store.loadOne('second');await store.loadResources('second');
+  expect(store.selected.relevance).toBe('FALSE');old.resolve(resources(20));await reading;
+  expect(store.selected.id).toBe('second');expect(store.selected.relevance).toBe('FALSE');
+  expect(store.resources.rules[0].ast.value).toBe(5);
+ });
+ it('does not publish an old profile completion onto replaced evidence',async()=>{
+  const store=useCasesStore();store.selected={id:'first',relevance:'UNKNOWN'};store.resources=resources(20);
+  const old=deferred();mocks.workspace.mockReturnValueOnce(old.promise);const reading=store.applySelectionRelevance('first');
+  store.resources=resources(5);old.resolve({...emptyWorkspace('owner'),assertions:formAssertions({rank_percent:10})});await reading;
+  expect(store.selected.relevance).toBe('UNKNOWN');expect(store.resources.local_evaluation).toBeUndefined();
+ });
+ it('discards reads after owner changes',async()=>{
+  const store=useCasesStore(),old=deferred();mocks.api.mockReturnValueOnce(old.promise);
+  const loading=store.loadOne('first');mocks.account.user={id:'other'};old.resolve({id:'first'});await loading;
+  expect(store.selected).toBeNull();expect(store.resources).toBeNull();
+ });
+});

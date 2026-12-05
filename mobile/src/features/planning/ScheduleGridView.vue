@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import {computed,nextTick,ref,watch} from 'vue';
+import {computed,nextTick,onMounted,onBeforeUnmount,ref,watch} from 'vue';
 import {api} from '../../core/http';
+import {loadWorkspace} from '../../services/clientWorkspace';
+import {expandCourses} from '../../services/timetable';
 import ScheduleTimeGrid from './ScheduleTimeGrid.vue';
-import {addDays,weekStart,displayInstant,dayKey,kindLabels,type GridItem} from './scheduleGrid';
+import {addDays,weekStart,displayInstant,dayKey,gridKind,gridEvidence,type GridItem} from './scheduleGrid';
 import {anchorDay,gridFixtures,exceptionalFixtures,fixtureCourses,fixtureEvidence} from './scheduleGridFixtures';
-const props=defineProps<{source:'sample'|'account'}>();
+const props=defineProps<{source:'sample'|'account';ownerId?:string}>();
 const sample=props.source==='sample';
 function homeDay(){return sample?anchorDay:dayKey(new Date().toISOString())}
 const mode=ref<'day'|'week'>('day'),selected=ref(homeDay()),exceptional=ref(false);
@@ -12,17 +14,53 @@ const days=computed(()=>mode.value==='day'?[selected.value]:Array.from({length:7
 const accountItems=ref<GridItem[]>([]);
 const loading=ref(false),error=ref(''),retry=ref(0);
 const firstDay=computed(()=>weekStart(selected.value));
+const localItems=ref<GridItem[]>([]);
+const localError=ref(''),localLoading=ref(false),localRevision=ref(0);
+function workspaceChanged(event:Event){
+ const owner=(event as CustomEvent).detail?.owner;
+ if(!owner || owner===props.ownerId)localRevision.value++;
+}
 if(!sample){
- watch([firstDay,retry],async ([start],_,onCleanup)=>{
+ onMounted(()=>{
+  window.addEventListener('zhishi-client-changed',workspaceChanged);
+  window.addEventListener('focus',workspaceChanged);
+ });
+ onBeforeUnmount(()=>{
+  window.removeEventListener('zhishi-client-changed',workspaceChanged);
+  window.removeEventListener('focus',workspaceChanged);
+ });
+ watch([()=>props.ownerId,firstDay,localRevision,retry],async ([owner,start],_,onCleanup)=>{
+  let active=true;
+  onCleanup(()=>{active=false});
+  localItems.value=[];
+  localError.value='';
+  localLoading.value=!!owner;
+  if(!owner)return;
+  try{
+   const workspace=await loadWorkspace(owner);
+   if(!active)return;
+   localItems.value=expandCourses(workspace.courses,start,addDays(start,6)).map(block=>({
+    id:'local:'+block.id, kind:'course', title:block.title,
+    starts_at:block.starts_at, ends_at:block.ends_at, evidence_ids:block.evidence_ids,
+    localEvidence:{id:block.evidence_ids[0],text:block.quote},
+   }));
+  }catch{
+   if(active)localError.value='本机课表读取失败，请重试';
+  }finally{
+   if(active)localLoading.value=false;
+  }
+ },{immediate:true});
+ watch([firstDay,()=>props.ownerId,retry],async ([start,owner],_,onCleanup)=>{
   const request=new AbortController();
   onCleanup(()=>request.abort());
   accountItems.value=[];
-  loading.value=true;
+  loading.value=!!owner;
   error.value='';
+  if(!owner)return;
   try{
    const range=new URLSearchParams({from:start+'T00:00:00+08:00',to:addDays(start,7)+'T00:00:00+08:00'});
    const rows:GridItem[]=await api('/api/v1/schedule?'+range,{signal:request.signal});
-   if(!request.signal.aborted)accountItems.value=rows.map(row=>({...row,evidence_ids:row.evidence_ids??[]}));
+   if(!request.signal.aborted)accountItems.value=rows.map(row=>({...row,localEvidence:undefined,evidence_ids:row.evidence_ids??[]}));
   }catch(e){
    if(!request.signal.aborted)error.value=e instanceof Error?e.message:'日程读取失败';
   }finally{
@@ -31,7 +69,7 @@ if(!sample){
  },{immediate:true});
 }
 const evidence:Record<string,string>=sample?fixtureEvidence:{};
-const items=computed(()=>sample?(exceptional.value?exceptionalFixtures:gridFixtures):accountItems.value);
+const items=computed(()=>sample?(exceptional.value?exceptionalFixtures:gridFixtures):[...accountItems.value,...localItems.value]);
 const detailTitle=sample?'样例时段详情':'账户日程详情';
 const detail=ref<GridItem|null>(null),dialog=ref<HTMLDialogElement|null>(null);
 let trigger:HTMLElement|null=null;
@@ -39,7 +77,14 @@ async function show(item:GridItem,element:HTMLElement){trigger=element;detail.va
 function close(){dialog.value?.close();detail.value=null;trigger?.focus()}
 function navigate(n:number){selected.value=addDays(selected.value,n*(mode.value==='day'?1:7))}
 function changeDay(day:string){selected.value=day;mode.value='day'}
-const references=computed(()=>detail.value?.evidence_ids.map(id=>evidence[id]).filter(Boolean)||[]);
+watch(items,current=>{
+ if(detail.value && !current.includes(detail.value))close();
+});
+const references=computed(()=>{
+ const item=detail.value;
+ return item ? item.evidence_ids.map(id=>gridEvidence(item,id,evidence)).filter(Boolean) : [];
+});
+const incomplete=computed(()=>!!(error.value || localError.value || loading.value || localLoading.value));
 </script>
 <template>
  <section class="grid-demo" :aria-label="sample?'固定样例时间网格':'账户日程网格'">
@@ -50,11 +95,12 @@ const references=computed(()=>detail.value?.evidence_ids.map(id=>evidence[id]).f
   <label class="date-picker">查看日期 <input type="date" :value="selected" @change="($event.target as HTMLInputElement).value && (selected=($event.target as HTMLInputElement).value)"></label>
   <p class="demo-legend">课程 · 任务 · 忙碌 <span>七天同屏，上下滑动查看时间；点击重叠卡片展开全部安排</span></p>
   <p v-if="error" role="alert">{{error}} <button type="button" @click="retry++">重试</button></p>
-  <p v-else-if="loading" role="status">正在读取账户日程</p>
-  <ScheduleTimeGrid v-else :sample="sample" :items="items" :days="days" :evidence="evidence" @select="show" @day="changeDay"/>
+  <p v-if="localError" role="alert">{{localError}} <button type="button" @click="localRevision++">重试</button></p>
+  <p v-if="loading || localLoading" role="status">正在读取日程与课表</p>
+  <ScheduleTimeGrid v-if="items.length || !incomplete" :incomplete="incomplete" :sample="sample" :items="items" :days="days" :evidence="evidence" @select="show" @day="changeDay"/>
   <label v-if="sample" class="exception-toggle"><input v-model="exceptional" type="checkbox">查看异常样例（非法时间与缺少依据）</label>
   <dialog ref="dialog" class="grid-detail" :aria-label="detailTitle" @cancel.prevent="close" @click="($event.target===dialog)&&close()">
-   <template v-if="detail"><header><h2>{{detailTitle}}</h2><button type="button" :aria-label="sample?'关闭样例详情':'关闭日程详情'" @click="close">关闭</button></header><h3>{{detail.title}}</h3><p>{{kindLabels[detail.kind]}} · {{sample?'只读固定样例':'账户日程'}}</p><p>{{displayInstant(detail.starts_at)}} — {{displayInstant(detail.ends_at)}}</p><p v-if="dayKey(detail.starts_at)!==dayKey(detail.ends_at)">跨日时段，网格按午夜拆分显示，仍为同一条安排。</p><p v-if="sample && detail.courseId">{{fixtureCourses[detail.courseId]||'课程详情待核对'}}</p><h3>{{sample?'样例输入依据':'日程依据'}}</h3><p v-if="!references.length||references.length!==detail.evidence_ids.length">待核对：{{sample?'样例':'日程'}}依据缺失或无效。</p><p v-for="(text,i) in references" :key="i">{{text}}</p></template>
+   <template v-if="detail"><header><h2>{{detailTitle}}</h2><button type="button" :aria-label="sample?'关闭样例详情':'关闭日程详情'" @click="close">关闭</button></header><h3>{{detail.title}}</h3><p>{{gridKind(detail)}} · {{sample?'只读固定样例':detail.localEvidence?'本机保存':'账户日程'}}</p><p>{{displayInstant(detail.starts_at)}} — {{displayInstant(detail.ends_at)}}</p><p v-if="dayKey(detail.starts_at)!==dayKey(detail.ends_at)">跨日时段，网格按午夜拆分显示，仍为同一条安排。</p><p v-if="sample && detail.courseId">{{fixtureCourses[detail.courseId]||'课程详情待核对'}}</p><h3>{{sample?'样例输入依据':'日程依据'}}</h3><p v-if="!references.length||references.length!==detail.evidence_ids.length">待核对：{{sample?'样例':'日程'}}依据缺失或无效。</p><p v-for="(text,i) in references" :key="i">{{text}}</p></template>
   </dialog>
  </section>
 </template>

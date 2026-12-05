@@ -8,13 +8,13 @@ import {profileLabels} from '../services/profileLabels';
 const props=defineProps<{resources:any;caseId:string;compact?:boolean}>(),emit=defineEmits<{evaluated:[value:string]}>();
 const account=useAccountStore();
 function issueLabel(reason:keyof typeof factIssueLabels){return factIssueLabels[reason]}
-const {result,relevance,loading,error,refresh}=useLocalMatchState(()=>account.user?.id||'offline',()=>props.caseId,()=>props.resources);
+const {result,relevance,loading,error,refresh,resume}=useLocalMatchState(()=>account.user?.id||'offline',()=>props.caseId,()=>props.resources);
 // Publish completion even when UNKNOWN stayed UNKNOWN while reading; a parent
 // may have independently loaded a different server-side profile conclusion.
 watch(()=>[relevance.value,loading.value,error.value,props.caseId] as const,
  ([value])=>emit('evaluated',value),{immediate:true,flush:'sync'});
 function onWorkspaceChange(event:Event){const owner=(event as CustomEvent).detail?.owner;if(!owner||owner===(account.user?.id||'offline'))void refresh()}
-function onResume(){if(!document.hidden&&!loading.value)void refresh()}
+function onResume(){if(!document.hidden)resume()}
 onMounted(()=>{
  void refresh();window.addEventListener('zhishi-client-changed',onWorkspaceChange);
  window.addEventListener('focus',onResume);window.addEventListener('pageshow',onResume);
