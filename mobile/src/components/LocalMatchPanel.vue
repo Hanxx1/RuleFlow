@@ -8,14 +8,23 @@ import {profileLabels} from '../services/profileLabels';
 const props=defineProps<{resources:any;caseId:string;compact?:boolean}>(),emit=defineEmits<{evaluated:[value:string]}>();
 const account=useAccountStore();
 function issueLabel(reason:keyof typeof factIssueLabels){return factIssueLabels[reason]}
-const {result,relevance,loading,error,refresh}=useLocalMatchState(()=>account.user?.id||'offline',()=>props.caseId,()=>props.resources);
+const {result,relevance,loading,error,refresh,resume}=useLocalMatchState(()=>account.user?.id||'offline',()=>props.caseId,()=>props.resources);
 // Publish completion even when UNKNOWN stayed UNKNOWN while reading; a parent
 // may have independently loaded a different server-side profile conclusion.
 watch(()=>[relevance.value,loading.value,error.value,props.caseId] as const,
  ([value])=>emit('evaluated',value),{immediate:true,flush:'sync'});
 function onWorkspaceChange(event:Event){const owner=(event as CustomEvent).detail?.owner;if(!owner||owner===(account.user?.id||'offline'))void refresh()}
-onMounted(()=>{void refresh();window.addEventListener('zhishi-client-changed',onWorkspaceChange)});
-onBeforeUnmount(()=>window.removeEventListener('zhishi-client-changed',onWorkspaceChange));
+function onResume(){if(!document.hidden)resume()}
+onMounted(()=>{
+ void refresh();window.addEventListener('zhishi-client-changed',onWorkspaceChange);
+ window.addEventListener('focus',onResume);window.addEventListener('pageshow',onResume);
+ document.addEventListener('visibilitychange',onResume);
+});
+onBeforeUnmount(()=>{
+ window.removeEventListener('zhishi-client-changed',onWorkspaceChange);
+ window.removeEventListener('focus',onResume);window.removeEventListener('pageshow',onResume);
+ document.removeEventListener('visibilitychange',onResume);
+});
 </script>
 <template><section :class="['surface-card local-match',{'local-match--compact':compact}]" aria-label="本机资料关联判断" :aria-busy="loading"><h2>{{compact?'资格与资料核对':'按照本机资料判断'}}</h2><StatusBadge :value="relevance"/>
 <p v-if="loading" role="status">正在读取本机资料，读取完成后再核对条件。</p>
