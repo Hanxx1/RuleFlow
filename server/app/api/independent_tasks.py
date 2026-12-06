@@ -2,6 +2,7 @@
 import hashlib
 import json
 import uuid
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
@@ -22,7 +23,41 @@ class IndependentTaskCreate(BaseModel):
     consent: StrictBool
 
 
-@router.post("/api/v1/tasks")
+class IndependentTaskReceipt(BaseModel):
+    id: str
+    operation_id: str
+
+
+class IndependentTaskCreateResponse(BaseModel):
+    data: IndependentTaskReceipt
+    request_id: str
+    meta: dict[str, str]
+
+
+class TaskRequestError(BaseModel):
+    detail: str
+
+
+class TaskCreateConflictDetail(BaseModel):
+    code: Literal["OPERATION_CONFLICT", "TASK_DELETED"]
+    message: str
+
+
+class TaskCreateConflict(BaseModel):
+    detail: TaskCreateConflictDetail
+
+
+@router.post("/api/v1/tasks", response_model=IndependentTaskCreateResponse, responses={
+    401: {"model": TaskRequestError, "description": "需要登录或会话已过期"},
+    409: {"model": TaskCreateConflict, "description": "操作标识已用于其他内容，或原操作创建的任务已删除"},
+    422: {
+        "description": "输入校验失败、未确认保存或截止格式无效",
+        "content": {"application/json": {"schema": {"anyOf": [
+            {"$ref": "#/components/schemas/TaskRequestError"},
+            {"$ref": "#/components/schemas/HTTPValidationError"},
+        ]}}},
+    },
+})
 def create_independent_task(body: IndependentTaskCreate, user=Depends(current_user)):
     if not body.consent:
         raise HTTPException(422, "请确认保存独立任务及其填写依据")

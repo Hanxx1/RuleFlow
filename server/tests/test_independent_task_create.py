@@ -114,3 +114,55 @@ def test_concurrent_http_requests_share_one_receipt(tmp_path, monkeypatch):
         a, b = pool.map(submit, range(2))
     assert a == b
     assert counts() == (1, 1, 1)
+
+
+@pytest.mark.parametrize("endpoint", ["preview", "drafts"])
+def test_default_schedule_keeps_case_tasks_after_independent_create(endpoint):
+    from test_schedule_drafts import setup_case
+
+    user, case_id = setup_case("mixed-schedule@example.org")
+    headers = head(user)
+    base = "/api/v1/cases/" + case_id
+    plan = client.get(base + "/plan", headers=headers).json()["data"]["ordered_tasks"]
+    case_ids = {task["id"] for task in plan}
+    assert case_ids
+    independent = create(headers)
+    assert independent.status_code == 200
+    path = f"/api/v1/schedule/{endpoint}"
+    response = client.post(path, headers=headers, json={})
+    assert response.status_code == 200, response.text
+    result = response.json()["data"]
+    assert {item["task_id"] for item in result["suggestions"]} == case_ids
+    assert independent.json()["data"]["id"] not in {item["task_id"] for item in result["unscheduled"]}
+    if endpoint == "drafts":
+        assert result["state"] == "pending"
+
+    with auth.conn() as db:
+        db.execute("UPDATE case_reviews SET status='needs_confirmation' WHERE case_id=? AND owner_id=?",
+                   (case_id, user["user"]["id"]))
+    gated = client.post(path, headers=headers, json={})
+    assert gated.status_code == 409 and gated.json()["detail"]["code"] == "REVIEW_REQUIRED"
+
+
+def test_create_openapi_describes_wire_responses():
+    spec = client.get("/openapi.json").json()
+    schemas = spec["components"]["schemas"]
+    responses = spec["paths"][PATH]["post"]["responses"]
+
+    def model(schema):
+        return schemas[schema["$ref"].split("/")[-1]]
+
+    def schema_for(status):
+        return responses[status]["content"]["application/json"]["schema"]
+
+    envelope = model(schema_for("200"))
+    assert set(envelope["required"]) == {"data", "request_id", "meta"}
+    receipt = model(envelope["properties"]["data"])
+    assert set(receipt["required"]) == {"id", "operation_id"}
+    assert all(receipt["properties"][key]["type"] == "string" for key in receipt["required"])
+    assert model(schema_for("401"))["properties"]["detail"]["type"] == "string"
+    conflict = model(model(schema_for("409"))["properties"]["detail"])
+    assert set(conflict["properties"]["code"]["enum"]) == {"TASK_DELETED", "OPERATION_CONFLICT"}
+    assert set(conflict["required"]) == {"code", "message"}
+    details = [model(option)["properties"]["detail"] for option in schema_for("422")["anyOf"]]
+    assert {detail["type"] for detail in details} == {"string", "array"}
