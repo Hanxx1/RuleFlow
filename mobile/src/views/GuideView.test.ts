@@ -21,22 +21,27 @@ function returnAnchor(html:string){return html.match(/<a[^>]*aria-label="返回�
 describe('guide screen',()=>{
   it('renders the full guide without a backend or account session',async()=>{
     const html=await renderGuide('/guide');
-    expect(html).toContain('第一次用，按这四步');
+    expect(html).toContain('快速上手');
     expect(html).toContain('导入一份通知');
     expect(html).toContain('确认整份排程');
-    expect(html).toContain('打开离线样例');
+    expect(html).toContain('体验内置样例');
     expect(html).toContain('搜索指南');
     expect(html.match(/class="guide-chapter"/g)).toHaveLength(7);
+    const groups=html.match(/<details[^>]*id="guide-group-[^"]+"[^>]*>/g)??[];
+    expect(groups).toHaveLength(6);
+    expect(groups.every(tag=>!/(?:^|\s)open(?:\s|=|>)/.test(tag))).toBe(true);
     expect(returnAnchor(html)).toContain('href="/home"');
   });
   it('opens the requested chapter and preserves the original page and its query',async()=>{
     const html=await renderGuide('/guide?topic=analysis&from='+encodeURIComponent('/imports/new?batch=batch-one'));
-    expect(html).toMatch(/<details[^>]*id="guide-analysis"[^>]*\sopen[\s>]/);
+    const group=html.match(/<details[^>]*id="guide-group-import"[^>]*>/)?.[0];
+    expect(group).toMatch(/\sopen[\s>]/);
+    expect(html).toContain('id="guide-analysis"');
     expect(returnAnchor(html)).toContain('href="/imports/new?batch=batch-one"');
   });
   it('falls back to the import chapter for a stale chapter ID',async()=>{
     const html=await renderGuide('/guide?topic=removed-chapter');
-    expect(html).toMatch(/<details[^>]*id="guide-import"[^>]*\sopen[\s>]/);
+    expect(html.match(/<details[^>]*id="guide-group-import"[^>]*>/)?.[0]).toMatch(/\sopen[\s>]/);
   });
   it.each(['https://example.com','//example.com','javascript:alert(1)','/guide'])('keeps the return link inside the app for %s',async from=>{
     const html=await renderGuide('/guide?from='+encodeURIComponent(from));

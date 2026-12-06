@@ -116,15 +116,17 @@ def _ast_bindings(node):
     return result
 
 
-def _date_matches_source(original, evidence, extracted):
+def _date_source_review_reasons(original, evidence, extracted):
+    """Return full-source reasons only for reliably matched dates; None otherwise."""
     fields = ('raw', 'value', 'precision', 'role', 'inferred')
     refs = original['evidence_ids']
     if not refs or not original['quote'].strip():
-        return False
+        return None
+    reasons = []
     for ref in refs:
         text = evidence.get(ref)
         if text is None:
-            return False
+            return None
         spans, offset = [], 0
         while (start := text.find(original['quote'], offset)) >= 0:
             spans.append((start, start + len(original['quote'])))
@@ -134,8 +136,9 @@ def _date_matches_source(original, evidence, extracted):
         matches = [item for item in extracted.get(ref, [])
                    if any(start <= item['start'] and item['end'] <= end for start, end in spans)]
         if len(matches) != 1 or not all(matches[0][name] == original[name] for name in fields):
-            return False
-    return True
+            return None
+        reasons.extend(matches[0]['review_reasons'])
+    return reasons
 
 
 def _entry(section, key, value, evidence, extracted=None):
@@ -171,8 +174,11 @@ def _entry(section, key, value, evidence, extracted=None):
         if original['value'] is None:
             reasons.append('DATE_VALUE_UNKNOWN')
         # Full source context may contain a clock/zone omitted by the short quote.
-        if not _date_matches_source(original, evidence, extracted or {}):
+        source_reasons = _date_source_review_reasons(original, evidence, extracted or {})
+        if source_reasons is None:
             reasons.append('DATE_EXTRACTION_MISMATCH')
+        else:
+            reasons.extend(source_reasons)
     if original.get('condition_type') == 'unsupported':
         reasons.append('UNSUPPORTED_CONDITION')
     if original.get('inferred'):

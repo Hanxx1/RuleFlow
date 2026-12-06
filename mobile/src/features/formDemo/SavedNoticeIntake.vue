@@ -92,15 +92,17 @@ function applyContext(next: FormContext) {
 
 async function refresh() {
   const version = ++request
+  const {isCurrent} = batches.captureOwner()
+  const here = () => request===version && isCurrent()
   pause()
   busy.value = true
   try {
     const next = await loadSavedNotice(props.batchId)
-    if (request===version) applyContext(next)
+    if (here()) applyContext(next)
   } catch (problem) {
-    if (request===version) showError(problem)
+    if (here()) showError(problem)
   } finally {
-    if (request===version) busy.value = false
+    if (here()) busy.value = false
   }
 }
 
@@ -118,22 +120,24 @@ async function addOriginal() {
   const file = uploadFile.value
   if (disabled.value || !file || !uploadConsent.value) return
   const version = ++request
+  const {isCurrent} = batches.captureOwner()
+  const here = () => request===version && isCurrent()
   busy.value = true
   error.value = ''
   try {
     const review = await requirePrivacyReview('',[file],'',uploadConsent.value)
-    if (request!==version ||
+    if (!here() ||
         review.unchecked_sources.length && !window.confirm('此文件尚未完成端侧扫描。确认已人工核对隐私并同意上传？')) return
-    await batches.saveSources(props.batchId,{title:'',text:'',url:'',files:[file]})
-    if (request!==version) return
+    const saved = await batches.saveSources(props.batchId,{title:'',text:'',url:'',files:[file]})
+    if (!here() || !saved) return
     uploadFile.value = undefined
     uploadConsent.value = false
     if (uploadInput.value) uploadInput.value.value = ''
     await refresh()
   } catch (problem) {
-    if (request===version) showError(problem)
+    if (here()) showError(problem)
   } finally {
-    if (request===version) busy.value = false
+    if (here()) busy.value = false
   }
 }
 
@@ -141,15 +145,17 @@ async function removeOriginal() {
   const source = target.value
   if (disabled.value || !source || !window.confirm('从当前批次移除此附件？填写值会保留在当前页面供对照。')) return
   const version = ++request
+  const {isCurrent} = batches.captureOwner()
+  const here = () => request===version && isCurrent()
   busy.value = true
   error.value = ''
   try {
-    await batches.removeSource(props.batchId,source.source_id)
-    if (request===version) await refresh()
+    const saved = await batches.removeSource(props.batchId,source.source_id)
+    if (here() && saved) await refresh()
   } catch (problem) {
-    if (request===version) showError(problem)
+    if (here()) showError(problem)
   } finally {
-    if (request===version) busy.value = false
+    if (here()) busy.value = false
   }
 }
 

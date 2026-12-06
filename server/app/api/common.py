@@ -1,8 +1,14 @@
 """Shared HTTP serialization and owner lookup; no router imports."""
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from fastapi import HTTPException
 from ..auth import conn, envelope
 from ..bootstrap import database
+from ..services.schedule import parse_instant, utc_iso
+
+def normalize_deadline(value):
+ if not value:return None
+ try:return date.fromisoformat(value).isoformat() if len(value)==10 else utc_iso(parse_instant(value))
+ except (ValueError, OverflowError):raise HTTPException(422,'deadline 必须为有效ISO日期或带时区时间')
 
 def stamp():return datetime.now(timezone.utc).isoformat()
 

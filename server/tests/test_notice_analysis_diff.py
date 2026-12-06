@@ -159,6 +159,30 @@ def test_duplicate_titles_do_not_pair_using_list_position(section):
     assert len(change['before']) == len(change['after']) == 1
 
 
+@pytest.mark.parametrize('retained_reasons', [[], ['manual_check_required']])
+def test_short_quote_retains_full_source_review_reasons(retained_reasons):
+    short = '报名截止2026-12-10。'
+    text = short + '补充报名截止2026-12-12。'
+    dates = extract_dates([('block:notice', short)])
+    dates[0]['review_reasons'] = retained_reasons.copy()
+    original = deepcopy(dates)
+    manual = [{'section': 'dates', 'key': 'deadline', 'value': '2026-12-15', 'reason': '人工确认'}]
+    assert all('multiple_deadlines' in item['review_reasons']
+               for item in extract_dates([('block:notice', text)]))
+    before = snapshot(1, dates=dates, evidence={'block:notice': text}, manual_overrides=manual)
+    after = snapshot(2, dates=dates, evidence={'block:notice': text}, manual_overrides=manual)
+    result = compare(before, after)
+    entry, = json.loads(after.payload_json)['entries']
+    assert {'multiple_deadlines', *retained_reasons} <= set(entry['review_reasons'])
+    assert entry['original'] == original[0] and dates == original
+    assert result['changes'] == [] and result['review_required']
+    assert {'multiple_deadlines', *retained_reasons} <= set(result['review_reasons'])
+    assert 'DATE_EXTRACTION_MISMATCH' not in result['review_reasons']
+    assert result['manual_overrides'] == {'before': manual, 'after': manual}
+    assert not result['manual_values_changed'] and not result['applied']
+    assert result['eligibility'] == 'UNKNOWN'
+
+
 def test_multiple_deadlines_stay_ambiguous_without_action_identity():
     old_text = '报名截止2026-12-10。提交截止2026-12-11。'
     new_text = '报名截止2026-12-12。提交截止2026-12-13。'
