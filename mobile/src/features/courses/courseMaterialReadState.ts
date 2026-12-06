@@ -32,11 +32,11 @@ function checkedRows(rows: CourseMaterialReadItem[]) {
         (row.excerpt !== undefined && typeof row.excerpt !== 'string') ||
         (row.evidence !== undefined && typeof row.evidence !== 'string')) throw Error('invalid response');
     seen.add(row.documentId);
-    // Never retain titles/content returned alongside a denied reference.
-    return row.status === 'unauthorized'
-      ? {documentId: row.documentId, title: '受限资料', status: row.status}
-      : {documentId: row.documentId, title: row.title, status: row.status,
-         excerpt: row.excerpt, evidence: row.evidence};
+    // Invalid versions cannot retain excerpts or source text. Denied rows
+    // additionally lose their title; readable metadata is not valid content.
+    const metadata = {documentId: row.documentId,
+      title: row.status === 'unauthorized' ? '受限资料' : row.title, status: row.status};
+    return row.status === 'valid' ? {...metadata, excerpt: row.excerpt, evidence: row.evidence} : metadata;
   });
 }
 
@@ -86,11 +86,12 @@ export function useCourseMaterialReadState(context: Context) {
       // Restrict hits to the readable course list; the service still owns
       // authorization and Document/index version verification on each call.
       const next = checkedRows(rows);
-      // A search can observe revocation after the list was loaded. Replace
-      // cached readable data with the sanitized denial before rejecting hits.
-      const denied = new Map(next.filter(item => item.status === 'unauthorized')
+      // Apply known invalidations before rejecting an unverified response, so
+      // the list cannot keep calling a changed/missing/offline document valid.
+      // Never add out-of-course rows or promote an invalid row from search.
+      const invalid = new Map(next.filter(item => item.status !== 'valid')
         .map(item => [item.documentId, item]));
-      if (denied.size) items.value = items.value.map(item => denied.get(item.documentId) ?? item);
+      if (invalid.size) items.value = items.value.map(item => invalid.get(item.documentId) ?? item);
       const allowed = new Set(items.value.filter(item => item.status === 'valid').map(item => item.documentId));
       if (next.some(item => item.status !== 'valid' || !allowed.has(item.documentId))) {
         throw Error('search scope changed');
