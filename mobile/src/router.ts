@@ -6,14 +6,17 @@ import PlanView from './features/planning/PlanView.vue';
 import MeView from './views/MeView.vue';
 
 const utilityPages=[
-  ['/welcome','欢迎'],['/auth/login','登录'],['/auth/register','注册'],['/auth/verify','验证邮箱'],['/auth/reset','重置密码'],
   ['/cases/new','手动新建'],['/cases/:id/questions','补充信息'],
   ['/cases/:id/materials','材料'],['/cases/:id/flow','流程'],['/cases/:id/sources','来源'],['/cases/:id/conflicts','冲突复核'],
-  ['/inbox','消息'],['/settings/privacy','隐私设置'],
-  ['/settings/notifications','通知设置'],['/help','帮助与反馈'],['/about','关于知事'],
+  ['/inbox','消息'],['/settings/notifications','通知设置'],
 ] as const;
 const routes:RouteRecordRaw[]=[
   {path:'/',redirect:'/welcome'},
+  {path:'/welcome',component:()=>import('./views/WelcomeView.vue'),meta:{title:'欢迎'}},
+  {path:'/auth/login',component:()=>import('./views/AuthView.vue'),meta:{title:'登录'}},
+  {path:'/auth/register',component:()=>import('./views/AuthView.vue'),meta:{title:'注册'}},
+  {path:'/auth/verify',component:()=>import('./views/AuthView.vue'),meta:{title:'验证邮箱'}},
+  {path:'/auth/reset',component:()=>import('./views/AuthView.vue'),meta:{title:'重置密码'}},
   {path:'/home',component:HomeView,meta:{title:'工作台'}},
   {path:'/courses',component:()=>import('./features/courses/CoursePreview.vue'),props:{integrated:true},meta:{title:'我的课程'}},
   {path:'/cases',component:CasesView,meta:{title:'我的事项'}},
@@ -24,12 +27,15 @@ const routes:RouteRecordRaw[]=[
   {path:'/forms/import',component:()=>import('./features/formDemo/FormDemoView.vue'),props:{fromNotice:true},meta:{title:'按通知填写附件'}},
   {path:'/imports/:id/forms',component:()=>import('./features/formDemo/FormDemoView.vue'),props:route=>({fromNotice:true,savedBatchId:String(route.params.id)}),meta:{title:'按已保存通知填表'}},
   {path:'/guide',component:()=>import('./views/GuideView.vue'),meta:{title:'使用指南'}},
+  {path:'/help',component:()=>import('./views/HelpView.vue'),meta:{title:'帮助与反馈'}},
+  {path:'/about',component:()=>import('./views/AboutView.vue'),meta:{title:'关于有绪'}},
+  {path:'/settings/privacy',component:()=>import('./views/PrivacyView.vue'),meta:{title:'隐私与数据保护'}},
   {path:'/profile',component:()=>import('./views/ClientProfileView.vue'),meta:{title:'个人画像'}},
   {path:'/timetable',component:()=>import('./views/TimetableView.vue'),meta:{title:'本机课表'}},
   {path:'/settings/devices',component:()=>import('./views/DevicesView.vue'),meta:{title:'登录设备'}},
-  {path:'/settings/account',component:()=>import('./views/AccountSettingsView.vue'),meta:{title:'账户设置'}},
+  {path:'/settings/account',component:()=>import('./views/AccountSettingsView.vue'),meta:{title:'账户与安全'}},
   {path:'/vault',component:()=>import('./views/VaultView.vue'),meta:{title:'材料库'}},
-  {path:'/knowledge',component:()=>import('./views/KnowledgeLibraryView.vue'),meta:{title:'知识资料库'}},
+  {path:'/knowledge',component:()=>import('./views/KnowledgeLibraryView.vue'),meta:{title:'知识库'}},
   {path:'/documents/:id/privacy',component:()=>import('./views/DocumentPrivacyView.vue'),meta:{title:'文件隐私与脱敏'}},
   {path:'/imports/new',component:()=>import('./features/imports/ImportView.vue'),meta:{title:'导入通知'}},
   {path:'/imports/sources',component:()=>import('./features/imports/ImportSourcesView.vue'),meta:{title:'确认导入来源'}},

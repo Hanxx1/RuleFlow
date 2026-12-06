@@ -1,20 +1,20 @@
 <script setup lang="ts">
 import {computed,onMounted} from 'vue';
-import {useRouter} from 'vue-router';
+import {RouterLink,useRouter} from 'vue-router';
 import {useAccountStore} from '../stores/account';
-import {getSessionGeneration,SessionChangedError} from '../core/http';
+import {getSessionGeneration} from '../core/http';
 import AppHeader from '../components/AppHeader.vue';
 import SettingsGroup from '../components/SettingsGroup.vue';
 import SettingsRow from '../components/SettingsRow.vue';
 
 const account=useAccountStore(),router=useRouter();
-const identity=computed(()=>account.user?.email||'本机演示用户');
-const initial=computed(()=>identity.value.trim().charAt(0).toUpperCase()||'知');
-const completenessText=computed(()=>account.completeness?`当前规则资料完整度 ${account.completeness.score}%`:'用于规则资格判断，缺失原因会分别说明');
+const email=computed(()=>account.user?.email||'');
+const nickname=computed(()=>account.settings?.display_name?.trim()||'');
+const identity=computed(()=>nickname.value||email.value||'本机访客');
+const initial=computed(()=>identity.value.charAt(0).toUpperCase());
+const completeness=computed(()=>typeof account.completeness?.score==='number'?`${account.completeness.score}%`:undefined);
 onMounted(async()=>{
- if(!account.signedIn)return;
- try{await Promise.all([account.loadCompleteness(),account.loadSettings()])}
- catch(error){if(!(error instanceof SessionChangedError))throw error}
+ if(account.signedIn)await Promise.allSettled([account.loadCompleteness(),account.loadSettings()]);
 });
 async function logout(){
  if(!window.confirm('退出登录会清除当前账户的本机画像、课表、课程档案和此设备此账号的全部可恢复表单草稿。可先到个人画像导出备份。表单草稿不在备份内。确认退出？'))return
@@ -34,29 +34,50 @@ async function logout(){
 
 <template>
   <div class="page page--me">
-    <AppHeader title="我的">
-      <template #action><RouterLink class="icon-button" to="/settings/account" aria-label="账户设置"><img src="/assets/icons/features/icon_账户设置.svg" alt=""></RouterLink></template>
-    </AppHeader>
-    <section class="profile-card">
-      <div class="profile-avatar">{{initial}}</div><div class="profile-card__copy"><span class="text-label">{{account.signedIn?'已登录账户':'演示模式'}}</span><h2>{{identity}}</h2><p>{{account.signedIn?'你的事项与画像按账户隔离保存':'演示数据与真实账户完全隔离'}}</p></div><RouterLink v-if="!account.signedIn" class="button button--small button--primary" to="/auth/login">登录</RouterLink>
-    </section>
+    <AppHeader title="我的"/>
 
-    <SettingsGroup title="个人资料">
-      <SettingsRow v-if="!account.signedIn" label="智能填表演示" description="四种校园表单 · 离线填写与导出" icon="/assets/icons/features/icon_个人画像.svg" to="/demo/forms"/>
-      <SettingsRow label="个人画像" :description="completenessText" icon="/assets/icons/features/icon_个人画像.svg" to="/profile"/>
-      <SettingsRow label="材料库" description="上传、分类并关联事项与步骤" icon="/assets/icons/features/icon_材料库.svg" to="/vault"/>
-      <SettingsRow label="知识资料库" description="导入细则并检索可追溯条款" icon="/assets/icons/features/icon_材料库.svg" to="/knowledge"/>
+    <component :is="account.signedIn?RouterLink:'section'" :to="account.signedIn?'/settings/account':undefined" class="profile-card me-account">
+      <div class="profile-avatar" aria-hidden="true">{{initial}}</div>
+      <div class="profile-card__copy">
+        <h2>{{identity}}</h2>
+        <p v-if="account.signedIn&&nickname">{{email}}</p>
+        <p v-else-if="!account.signedIn">未登录</p>
+      </div>
+      <img v-if="account.signedIn" class="me-chevron" src="/assets/icons/status/icon_chevron.svg" alt="">
+      <RouterLink v-else class="button button--small button--primary" to="/auth/login">登录</RouterLink>
+    </component>
+
+    <SettingsGroup title="我的资料">
+      <SettingsRow label="个人画像" :value="completeness" icon="/assets/icons/features/icon_个人画像.svg" to="/profile"/>
+      <SettingsRow label="材料库" icon="/assets/icons/features/icon_材料库.svg" to="/vault"/>
+      <SettingsRow label="知识库" icon="/assets/icons/features/icon_知识库.svg" to="/knowledge"/>
+      <SettingsRow v-if="!account.signedIn" label="智能填表演示" value="离线样例" icon="/assets/icons/actions/icon_attach.svg" to="/demo/forms"/>
     </SettingsGroup>
-    <SettingsGroup title="工具与安全">
-      <SettingsRow label="隐私设置" description="查看导入确认与账户数据范围" icon="/assets/icons/features/icon_隐私设置.svg" to="/settings/privacy"/>
-      <SettingsRow label="登录设备" :description="account.signedIn?'查看当前账户的有效会话':'登录后可查看'" icon="/assets/icons/features/icon_登录设备.svg" to="/settings/devices"/>
+
+    <SettingsGroup title="设置与帮助">
+      <SettingsRow label="账户与安全" icon="/assets/icons/features/icon_账户设置.svg" to="/settings/account"/>
+      <SettingsRow label="使用指南" icon="/assets/icons/features/icon_使用指南.svg" to="/guide?from=/me"/>
+      <SettingsRow label="帮助与反馈" icon="/assets/icons/features/icon_帮助反馈.svg" to="/help"/>
+      <SettingsRow label="关于有绪" icon="/assets/icons/features/icon_关于.svg" to="/about"/>
     </SettingsGroup>
-    <SettingsGroup title="账户与支持">
-      <SettingsRow label="账户设置" :description="account.settings?.display_name||'管理显示名称、语言和时区'" icon="/assets/icons/features/icon_账户设置.svg" to="/settings/account"/>
-      <SettingsRow label="使用指南" description="完整操作步骤、结果说明与常见问题" icon="/assets/icons/features/icon_使用指南.svg" to="/guide?from=/me"/>
-      <SettingsRow label="帮助与反馈" description="查看使用说明并复制诊断信息" icon="/assets/icons/features/icon_帮助反馈.svg" to="/help"/>
-      <SettingsRow label="关于知事" description="产品信息与隐私说明" icon="/assets/icons/features/icon_关于.svg" to="/about"/>
-    </SettingsGroup>
-    <button v-if="account.signedIn" class="button button--danger button--block" type="button" @click="logout">退出登录</button>
+
+    <button v-if="account.signedIn" class="button button--block me-logout" type="button" @click="logout">退出登录</button>
   </div>
 </template>
+
+<style scoped>
+.page--me { min-height: 0; }
+.page--me :deep(.app-header) { margin-bottom: 12px; }
+.me-account { border: 1px solid var(--color-border); box-shadow: none; }
+.me-account .profile-avatar { width: 42px; height: 42px; font-size: 17px; }
+.me-account h2 { margin: 0; white-space: normal; overflow-wrap: anywhere; }
+.me-account p { margin: 3px 0 0; font-size: 12px; overflow-wrap: anywhere; }
+.me-account .button { min-height: 36px; }
+.me-chevron { width: 13px; }
+.page--me :deep(.settings-group) { margin-top: 16px; }
+.page--me :deep(.settings-group__card) { box-shadow: none; }
+.page--me :deep(.settings-row) { min-height: 46px; padding: 6px 12px; }
+.page--me :deep(.settings-row__icon) { width: 32px; height: 32px; }
+.page--me :deep(.settings-row__icon img) { width: 23px; height: 23px; }
+.me-logout { margin-top: 14px; background: white; border: 1px solid var(--color-border); color: #ad333a; }
+</style>

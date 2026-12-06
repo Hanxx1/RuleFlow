@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,onBeforeUnmount,ref,watch} from 'vue';
+import {computed,nextTick,onBeforeUnmount,ref,watch} from 'vue';
 import {useRoute,useRouter} from 'vue-router';
 import AppHeader from '../components/AppHeader.vue';
 import AppState from '../components/AppState.vue';
@@ -13,6 +13,9 @@ const id=computed(()=>String(route.params.id)),account=useAccountStore(),ready=r
 let generation=0;
 watch(()=>[id.value,account.user?.id],async()=>{
  const request=++generation,target=id.value;ready.value=false;error.value='';
+ // Withdraw immediately, then let App's account-change reset finish before
+ // starting requests whose store generations would otherwise be invalidated.
+ await nextTick();if(request!==generation)return;
  try{
   await cases.loadOne(target);if(request!==generation||cases.selected?.id!==target)return;
   await cases.loadResources(target);if(request!==generation)return;

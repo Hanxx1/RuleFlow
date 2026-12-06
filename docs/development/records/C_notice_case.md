@@ -1272,6 +1272,18 @@ Windows，既有 Node、Vitest、Vue、bundled Playwright 和 Edge。实际执�
 6. **运行证据** — 本次测试命令回执、状态用例与浏览器脚本、PR #63。截图和服务日志位于忽略目录 `.runtime/course-material-reader/pr63-revocation/` 与 `.runtime/course-material-reader/vite-pr63*.log`，不提交。原始 Codex 会话分享／导出待保留。
 7. **未完成与限制** — 正式 API、DTO、迁移及统一组件方案继续由 A/B 协调；本轮仅修复已明确反馈的缓存撤权问题，不宣称真实课程资料接入完成，无 APK。
 
+### 2026-12-02 续：CM-002 课程资料失效状态与缓存同步修复
+
+1. **任务信息** — C；用户确认开始上轮建议的独立页面消费修复。开工检查主线工作区干净，正常本机权限fetch成功，main仍`2efecac`；新建工作区`RuleFlow-CM002-material-invalidation`、分支`fix/CM-002-material-cache-invalidation`。本轮模块内部修复和自测完成，未提交/推送/创建PR；不表示CM-002/004正式HTTP链或整卡完成。此前`4a0693a`/`15e82dd`任务分支保持独立。
+2. **技术实现** — 修改`mobile/src/features/courses/courseMaterialReadState.ts`：所有非valid列表/检索记录只保留身份、标题和状态，unauthorized继续改为受限标题；合法检索响应中的既有非valid状态在拒绝命中前更新本课程同ID缓存，撤销旧valid标记/摘要/依据。保留请求代次/上下文检查，列表外记录不新增，检索不自动提升失效记录。扩展`courseMaterialReadState.test.ts`15项和`CourseMaterialReadPanel.test.ts`6项，扩展`scripts/test-course-material-reader-browser.cjs`及课程README。仅六文件改动，未改组件模板、API/DTO、Provider、数据库、公共服务或B/D模块，无新增依赖。
+3. **设计与关键决策** — 只沿用现有七种状态，不提前实施待确认pending_verification映射。维持原整次不可信检索响应拒绝语义，先同步已知失效状态以免列表继续声称已核验；其他有效条目仍可用于下一次检索。失效条目由显式刷新重新核验，后续搜索不能自动恢复。无效/重复/未知状态响应先整体校验，失败不部分修改缓存；前端限制不替代服务端权限或版本核验。
+4. **遇到的问题及解决** — 首次沙箱离线npm安装因缺zlibjs缓存/EPERM失败；批准的正常本机权限使用既有缓存，独立工作区`npm ci --offline --no-audit --no-fund`成功安装239包，不共用/改动其他目录依赖。新增回归修复前实际**10 failed、24 passed**，显示列表仍valid并保留旧摘要/依据，及失效列表仍存正文；最小修复后转绿。浏览器有既有本机策略阻断Vite HMR WebSocket提示，HTTP组件加载/交互正常，无pageerror；未修改策略或TLS。依赖安装提示既有tar/glob弃用及安装脚本提示，未更新依赖。
+5. **测试与验证** — Windows、既有Node/npm/Vitest/Vue。修复后两文件定向最初37 passed；补真实状态驱动的SSR组件渲染后**43 passed**。`npm.cmd --prefix mobile test`：**50文件417项通过**（新增21项）；`npm.cmd --prefix mobile run build`：vue-tsc和生产构建通过，523 modules，保留既有Vite CJS/大chunk提示。正常本机权限回环Vite`127.0.0.1:5198`，使用现有bundled Playwright/Edge运行`node scripts/test-course-material-reader-browser.cjs .runtime/course-material-invalidation`：**通过**；覆盖五种非撤权失效同步/旧命中清理、其他有效资料检索、最后有效资料失效禁用、跨课程迟到失效反馈、既有撤权/账号切换/空结果/失败重试及320/390/1280px无溢出。使用真实Vue组件和合成注入客户端，不是正式HTTP认证联调。人工查看390px缺原件截图。脚本语法、8份Demo副本、路径和diff检查通过；未执行后端/真实服务、真实账号、模型或Android测试。
+6. **运行证据** — 本次真实RED/GREEN命令、状态/组件用例及浏览器脚本。截图位于忽略目录`.runtime/course-material-invalidation/materials-390.png`和`materials-invalid-390.png`，均为合成资料，不提交。无真实私人数据/密钥、commit/PR或APK；原始Codex会话分享链接或导出待用户保留。
+7. **未完成与限制** — 无后台推送/轮询；只有服务实际返回合法失效状态时本地缓存才更新，不能从空检索/网络失败推断资料缺失。检索混有失效/范围不合法项时仍拒绝整次命中，保留其他有效资料可在后续请求继续检索。默认认证资料客户端、正式HTTP/迁移、B服务完整核验接缝仍按A/B确认推进，未实现新公共状态或代改其业务。仅本地修复成果，未获本轮提交推送授权。
+
+**本轮提交授权补记（2026-12-02）：**用户明确要求“提交并推送”。再次fetch后远端main仍为`2efecac`；仅提交本节缓存修复、两份状态/组件测试、浏览器脚本、课程README及本人记录，共六文件，推送`fix/CM-002-material-cache-invalidation`。产品/测试代码未再修改，沿用本轮417项前端通过、生产构建及浏览器回归结果，不写成本次重跑；提交前补跑文档及空白检查。该分支直接基于main，可独立评审，不依赖尚未合入的CM-004两项分支；与B课程整合后仍需联验。提供PR DES，不创建或合并PR；具体提交号及推送状态以Git回执为准，上方未授权/未提交状态保留为开发阶段快照。原始Codex会话分享链接或导出待保留。
+
 ### 2026-12-02 续：CM-004 真实资料版本核验接入准备
 
 1. **任务信息** — C；用户要求优先检查CM后明确“开始”，按建议推进CM-002/004课程资料真实接入。正常本机权限fetch成功，main仍为`2efecac`；新建独立工作区`RuleFlow-CM004-verification`、分支`feat/CM-004-material-verification`。本轮完成内部版本核验适配及公共接入评审方案，未提交、推送或创建PR；正式课程资料链与整卡未验收。
@@ -1988,3 +2000,23 @@ C；本次用户明确授权RF-015三个接口及RF-017页面后开始开发，�
 5. **测试与验证** — 定向4文件42项通过；随后完整 `npm.cmd --prefix mobile test`：61文件548项通过，4.99秒；`npm.cmd --prefix mobile run build`：类型检查/生产构建通过，542模块、5.95秒，既有Vite CJS/chunk及其他测试生命周期警告。回环Vite5210，bundled Playwright/Edge运行 `node scripts/test-rf023-browser.cjs`：通过，真实Vue/IndexedDB、合成事项，验证读取中三种恢复事件不发布旧TRUE及当前路由ID切换后只发布新事项FALSE，保留上海午夜/晚到定时器、保存返回/失败重试/账号隔离/依据等回归；320/390/1280px无溢出，pageerror0、API请求0。342文档目标、路径和8份Demo检查通过；最终暂存diff检查后提交。未运行真实后端到页面、真实过夜或Android。
 6. **运行证据** — #78 原评审评论 `7333649966`、本轮测试/构建/浏览器回执、`.runtime/rf023-browser/rf023-mobile.png` 合成截图、测试源码。最终commit/CI以远端实际回执为准；原始Codex会话分享/导出待保留，无APK。
 7. **未完成与限制** — 仅修原三项评审，不重设计资格机制、不修改公共接口或数据结构。需增量复审；没有真实设备/休眠或正式AI生成接入验收，RF-023整卡状态沿原限制。
+
+#### 2026-12-05 续：#85 仅解文档冲突
+
+1. **任务信息** — C；用户限定 #85 只解决文档冲突。原分支 `fix/CM-002-material-cache-invalidation`、head `94264d1`，同步 main `b160fa5`，沿原 PR 更新，不代合并。
+2. **技术实现** — 仅人工合并 C 工作记录和课程 README 两份文档，保留双方全部非空行及顺序；既有缓存实现、测试和浏览器脚本未修改。
+3. **设计与关键决策** — 保留 #85 原失效缓存说明及 main 已合入 CM-004 关联接入说明，不重做已评审业务或引入公共接口。
+4. **遇到的问题及解决** — 两处文档追加冲突，通过双侧逐行有序保全检查解决；无源码冲突。
+5. **测试与验证** — 本轮仅文档冲突解决，**未执行测试。** 已运行记录保全及暂存 diff 空白检查；文档目标及路径检查结果见本轮命令回执。未重跑前端或浏览器。
+6. **运行证据** — 原 PR #85、上述 Git 回执及双侧保全检查；新提交/CI以实际远端回执为准。原始会话证据待保留，无 APK。
+7. **未完成与限制** — 仅消除文档冲突，业务验收沿既有证据；需用户安排后续合入，不声称真实课程服务已接通。
+
+#### 2026-12-06 续：#78 账户切换重置时序最小修复
+
+1. **任务信息** — C；按用户指定的增量复审评论 `7453935413` 修复剩余 P1。原分支 `fix/RF-023-validity-refresh`、Head `e76b7d9`，本地同步最新 main `f6317e6`（含已合入 #85）；用户在确认本地修复范围及验证结果后明确要求“推送”，本轮沿原分支提交推送，不代合并 PR。
+2. **技术实现** — `RelevanceView.vue` 仍同步撤下旧结论并更新页面代次，随后等待 `nextTick()`，在 App 全局重置完成后且代次仍匹配时发起事项/依据读取；不改 App、cases store 或资格算法。新增 `RelevanceView.account.test.ts` 三项回归，同时执行真实 App 和页面 setup、Vue 调度及 Pinia 重置，覆盖新账户正常发布、旧账户事项和依据迟到丢弃。浏览器脚本挂载真实 App，补账户切换后重读并只使用新账户本机资料的断言。
+3. **设计与关键决策** — 最小调整消费者启动时机，不改全局重置协议或存储；同步失效保障账户切换立即撤下旧结论，等待调度后再次检查代次，避免已取消页面读取启动。原 store owner/代次隔离继续复用。
+4. **遇到的问题及解决** — 三项新单测修复前均复现一直 loading；修复后均通过。新增真实 App 浏览器夹具初次因午夜测试暂停动画时钟而卡路由过渡，恢复动画时钟解决；随后修正完整面板/紧凑面板的文案定位，未修改产品或放宽断言。同步仅 C 记录追加冲突，双方记录（含 #85）逐行有序保留。
+5. **测试与验证** — 定向四文件 43 passed；完整前端 66 文件 616 passed，5.01 秒。`npm.cmd --prefix mobile run build` 类型/生产构建通过，574 modules、4.31 秒，保留 Vite CJS/chunk 提示；setup 单测有生命周期环境警告。真实 Edge/Playwright 回环 Vite 5210，`scripts/test-rf023-browser.cjs` 最终通过：真实 App/Pinia/IndexedDB，新账户重读、旧面板撤下、新账户事实、既有恢复/午夜/路由与 320/390/1280px 回归，pageerror 0、API 请求 0。OpenAPI `18458369…`、343 文档目标、路径和 8 份 Demo 检查通过；最终记录后再查文档/diff。未验证真实服务端账户登录到页面端到端、真实过夜/休眠或 Android。
+6. **运行证据** — 原 PR #78 及评论、本轮单测/构建/浏览器/Git 回执、`.runtime/rf023-browser/rf023-mobile.png` 合成截图、新增测试源码。用户已授权提交推送，新 Head 与远端 CI 以本轮 Git/Actions 实际回执及仓库外 DES 追溯；原始 Codex 会话分享/导出待保留，无 APK。
+7. **未完成与限制** — 仅修账户切换竞态及直接影响，不重新设计资格机制、不改共享接口和数据库。main 同步内容不重复记作本轮实现；增量复审与合并由用户安排，RF-023 整卡仍沿既有边界。

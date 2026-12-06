@@ -1,1 +1,30 @@
-{"name":"知事 RuleFlow","short_name":"知事","start_url":"/","display":"standalone","background_color":"#f5faf9","theme_color":"#087f6b","lang":"zh-CN","description":"可追溯的通知执行方案（离线演示）"}
+{
+  "name": "有绪 CampusWeave",
+  "short_name": "有绪",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f5faf9",
+  "theme_color": "#087f6b",
+  "lang": "zh-CN",
+  "description": "核对通知和材料要求，按通知填表，管理课程并安排执行计划。",
+  "icons": [
+    {
+      "src": "/assets/brand/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/brand/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/brand/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

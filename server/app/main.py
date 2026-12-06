@@ -36,7 +36,8 @@ from .services.schedule_drafts import snapshot as schedule_snapshot,create_draft
 from .settings import SETTINGS
 from .bootstrap import database
 from .api import task_vault_contract as task_vault
-from .api.common import stamp, data, owned, schedule_item_json
+from .api.common import normalize_deadline, stamp, data, owned, schedule_item_json
+from .api.independent_tasks import router as independent_tasks_router
 from .api.form_context import router as form_context_router
 from .api.form_assistant import router as form_assistant_router
 from .api.notice_candidate_sets import router as notice_candidate_sets_router
@@ -54,6 +55,7 @@ app=FastAPI(title='Zhishi RuleFlow API',version='2.0.0')
 origins=[x.strip() for x in os.getenv('CORS_ORIGINS','http://localhost:5173,http://127.0.0.1:5173,https://localhost,capacitor://localhost').split(',') if x.strip()]
 app.add_middleware(CORSMiddleware,allow_origins=origins,allow_credentials=False,allow_methods=['*'],allow_headers=['Authorization','Content-Type'])
 app.include_router(auth_router,prefix='/api/v1/auth')
+app.include_router(independent_tasks_router)
 app.include_router(form_context_router)
 app.include_router(form_assistant_router)
 app.include_router(notice_candidate_sets_router)
@@ -144,10 +146,6 @@ def parse_date(value:str|None):
  try:return date.fromisoformat(value[:10].replace('/','-'))
  except ValueError:return None
 
-def normalize_deadline(value):
- if not value:return None
- try:return date.fromisoformat(value).isoformat() if len(value)==10 else utc_iso(parse_instant(value))
- except ValueError:raise HTTPException(422,'deadline 必须为有效ISO日期或带时区时间')
 def encode_cursor(offset:int,sort:str):
  raw=json.dumps({'offset':offset,'sort':sort},separators=(',',':')).encode()
  return base64.urlsafe_b64encode(raw).decode().rstrip('=')

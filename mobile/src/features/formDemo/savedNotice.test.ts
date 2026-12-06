@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto'
-import {beforeEach,describe,expect,it,vi} from 'vitest'
-import {ApiError,api} from '../../core/http'
+import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest'
+import {ApiError,api,clearSession,SessionChangedError,setSession} from '../../core/http'
 import {readFormContext,type FormContext,type FormContextSource} from '../imports/formContext'
 import {readFormOriginal} from '../imports/formOriginal'
 import {preserveAttachmentKeys} from './noticeIntake'
@@ -37,6 +37,7 @@ const context = (...sources:FormContextSource[]):FormContext => ({
 })
 
 beforeEach(()=>vi.resetAllMocks())
+afterEach(()=>clearSession())
 
 describe('authenticated inputs',()=>{
   it('identifies a saved XLS without making its extracted cells the default notice',()=>{
@@ -67,6 +68,17 @@ describe('authenticated inputs',()=>{
     vi.mocked(readFormContext).mockRejectedValue(invalid)
     await expect(loadSavedNotice('batch')).rejects.toBe(invalid)
     expect(readFormContext).toHaveBeenCalledTimes(3)
+  })
+
+  it('does not retry a stale batch after the account changes',async()=>{
+    setSession('first-access','first-refresh')
+    vi.mocked(api).mockResolvedValue({revision:4})
+    vi.mocked(readFormContext).mockImplementationOnce(async()=>{
+      setSession('second-access','second-refresh')
+      throw new ApiError('stale','IMPORT_BATCH_STALE',409)
+    })
+    await expect(loadSavedNotice('batch')).rejects.toBeInstanceOf(SessionChangedError)
+    expect(api).toHaveBeenCalledTimes(1)
   })
 
   it('passes the exact snapshot and source into the shared reader, even with failed extraction',async()=>{
