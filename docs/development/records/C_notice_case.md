@@ -1,5 +1,37 @@
 # 有绪 CampusWeave｜成员 C 开发工作记录
 
+## RF-019｜补充通知差异核对内部实现（2026-12-02）
+
+### 1. 任务信息
+
+C；用户在RF-016共享方案尚未确认时，明确要求开始所建议的RF-019差异纯函数切片。已读本地／仓库规则、README、团队归属与任务卡，成功fetch核对main仍为`2efecac`；新建独立工作区 `RuleFlow-RF019-diff`、分支 `feat/RF-019-notice-diff`。状态：内部比较与回归实现，未提交／推送／创建PR，RF-019整卡未完成。
+
+### 2. 技术实现
+
+新增 `server/app/services/notice_analysis_diff.py`，内部快照构造 `snapshot_notice_analysis`、纯比较 `compare_notice_analyses` 及冻结JSON结果。比较条件／未支持条件、材料、步骤和日期；区分新增／移除观察、内容变化、依据变化、核对原因变化及不可靠配对；保留双方原始项、短引与提供文本摘要、明确人工修正及UNKNOWN。新增 `server/tests/test_notice_analysis_diff.py` 和说明 `docs/development/RF019_NOTICE_DIFF.md`。未修改正式入口、现有Review/Provider、数据库、共享Schema、前端、B/D模块或Android，无新增依赖。
+
+### 3. 设计与关键决策
+
+只比较已授权宿主提供的同owner／Case递增版本，不声称字段相等就是授权；完整数组缺失直接拒绝，防止误报全部删除。提示键仅为精确label／title／日期role，不当业务ID；先精确多重集合匹配，重复组剩余项一律ambiguous，重命名不模糊合并。依据变化与内容变化分开；来源缺失／错误短引保留待核对。日期复用既有提取器重核有界原句，ISO可解析不等于有原文依据。人工值只复制保留，不制定自动覆盖政策；结果固定applied:false，不使Review／草稿失效，不改有效截止或Task状态。
+
+### 4. 遇到的问题及解决
+
+首轮29 passed、2 failed，失败为测试helper重复传入revision；修正测试调用后36项通过，未放松产品断言。随后发现“短引存在但日期value被改写”尚未标记；新增真实Review／人工截止用例断言得到1 failed，补复用extract_dates核对后相关回归128项通过。启动前纠正走读时AST校验函数所在模块为ai而非rules，未修改已有校验器。其余最终补测结果见下节实际回执。
+
+### 5. 测试与验证
+
+Windows，既有 `../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8`；全为合成资料、隔离账户／SQLite，无真实模型。`-m pytest --rootdir=. --basetemp=.runtime/rf019-regression server/tests/test_notice_analysis_diff.py server/tests/test_date_candidates.py server/tests/test_review_service.py server/tests/test_analysis_retry.py server/tests/test_notice_candidate_content.py server/tests/test_ai.py -q -p no:cacheprovider --tb=short`：**128 passed、5项既有弃用警告**。含当时36项新增测试、真实上传／Review和确认入口，比较前后DB dump一致，人工截止2026-12-15及done任务保留。之后新增4项review原因／日期原句一致性回归，以相同六文件及 `--basetemp=.runtime/rf019-final` 最终运行：**132 passed、5项既有弃用警告，其中40项新增**。`scripts/check-api-contract.py` 保持main原基线 `57fdbabc46aa98c2bac5380aab0ce2b9798c4451abea73fdc9ba0d7230e99546`；`scripts/check-docs.py` **300个本地链接／图片目标通过**（不含外链），`scripts/check-paths.py`、8份Demo副本及 `git diff --check` 通过。未运行全量后端、前端、真实模型或设备测试。
+
+### 6. 运行证据
+
+本会话实际命令回执、新增测试源码；合成临时数据在忽略目录 `.runtime/rf019-first`、`.runtime/rf019-green`、`.runtime/rf019-date-red`、`.runtime/rf019-regression`、`.runtime/rf019-final`。本轮尚无commit／PR／APK。原始Codex会话分享或导出待用户保留，开发记录不能替代原始证据。
+
+### 7. 未完成与限制
+
+当前仅内部四类观察比较，不比较整份通知语义；没有正式历史数据适配器、页面／API、用户采纳、有效要求更新或B/D失效联动。快照真实性、历史完整性、来源授权和实际原件版本由未来可信宿主负责；本函数不核文件字节／数据库版本，也不能撤销原要求。RF-016／020及消费者版本契约、人工覆盖和关联Review保全仍需团队确认；本切片未提前批准或实现这些共享改动。工作保留本地等待评审及提交授权。
+
+**提交授权补记（2026-12-02）：**用户明确要求提交并推送本轮RF-019。再次成功fetch后核对main仍为`2efecac`，提交范围仅内部比较模块、40项新增测试、实现说明及本人记录，共4个文件；业务和测试代码未再修改，沿用上述132项通过及原契约检查结果，不把既有结果写成本次重跑。提交前复核diff并实跑文档／空白检查，提交及远端SHA以本次Git回执为准。提供可直接用于PR的DES，不自行创建或合并PR；本次提交授权不代表正式差异采纳／跨模块失效方案获批。
+
 ## RF-016｜单候选确认事务及 HTTP 切片（2026-12-03）
 
 ### 1. 任务信息
@@ -1991,6 +2023,16 @@ C；本次用户明确授权RF-015三个接口及RF-017页面后开始开发，�
 **同步接线最终检查：** 完整契约、真实HTTP启动/健康/注册登录/Case往返、342个本地文档目标、路径和diff检查通过。Web类型检查及生产构建通过，542 modules、4.36秒，仅既有Vite CJS/chunk提示。再次验证主线确认模块逐字未变，main除预览router两行接线外与 `b83782e`一致，预览新模块与TLS提交旧模块逐字一致，OCR生成源码无本轮修改。随后提交主线接线合并并正常推送原分支；CI以新head回执为准，不合并PR。
 
 
+#### 2026-12-05 续：#82 按两项评审增量修复
+
+1. **任务信息** — C；用户要求 #82 按已有意见处理，不扩大范围。原分支 `feat/RF-019-notice-diff`、head `b716a1e`，先同步 main `b160fa5`，沿原 PR 送增量复审，不代合并。
+2. **技术实现** — `notice_analysis_diff.py` 保留 AST 节点与依据的规范化绑定，将绑定变化独立识别为 evidence_changed；and/or 仍按子树规范化排序。日期复用原 extract_dates 对完整来源提取，以短引定位唯一对应日期，比较原五项字段；遗漏时间/时区或对应不唯一均待核对。新增6项回归并更新本说明/记录；无新解析器、路由、迁移或跨模块写入。
+3. **设计与关键决策** — 内容与依据绑定分开比较，避免依据集合相同掩盖分支互换；日期保存偏移不是业务身份，不以截短引文重新提取的低精度值作为核验成功。保留只读、UNKNOWN、人工值和原始双方内容。
+4. **遇到的问题及解决** — 同步 main 仅本记录追加冲突，双侧非空行和顺序保全检查通过；本轮定向用例首跑通过，无新增业务问题。
+5. **测试与验证** — `pytest server/tests/test_notice_analysis_diff.py server/tests/test_date_candidates.py server/tests/test_review_service.py server/tests/test_ai.py -q -p no:cacheprovider --basetemp=.runtime/pr82-incremental-1205 --tb=short`：77 passed、6项既有弃用警告，3.49秒。含原真实 Review/确认隔离库 dump 不变、人工截止/done Task 保留。完整 OpenAPI 匹配 main `34c270c7…`，343 文档目标和路径检查通过；最终 diff 检查后提交。未执行全量后端、真实模型或设备。
+6. **运行证据** — PR #82 的原评审评论 `7349329731`、本轮命令回执、`.runtime/pr82-incremental-1205` 隔离产物；新提交及 CI 以远端实际结果为准，无 APK，原始会话证据待保留。
+7. **未完成与限制** — 仅修两项评审缺陷，不扩展完整通知语义或正式差异采纳流程；历史来源可靠性仍由认证宿主保证，正式消费者和跨模块失效接口沿原边界另行确认。需增量复审，不宣称 RF-019 整卡完成。
+
 #### 2026-12-05 续：#78 午夜、恢复重读及相关性消费者最小修复
 
 1. **任务信息** — C；用户要求 #78 按原评审处理、不扩大范围。原分支 `fix/RF-023-validity-refresh`、head `036f2b0`；同步 main `b160fa5`，仅沿原 PR 提交增量复审，不代合并。
@@ -2011,6 +2053,16 @@ C；本次用户明确授权RF-015三个接口及RF-017页面后开始开发，�
 6. **运行证据** — 原 PR #85、上述 Git 回执及双侧保全检查；新提交/CI以实际远端回执为准。原始会话证据待保留，无 APK。
 7. **未完成与限制** — 仅消除文档冲突，业务验收沿既有证据；需用户安排后续合入，不声称真实课程服务已接通。
 
+#### 2026-12-06 续：#82 完整来源日期核对原因补传
+
+1. **任务信息** — C；按用户指定的增量复审评论 `7454012161` 修复剩余 P1。原分支 `feat/RF-019-notice-diff`、Head `c4195d4`，本地同步最新 main `f6317e6`；用户在确认本地修复范围及验证结果后明确要求“推送”，本轮沿原分支提交推送，不代合并 PR。
+2. **技术实现** — 仅修改 `server/app/services/notice_analysis_diff.py` 和对应测试：完整来源日期可靠唯一匹配后，返回并合入其 `review_reasons`；不匹配仍保留 `DATE_EXTRACTION_MISMATCH`。候选 `original`、已有核对原因、UNKNOWN、只读及人工值保全逻辑保留。新增两项参数化回归，覆盖短引一个截止而完整来源两个截止、原有核对原因保留及输入不变。
+3. **设计与关键决策** — 复用已有完整来源提取结果，不增加日期解析器或业务字段；用 `None` 区分无法可靠匹配和可靠匹配但没有核对原因，避免空原因列表被误判不匹配。报告对原因去重，原始候选不改写。
+4. **遇到的问题及解决** — 可用本机/运行时 Python 均缺 pytest，按现有 requirements.txt 与 requirements.lock 在仓库外 `.task-runtime/pr-fixes-env` 建立隔离 Python 3.12 环境，无项目依赖变更。同步仅 C 记录产生追加冲突，保留 HEAD 与 main 的全部非空行及顺序。
+5. **测试与验证** — 修复前差异测试 2 failed / 46 passed，均失败于漏传 `multiple_deadlines`；修复后 `test_notice_analysis_diff.py test_date_candidates.py test_review_api.py test_ai.py` 共 74 passed、6 项既有弃用警告，2.98 秒，隔离合成数据库，目录 `.runtime/pr82-reasons-green`。完整 OpenAPI `18458369…`、344 个本地文档目标及路径检查通过；最终追加记录后再查文档和 diff。未运行全量后端、真实模型或设备测试。
+6. **运行证据** — 原 PR #82 及评论、本轮 Git/pytest/check 回执、新增回归源码。用户已授权提交推送，新 Head 与远端 CI 以本轮 Git/Actions 实际回执及仓库外 DES 追溯；原始 Codex 会话分享/导出待保留，无 APK。
+7. **未完成与限制** — 仅修剩余原因传递缺陷，不扩大通知语义比较或正式采纳接口；main 同步的既有功能不记作本轮新增。远端增量复审与合并由用户安排，RF-019 整卡沿既有未完成边界。
+
 #### 2026-12-06 续：#78 账户切换重置时序最小修复
 
 1. **任务信息** — C；按用户指定的增量复审评论 `7453935413` 修复剩余 P1。原分支 `fix/RF-023-validity-refresh`、Head `e76b7d9`，本地同步最新 main `f6317e6`（含已合入 #85）；用户在确认本地修复范围及验证结果后明确要求“推送”，本轮沿原分支提交推送，不代合并 PR。
@@ -2020,3 +2072,5 @@ C；本次用户明确授权RF-015三个接口及RF-017页面后开始开发，�
 5. **测试与验证** — 定向四文件 43 passed；完整前端 66 文件 616 passed，5.01 秒。`npm.cmd --prefix mobile run build` 类型/生产构建通过，574 modules、4.31 秒，保留 Vite CJS/chunk 提示；setup 单测有生命周期环境警告。真实 Edge/Playwright 回环 Vite 5210，`scripts/test-rf023-browser.cjs` 最终通过：真实 App/Pinia/IndexedDB，新账户重读、旧面板撤下、新账户事实、既有恢复/午夜/路由与 320/390/1280px 回归，pageerror 0、API 请求 0。OpenAPI `18458369…`、343 文档目标、路径和 8 份 Demo 检查通过；最终记录后再查文档/diff。未验证真实服务端账户登录到页面端到端、真实过夜/休眠或 Android。
 6. **运行证据** — 原 PR #78 及评论、本轮单测/构建/浏览器/Git 回执、`.runtime/rf023-browser/rf023-mobile.png` 合成截图、新增测试源码。用户已授权提交推送，新 Head 与远端 CI 以本轮 Git/Actions 实际回执及仓库外 DES 追溯；原始 Codex 会话分享/导出待保留，无 APK。
 7. **未完成与限制** — 仅修账户切换竞态及直接影响，不重新设计资格机制、不改共享接口和数据库。main 同步内容不重复记作本轮实现；增量复审与合并由用户安排，RF-023 整卡仍沿既有边界。
+
+**#82 文档冲突同步补记（2026-12-06）：**用户要求简单解决工作记录冲突，随后明确授权“提交并推送”。本轮在原分支同步 main `84025e5`，仅本记录两处追加冲突需人工处理；逐行有序保留 HEAD 与 main 的全部非空行，不额外修改业务代码，其他暂存文件来自 main 既有变更。双侧记录保全、408 个本地文档目标、路径及 diff 空白检查通过；**未执行测试。** 本轮沿原分支提交推送，最终提交与远端状态以 Git 回执及仓库外 DES 为准，不代合并 PR；RF-019 原有验收限制保持，原始 Codex 会话分享或导出待保留。
