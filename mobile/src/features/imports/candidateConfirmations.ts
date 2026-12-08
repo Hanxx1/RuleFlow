@@ -6,7 +6,7 @@ export interface ConfirmationRequest {
  expected_snapshot_sha256:string;expected_decision_revision:number;action:DecisionAction;
  target_case_id:string|null;expected_target_review_revision:number|null;source_refs:string[];consent:true;
 }
-export interface PendingConfirmation {setId:string;candidateId:string;request:ConfirmationRequest}
+export interface PendingConfirmation {setId:string;candidateId:string;request:ConfirmationRequest;retry_blocked?:true}
 export interface ConfirmationReceipt {
  operation_key:string;set_id:string;candidate_id:string;analysis_version:number;decision_revision:number;
  action:DecisionAction;case_id:string|null;evidence_map:{source_ref:string;evidence_id:string}[];
@@ -19,6 +19,7 @@ const invalid=():never=>{throw Error('确认信息无法核验，请查询原请
 
 export function parsePending(value:any):PendingConfirmation {
  const r=value?.request;
+ if(value?.retry_blocked!==undefined&&value.retry_blocked!==true)invalid();
  if(!id(value?.setId)||!id(value?.candidateId)||!r||!operationKey(r.operation_key)||
   !integer(r.expected_analysis_version)||r.expected_analysis_version<1||
   !integer(r.expected_batch_revision)||!integer(r.expected_decision_revision)||r.expected_decision_revision<1||
@@ -30,7 +31,7 @@ export function parsePending(value:any):PendingConfirmation {
   (r.action==='link_case'?(!id(r.target_case_id)||!integer(r.expected_target_review_revision)):
    (r.target_case_id!==null||r.expected_target_review_revision!==null)))invalid();
  // Explicit projection: journal contents never add fields to the wire request.
- return {setId:value.setId,candidateId:value.candidateId,request:{operation_key:r.operation_key,
+ return {setId:value.setId,candidateId:value.candidateId,...(value.retry_blocked===true?{retry_blocked:true as const}:{}),request:{operation_key:r.operation_key,
   expected_analysis_version:r.expected_analysis_version,expected_batch_revision:r.expected_batch_revision,
   expected_snapshot_sha256:r.expected_snapshot_sha256,expected_decision_revision:r.expected_decision_revision,
   action:r.action,target_case_id:r.target_case_id,expected_target_review_revision:r.expected_target_review_revision,
