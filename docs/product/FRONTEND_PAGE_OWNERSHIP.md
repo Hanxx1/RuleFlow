@@ -8,7 +8,7 @@ v1.0 · A 已确认 · 2026-12-06 · 视觉基准 #95 合入 `39df1b7`；事实�
 - 按文件设置唯一 UI 修改者，业务主责不变。同一共享页面优先由 B 承担与资料/填表/文件相关的共享 UI，C、D 提供业务语义及联验；不把 C 的课程主导、RF-040 清单、RF-050 知识库或 D 的排程逻辑转交 B。若希望 B 额外代做共享外壳，须 A 和原主责同意后记录文件锁定/交接，不同时修改。以下分配已尽可能将共享资料组件独立给 B。
 - **课程：** C 主责 `features/courses/CoursePreview.vue` 的列表、详情外壳、课程档案、要求、备份预览及删课协调；B 单独负责 `CourseMaterialsPanel.vue`、`CourseMaterialReadPanel.vue` 及课程资料消费；D 负责课程任务/时间业务，需改课程外壳时给 C 确认接口与布局，C 统一修改外壳。B/D 不各自复制课程详情。课程资料正式客户端未在该基线 `/courses` 路由注入；已有组件/服务不等于真实页面全链可用。
 - **知识库：** C 主责 `KnowledgeLibraryView.vue` / `KnowledgeEvidenceView.vue`、原 RF-050，B 主责 CM-004 课程资料关联/范围检索/缓存、引用有效性。知识库同一页面若要新增课程资料入口，B 提方案与子组件、C 整合外壳，A 确认共同布局；不得建立第二个库。
-- **材料：** B 主责 `VaultView.vue` 的文件管理、资料选择入口、填表文件消费。C 主责 `MaterialRequirementList`、事项材料办理清单和材料要求/证据，D 主责任务内关联、解绑、读取和权限（RF-038/039）。共用原件，不把上传、要求匹配、Task 状态混为一谈。B 单独承担共享 `DocumentPrivacyView.vue` 的视觉整理（C 的 RF-011 来源/脱敏业务规则与接口主责不变，C 共审）。按来源上下文设计返回；直接访问回退和自循环处理由 B/C 实际核查并提具体方案，交 A 确认。
+- **材料：** B 主责 `VaultView.vue` 的文件管理、资料选择入口、填表文件消费。C 主责 `MaterialRequirementList`、事项材料办理清单和材料要求/证据，D 主责任务内关联、解绑、读取和权限（RF-038/039）。共用原件，不把上传、要求匹配、Task 状态混为一谈。C 的 RF-011 公共文件引用、授权读取、权限隔离及引用保护继续执行。B05 已取消，见[范围决策](../development/NEXT_PHASE_DEVELOPMENT_GUIDE.md#83-文件脱敏工具的产品范围与遗留实现)。
 - **办理清单与执行计划：** RF-040 的独立清单 UI 仍归 C；D 提供独立 Task/API 及日程衔接。当前 `PlanView.vue` 包含事项步骤和日程，本批外层与路由切换由 D 单一编辑，C 确认步骤/清单 UI 和已有流程，若涉及 RF-040 新接入按原任务另行协调，不因 UI 优化假装独立清单已上线。`TaskTimeline`/`TaskTimelineItem` 被 A 首页、C 事项流程和 D 执行计划共用，公共修改由 A 统筹、C/D 共审；C/D 可在自己页面局部包裹或使用现有 props。优先避免改共享文件。
 - **统一导入：** C 拥有导入业务页及候选确认；B 拥有填表 intake 与草稿；D 消费 Task/日程，A 保护 RF-055 已验收入口与原生分享隔离。导入页只调整布局时不碰 draftStore、batchStore、share 桥；独立安全工作线未验收前不得恢复不安全的自动带入。
 
@@ -43,7 +43,7 @@ v1.0 · A 已确认 · 2026-12-06 · 视觉基准 #95 合入 `39df1b7`；事实�
 | `/settings/account` | views/AccountSettingsView.vue | 个人中心；邮箱、昵称弹窗、安全管理 | A，已验收 |
 | `/vault` | views/VaultView.vue | 首页/我的/事项材料、填表页归档取得回执后查看；材料库 | B03，C/D 关系协验 |
 | `/knowledge` | views/KnowledgeLibraryView.vue | 首页/我的/规则依据；导入、索引、原文检索 | C05，B 课程资料协验 |
-| `/documents/:id/privacy` | views/DocumentPrivacyView.vue | EvidenceViewer 原件隐私入口；扫描/选敏感项/永久脱敏副本 | B05（B 唯一 UI 编辑），C 来源/权限主责 |
+| `/documents/:id/privacy` | views/DocumentPrivacyView.vue | 遗留路由，仍可从 EvidenceViewer 进入，源码待后续清理 | B05 已取消，无后续页面实施或验收 |
 | `/imports/new` | features/imports/ImportView.vue | 首页大卡/事项列表/系统分享；文字、链接、文件、待核对分享 | C02，A/B 隔离与填表衔接 |
 | `/imports/sources` | features/imports/ImportSourcesView.vue | 无 ID 兼容来源路径 | C02，保留缺失批次/继续语义 |
 | `/imports/:id/sources` | features/imports/ImportSourcesView.vue | 保存导入后；来源管理、预览/正式分析、附件、填表 | C02，B 填表消费 |
@@ -74,7 +74,7 @@ v1.0 · A 已确认 · 2026-12-06 · 视觉基准 #95 合入 `39df1b7`；事实�
 | B02 | `features/formDemo/FormDemoView.vue`、`NoticeIntake.vue`、`SavedNoticeIntake.vue`、`GenericMappingReview.vue`、`AccountProfileFill.vue`、`AccountAwardFill.vue`、`SmartFormFill.vue`、`ApplicationReasonDraft.vue`、`OriginalCopyEditor.vue`（同目录，经两个 Intake 异步加载） | 原件/通知附件、字段位置核对、资料/经历带入、AI 候选、理由、草稿/版本、预览与原格式导出、原件页码/OCR待核对/文字放置/副本下载（非可编辑原格式导出）、原页材料库归档及回执 | B；C 导入/证据，A 路由与隔离，不能换正式与演示 |
 | B03 | `views/VaultView.vue` | 搜索/分类、上传和编辑 bottom sheet、原件预览/下载、整份删除、单事项及步骤编辑、多关联保留；单独解绑由 D 随 Task 联验 | B；C/D 保持各关系 |
 | B04 | `features/courses/CourseMaterialsPanel.vue`、`CourseMaterialReadPanel.vue` | 正式路由未注入 client 的受限状态；组件层资料读取/范围检索/关联选择/解除确认/异常重试（样例单列） | B；C 课程外壳与 RF-050；只改这两个 UI 子组件，消费逻辑按正式任务 |
-| B05 | `views/DocumentPrivacyView.vue` | 原件预览、敏感扫描、选项与同意、永久脱敏副本下载 | B 单一 UI 实施，C 核 RF-011 接口及原件/Evidence 权限；具体返回方案由 A 确认 |
+| B05（已取消） | `views/DocumentPrivacyView.vue` | 遗留的文件扫描、选区、生成及下载永久脱敏副本 | 停止优化、功能完善、协调及专项验收。共享原件与证据能力沿用原分工 |
 | C01 | `views/CasesView.vue`、`components/CaseCard.vue`（共享） | 搜索、状态、分类、排序、空/失败及手动新建/导入 | C 页；CaseCard 公共默认/compact 修改需 A |
 | C02 | `features/imports/ImportView.vue`、`ImportSourcesView.vue`、`ImportProgressView.vue`、`ImportSourceCard.vue`、`ImportSourceList.vue`、`CandidatePreviewPanel.vue` | 文件选择、原生分享提示、待保存/来源、附件候选、预览开关/取消、进度状态重读（非重新分析）；受控预览联调条件见 C02 | C；不改 A 已评审 draftStore 生命周期；B 填表入口 |
 | C03 | `features/imports/CandidateReviewView.vue`、`CandidateReviewPanel.vue` | 逐项编辑、创建/关联/忽略、保存未变化草稿并明确同意、确认后锁定、撤销未保存编辑、版本/待核实、回执查询及按原键重试 | C；B/D 消费，公共确认契约不变 |
