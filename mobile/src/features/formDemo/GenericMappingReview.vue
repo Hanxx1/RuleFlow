@@ -25,6 +25,7 @@ function restore(index:number) {
   confirmed.value = false
 }
 const writable = computed(()=>canWriteMapping(mapping.value))
+const chosenCount = computed(()=>fields.value.filter(({id})=>choices.value[id] && choices.value[id]!=='manual').length)
 </script>
 
 <template>
@@ -43,8 +44,10 @@ const writable = computed(()=>canWriteMapping(mapping.value))
         <option v-for="item in form.sections" :key="item.id" :value="item.id">{{ item.label }}</option>
       </select>
     </label>
-    <label v-for="{id,candidates} in fields" :key="id">
-      写入位置 · {{ candidates[0].field.label }}
+    <p>已选择写入位置 {{ chosenCount }} / {{ fields.length }}；数量不代表位置正确或可安全写入。</p>
+    <details v-for="{id,candidates} in fields" :key="id" class="mapping-row" :open="!choices[id]">
+      <summary>{{ candidates[0].field.label }} · {{ choices[id]==='manual'?'留给人工':choices[id]?'已选位置':'待核对' }}</summary>
+      <label>写入位置
       <select v-model="choices[id]" @change="confirmed=false">
         <option value="">待核对</option>
         <option v-for="(item,index) in candidates" :key="index" :value="String(index)" :disabled="!item.slot">
@@ -52,7 +55,8 @@ const writable = computed(()=>canWriteMapping(mapping.value))
         </option>
         <option value="manual">留给人工填写</option>
       </select>
-    </label>
+      </label>
+    </details>
     <details v-if="form.manual.length">
       <summary>查看保留的原文区域</summary>
       <ul><li v-for="(item,index) in form.manual" :key="index">{{ item.where }} · {{ item.text }}</li></ul>
@@ -69,7 +73,9 @@ const writable = computed(()=>canWriteMapping(mapping.value))
 </template>
 
 <style scoped>
-.mapping{border:1px solid #dce5f0;margin:1rem 0 0;padding:.7rem;min-width:0;overflow-wrap:anywhere}
+.mapping{border:1px solid var(--color-border);margin:1rem 0 0;padding:.7rem;min-width:0;overflow-wrap:anywhere}
 .mapping label{display:block;margin:.55rem 0}
 .mapping select{display:block;max-width:100%;margin-top:.2rem}
+.mapping-row{border-top:1px solid var(--color-border);padding:.65rem 0}
+.mapping-row summary{cursor:pointer;font-weight:600}
 </style>

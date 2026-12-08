@@ -329,14 +329,14 @@ onBeforeUnmount(()=>{request++})
 
 <template>
   <section class="panel" aria-label="已保存通知与附件">
-    <h2>核对已保存通知与附件</h2>
+    <h2>核对已保存的通知和申请表</h2>
     <div class="actions">
-      <button type="button" :disabled="disabled" @click="refresh">重新读取来源</button>
+      <button type="button" :disabled="disabled" @click="refresh">刷新已保存内容</button>
     </div>
     <p v-if="busy" role="status">正在核对保存的来源和原件…</p>
     <p v-if="error" role="alert">{{ error }}</p>
     <template v-if="context">
-      <h3>申请表候选</h3>
+      <h3>选择要填写的申请表</h3>
       <p v-if="!targets.length">没有可核对的申请表原件，请从来源页核对。</p>
       <ul>
         <li v-for="item in targets" :key="item.source_id">
@@ -356,8 +356,9 @@ onBeforeUnmount(()=>{request++})
         <summary>移除或补充本批次原件</summary>
         <p>请先移除需要替换的附件，再上传正确版本。当前页面会保留旧填写值供对照。</p>
         <button v-if="target" type="button" :disabled="disabled" @click="removeOriginal">移除所选附件</button>
-        <label>选择补充原件
+        <label class="file-picker saved-intake-picker">
           <input ref="uploadInput" type="file" accept=".docx,.xlsx,.txt,.xls,.pdf,.png,.jpg,.jpeg" :disabled="disabled" @change="chooseUpload">
+          <span><b>{{ uploadFile?.name || '选择补充原件' }}</b><small>上传前请核对文件内容和隐私</small></span>
         </label>
         <label v-if="uploadFile"><input v-model="uploadConsent" type="checkbox" :disabled="disabled">
           我已核对该文件的隐私并同意上传到当前账户
@@ -405,7 +406,7 @@ onBeforeUnmount(()=>{request++})
             <input v-model="acknowledged" type="checkbox" :disabled="disabled" @change="extended=undefined; emit('invalidate')">
             我已核对这份表的通知原文及提交要求
           </label>
-          <button type="button" :disabled="disabled || Boolean(formProblem)" @click="openForm()">核验并填写选中原表</button>
+          <button type="button" class="button button--primary" :disabled="disabled || Boolean(formProblem)" @click="openForm()">核对并填写这份申请表</button>
           <GenericMappingReview v-if="pendingMapping" :key="pendingMapping.key" :form="pendingMapping.form" :presets="pendingMapping.presets"
             :disabled="disabled" @accept="openForm"/>
         </template>
@@ -416,10 +417,12 @@ onBeforeUnmount(()=>{request++})
 </template>
 
 <style scoped>
-.panel{background:white;border:1px solid #dce5f0;border-radius:1rem;padding:1rem;margin-bottom:1rem}
+.panel{background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-card);padding:var(--space-4);margin-bottom:1rem}
 .actions{display:flex;align-items:center;flex-wrap:wrap;gap:.7rem}
 li{margin-bottom:.65rem;overflow-wrap:anywhere}
 label{display:block;margin:.45rem 0}
+.saved-intake-picker{display:flex!important;align-items:center;justify-content:flex-start;min-height:64px;padding:10px 12px;text-align:left}
+.saved-intake-picker small{font-size:11px}
 select{display:block;max-width:100%;margin-top:.25rem}
 pre{max-height:16rem;overflow:auto;white-space:pre-wrap}
 .warning,[role=alert]{color:#8a4516}
