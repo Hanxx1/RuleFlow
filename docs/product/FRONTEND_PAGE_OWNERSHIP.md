@@ -43,7 +43,7 @@ v1.0 · A 已确认 · 2026-12-06 · 视觉基准 #95 合入 `39df1b7`；事实�
 | `/settings/account` | views/AccountSettingsView.vue | 个人中心；邮箱、昵称弹窗、安全管理 | A，已验收 |
 | `/vault` | views/VaultView.vue | 首页/我的/事项材料、填表页归档取得回执后查看；材料库 | B03，C/D 关系协验 |
 | `/knowledge` | views/KnowledgeLibraryView.vue | 首页/我的/规则依据；导入、索引、原文检索 | C05，B 课程资料协验 |
-| `/documents/:id/privacy` | views/DocumentPrivacyView.vue | 遗留路由，仍可从 EvidenceViewer 进入，源码待后续清理 | B05 已取消，无后续页面实施或验收 |
+| `/documents/:id/privacy` | 重定向到 `/home` | 兼容旧链接，文件脱敏页面和证据内入口已退役 | B05 已取消，无页面优化任务 |
 | `/imports/new` | features/imports/ImportView.vue | 首页大卡/事项列表/系统分享；文字、链接、文件、待核对分享 | C02，A/B 隔离与填表衔接 |
 | `/imports/sources` | features/imports/ImportSourcesView.vue | 无 ID 兼容来源路径 | C02，保留缺失批次/继续语义 |
 | `/imports/:id/sources` | features/imports/ImportSourcesView.vue | 保存导入后；来源管理、预览/正式分析、附件、填表 | C02，B 填表消费 |
@@ -64,7 +64,7 @@ v1.0 · A 已确认 · 2026-12-06 · 视觉基准 #95 合入 `39df1b7`；事实�
 | `/inbox` | views/Page.vue | 消息兼容路由；通用暂无内容 | A 保留，不分配新消息中心 |
 | `/settings/notifications` | views/Page.vue | 通知设置兼容路由；通用暂无内容 | A 保留；D 的提醒业务另线，不新造设置页 |
 
-共 45 条实际路由声明（含 3 条重定向、8 条 utilityPages）；动态参数的实例不另计。业务组编号见下表，非新的 RF/CM 编号。课程编号 C07，C01 仅事项列表。
+共 45 条实际路由声明（含 4 条重定向、8 条 utilityPages）；动态参数的实例不另计。业务组编号见下表，非新的 RF/CM 编号。课程编号 C07，C01 仅事项列表。
 
 ## 3. 实际子页面/组件责任（不新增路由）
 
@@ -74,7 +74,7 @@ v1.0 · A 已确认 · 2026-12-06 · 视觉基准 #95 合入 `39df1b7`；事实�
 | B02 | `features/formDemo/FormDemoView.vue`、`NoticeIntake.vue`、`SavedNoticeIntake.vue`、`GenericMappingReview.vue`、`AccountProfileFill.vue`、`AccountAwardFill.vue`、`SmartFormFill.vue`、`ApplicationReasonDraft.vue`、`OriginalCopyEditor.vue`（同目录，经两个 Intake 异步加载） | 原件/通知附件、字段位置核对、资料/经历带入、AI 候选、理由、草稿/版本、预览与原格式导出、原件页码/OCR待核对/文字放置/副本下载（非可编辑原格式导出）、原页材料库归档及回执 | B；C 导入/证据，A 路由与隔离，不能换正式与演示 |
 | B03 | `views/VaultView.vue` | 搜索/分类、上传和编辑 bottom sheet、原件预览/下载、整份删除、单事项及步骤编辑、多关联保留；单独解绑由 D 随 Task 联验 | B；C/D 保持各关系 |
 | B04 | `features/courses/CourseMaterialsPanel.vue`、`CourseMaterialReadPanel.vue` | 正式路由未注入 client 的受限状态；组件层资料读取/范围检索/关联选择/解除确认/异常重试（样例单列） | B；C 课程外壳与 RF-050；只改这两个 UI 子组件，消费逻辑按正式任务 |
-| B05（已取消） | `views/DocumentPrivacyView.vue` | 遗留的文件扫描、选区、生成及下载永久脱敏副本 | 停止优化、功能完善、协调及专项验收。共享原件与证据能力沿用原分工 |
+| B05（已取消） | 文件脱敏页面和证据内入口已退役 | 旧链接兼容跳转到工作台 | 共享原件与证据能力沿用原分工 |
 | C01 | `views/CasesView.vue`、`components/CaseCard.vue`（共享） | 搜索、状态、分类、排序、空/失败及手动新建/导入 | C 页；CaseCard 公共默认/compact 修改需 A |
 | C02 | `features/imports/ImportView.vue`、`ImportSourcesView.vue`、`ImportProgressView.vue`、`ImportSourceCard.vue`、`ImportSourceList.vue`、`CandidatePreviewPanel.vue` | 文件选择、原生分享提示、待保存/来源、附件候选、预览开关/取消、进度状态重读（非重新分析）；受控预览联调条件见 C02 | C；不改 A 已评审 draftStore 生命周期；B 填表入口 |
 | C03 | `features/imports/CandidateReviewView.vue`、`CandidateReviewPanel.vue` | 逐项编辑、创建/关联/忽略、保存未变化草稿并明确同意、确认后锁定、撤销未保存编辑、版本/待核实、回执查询及按原键重试 | C；B/D 消费，公共确认契约不变 |
