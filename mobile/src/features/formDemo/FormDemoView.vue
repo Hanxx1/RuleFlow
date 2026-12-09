@@ -2,6 +2,7 @@
 import {computed,onBeforeUnmount,onMounted,ref,shallowRef,watch} from 'vue'
 import {useRoute} from 'vue-router'
 import {useAccountStore} from '../../stores/account'
+import AppHeader from '../../components/AppHeader.vue'
 import {loadWorkspace} from '../../services/clientWorkspace'
 import NoticeIntake from './NoticeIntake.vue'
 import SavedNoticeIntake from './SavedNoticeIntake.vue'
@@ -54,6 +55,9 @@ const zoom = ref(1)
 const vertical = ref(50)
 const notice = ref('')
 const preview = ref(false)
+// This controls only what is visible. Existing intake, draft and confirmation state stays authoritative.
+const workspaceView = ref<'prepare'|'fill'|'preview'>(props.fromNotice ? 'prepare' : 'fill')
+watch(preview,shown=>{ if (shown) workspaceView.value='preview' })
 const confirmation = shallowRef<ReturnType<typeof createOfficeDelivery>>()
 const verifiedFile = shallowRef<{filename:string;bytes:number}>()
 const vaultConsent = ref(false)
@@ -284,6 +288,7 @@ onMounted(()=>{
 })
 
 function invalidateIntake() {
+  workspaceView.value = 'prepare'
   if (intake.value) rememberDraft(intake.value.draftKey ?? 'notice:'+intake.value.id)
   intake.value = undefined
   preview.value = false
@@ -311,6 +316,7 @@ async function acceptIntake(selection: NoticeSelection) {
     savedDrafts.value = records ?? []
   }
   intake.value = selection
+  workspaceView.value = 'fill'
   priorDraftKey.value = ''
   carriedFields.value = []
   const saved = savedDrafts.value.find(item=>item.key===key && item.scenarioId===selection.scenario.id)
@@ -524,6 +530,7 @@ async function saveCompletion() {
   if (count.value) return
   if (!persistAllowed.value) {
     preview.value = true
+    workspaceView.value = 'preview'
     return
   }
   const data = {...values.value}
@@ -546,6 +553,7 @@ async function saveCompletion() {
   if (saved) {
     completion.value = []
     preview.value = true
+    workspaceView.value = 'preview'
   }
 }
 
@@ -663,6 +671,7 @@ function confirmOutput(event:Event) {
 
 function togglePreview() {
   preview.value = !preview.value
+  workspaceView.value = preview.value ? 'preview' : 'fill'
   confirmation.value = undefined
 }
 
@@ -780,13 +789,10 @@ function displayed(value: string, sensitive?: boolean) {
 
 <template>
   <main class="form-demo">
-    <header class="intro">
-      <RouterLink :to="returnLink.to">← {{ returnLink.label }}</RouterLink>
-      <p class="eyebrow">有绪 CampusWeave · {{ fromNotice?'本机处理':'离线演示' }}</p>
-      <h1>{{ fromNotice?'按通知填写附件':'智能填表' }}</h1>
-      <RouterLink v-if="!fromNotice" to="/imports/new">导入自己的通知和附件</RouterLink>
-      <p>{{ fromNotice?'先核对通知要求与申请表版本，再补齐资料并导出可编辑原格式文件。':'选择真实校园事务样例，补齐字段、预览并下载可编辑文件。请使用合成资料和图片。' }}</p>
-    </header>
+    <AppHeader :title="fromNotice ? workspaceView==='prepare' ? '智能填表' : workspaceView==='fill' ? '填写申请表' : '预览与导出' : '智能填表'"
+      :subtitle="fromNotice ? '本机处理' : '离线演示 · 合成资料'" :back-to="returnLink.to" :back-label="returnLink.label">
+      <template v-if="!fromNotice" #action><RouterLink class="button button--secondary button--small" to="/imports/new">导入通知</RouterLink></template>
+    </AppHeader>
 
     <section v-if="savedBatchId && !account.signedIn" class="panel">
       <p>登录后可读取当前账户的已保存通知。</p>
@@ -797,6 +803,16 @@ function displayed(value: string, sensitive?: boolean) {
     </section>
 
     <template v-else>
+      <nav class="workspace-steps" aria-label="填表阶段">
+        <button v-if="fromNotice" type="button" :aria-current="workspaceView==='prepare'?'step':undefined" @click="workspaceView='prepare'">准备与核对</button>
+        <button type="button" :disabled="fromNotice && !intake" :aria-current="workspaceView==='fill'?'step':undefined" @click="workspaceView='fill'">填写表单</button>
+        <button type="button" :disabled="!preview" :aria-current="workspaceView==='preview'?'step':undefined" @click="workspaceView='preview'">预览与导出</button>
+      </nav>
+      <section v-if="fromNotice && intake && workspaceView!=='prepare'" class="stage-summary" aria-label="已核对原件摘要">
+        <strong>{{ intake.attachment }}</strong><span>通知及原件已选择。</span>
+        <button type="button" class="button button--secondary button--small" @click="workspaceView='prepare'">查看通知、位置与原件</button>
+      </section>
+      <div v-show="workspaceView==='prepare'">
       <SavedNoticeIntake v-if="savedBatchId" :key="'saved:'+intakeKey" :batch-id="savedBatchId"
         :busy="!ready || saving || exporting || draftBusy" :progress="attachmentProgress" @invalidate="invalidateIntake" @accept="acceptIntake"/>
       <NoticeIntake v-else-if="fromNotice" :key="intakeKey" :busy="!ready || saving" :progress="attachmentProgress" @invalidate="invalidateIntake" @accept="acceptIntake"/>
@@ -805,44 +821,39 @@ function displayed(value: string, sensitive?: boolean) {
         <p>只在选择保存补录时保存可复用字段，供此浏览器下次填写。</p>
         <button type="button" :disabled="saving || !ready" @click="clearRemembered">清除此浏览器保存的填表资料</button>
       </details>
-      <section v-if="!fromNotice" class="panel">
-        <label class="field">演示资料身份
+      </div>
+      <p v-if="savedBatchId && !intake?.draftKey && draftError" role="alert">{{ draftError }}</p>
+      <template v-if="!fromNotice || intake">
+      <div v-show="workspaceView==='fill'">
+      <section class="panel scenario-overview" aria-label="模板来源">
+        <h2>{{ scenario.title }}</h2>
+        <p>{{ scenario.provenance }}<template v-if="scenario.source"> ·
+          <a :href="scenario.source" target="_blank" rel="noopener noreferrer">{{ scenario.school }}</a>
+        </template></p>
+        <details v-if="!fromNotice" class="scenario-picker">
+          <summary>切换演示场景 <span>共 {{ scenarios.length }} 个</span></summary>
+          <nav class="scenarios" aria-label="演示场景">
+            <button v-for="item in scenarios" :key="item.id" type="button" :aria-pressed="scenario.id===item.id" :disabled="!ready || saving" @click="select(item)">
+              <strong>{{ item.title }}</strong><small>{{ item.format.toUpperCase() }}</small>
+            </button>
+          </nav>
+        </details>
+        <label v-if="!fromNotice" class="field demo-identity">演示资料身份
           <select :value="owner" :disabled="saving || !ready" @change="switchOwner(($event.target as HTMLSelectElement).value as DemoOwner)">
             <option value="demo:forms">本机演示身份</option>
             <option value="demo:empty">独立空资料测试身份</option>
           </select>
         </label>
-        <p>按身份分开保存。合成样例需主动加载。</p>
-      </section>
-      <nav v-if="!fromNotice" class="scenarios" aria-label="演示场景">
-        <button v-for="item in scenarios" :key="item.id" type="button" :aria-pressed="scenario.id===item.id" :disabled="!ready || saving" @click="select(item)">
-          <strong>{{ item.title }}</strong><small>{{ item.format.toUpperCase() }}</small>
-        </button>
-      </nav>
-
-      <p v-if="savedBatchId && !intake?.draftKey && draftError" role="alert">{{ draftError }}</p>
-      <template v-if="!fromNotice || intake">
-      <section class="panel" aria-label="模板来源">
-        <h2>{{ scenario.title }}</h2>
-        <p>{{ scenario.provenance }}<template v-if="scenario.source"> ·
-          <a :href="scenario.source" target="_blank" rel="noopener noreferrer">{{ scenario.school }}</a>
-        </template></p>
-        <p v-if="intake">已选原件：{{ intake.attachment }}。</p>
-        <p v-if="intake?.exportBlocked" class="warning">{{ intake.exportBlocked }}</p>
+        <p v-if="!fromNotice" class="demo-identity-note">两种身份分别保存资料，示例资料需主动填入。</p>
         <p v-if="fromNotice && !persistAllowed">本次补录按当前文件管理。</p>
-        <p v-if="intake?.genericMapping">请核对未识别区域及人工办理项。</p>
-        <details v-if="intake?.genericMapping?.form.manual.length">
-          <summary>查看原表保留区域</summary>
-          <ul><li v-for="(item,index) in intake.genericMapping.form.manual" :key="index">{{ item.where }} · {{ item.text }}</li></ul>
-        </details>
         <div v-if="!fromNotice" class="actions">
-          <button type="button"  :disabled="!ready || saving" @click="fillExamples">用合成资料补齐缺项</button>
-          <button type="button"  :disabled="!ready || saving" @click="clearRemembered">清除本机演示资料</button>
+          <button type="button" :disabled="!ready || saving" @click="fillExamples">用示例资料补齐空项</button>
         </div>
+        <details v-if="!fromNotice" class="demo-maintenance"><summary>演示资料管理</summary><button type="button" :disabled="!ready || saving" @click="clearRemembered">清除本机演示资料</button></details>
       </section>
 
-      <section v-if="savedBatchId && intake?.draftKey" class="panel" aria-label="原件草稿">
-        <h2>保存原件草稿</h2>
+      <details v-if="savedBatchId && intake?.draftKey" class="panel" aria-label="原件草稿">
+        <summary>原件草稿与恢复 <span v-if="draftExpiryLabel">· 保存至 {{ draftExpiryLabel }}</span></summary>
         <p>主动保存后保留 {{ draftRetentionDays }} 天。同一账号可在此设备重新登录续填。主动退出会清除此账号在此设备的全部草稿。</p>
         <p v-if="draftFields.length">可保存的手填字段 · {{ draftFields.map(field=>field.label).join('、') }}。续填时可重新带入画像。证件号、联系方式、理由、照片和导出确认仅用于当前填写。</p>
         <p v-else-if="intake.genericMapping">可保存已核对的填写分区和位置。</p>
@@ -856,7 +867,7 @@ function displayed(value: string, sensitive?: boolean) {
         </div>
         <p v-if="draftMessage" role="status">{{ draftMessage }}</p>
         <p v-if="draftError" role="alert">{{ draftError }}</p>
-      </section>
+      </details>
 
       <details v-if="priorDrafts.length" class="panel">
         <summary>对照已移除或改版的草稿</summary>
@@ -884,7 +895,7 @@ function displayed(value: string, sensitive?: boolean) {
       </details>
 
       <details v-if="!fromNotice" class="panel">
-        <summary>手上只有赛事通知？</summary>
+        <summary>只有赛事通知，想记录截止时间？</summary>
         <label class="field">粘贴公开通知片段
           <textarea v-model="notice" rows="3" maxlength="3000" placeholder="例如：校园竞赛材料提交截止时间为……"></textarea>
         </label>
@@ -894,11 +905,12 @@ function displayed(value: string, sensitive?: boolean) {
 
       <section class="panel" aria-label="填写表单">
         <div class="section-head">
-          <h2>{{ showAll ? '编辑整张表单' : '补录所需资料' }}</h2>
+          <h2>原表字段</h2>
           <p aria-live="polite">{{ count ? count+' 项待补充或修正' : intake?.genericMapping ? '已识别字段已填写，请核对原件其余区域' : '申请人字段已齐全' }}</p>
         </div>
-        <div class="actions">
-          <button type="button" @click="showAll=!showAll">{{ showAll ? '只显示补录字段' : '显示并编辑整张表单' }}</button>
+        <div class="field-toggle" role="group" aria-label="字段显示范围">
+          <button type="button" :aria-pressed="!showAll" @click="showAll=false">只显示待补字段</button>
+          <button type="button" :aria-pressed="showAll" @click="showAll=true">查看并填写整张表单</button>
         </div>
         <SmartFormFill v-if="intake?.genericMapping" :key="String(intake.id)+':'+(account.user?.id || '')"
           :owner="account.user?.id || ''" :intake="intake" :values="values" :disabled="saving || exporting"
@@ -913,8 +925,10 @@ function displayed(value: string, sensitive?: boolean) {
           :key="intake.id" :values="values" :disabled="saving || exporting" @apply="fillFromAccountAward"/>
         <button v-if="awardUses.length" type="button" :disabled="exporting" @click="clearAwardFields">清除奖项带入值</button>
         <p v-if="!groups.length">本次没有资料缺项。可预览，或打开整表修改。</p>
-        <fieldset v-for="group in groups" :key="group.title" :disabled="saving || !ready || exporting">
-          <legend>{{ group.title }}</legend>
+        <details v-for="group in groups" :key="group.title" class="field-group" :open="scenario.groups.length===1 || group.fields.some(field=>Boolean(review.errors[field.id]))">
+          <summary v-if="scenario.groups.length>1">{{ group.title }} <span>{{ group.fields.length }} 项 · {{ group.fields.filter(field=>Boolean(review.errors[field.id])).length }} 项待补或修正</span></summary>
+        <fieldset :disabled="saving || !ready || exporting">
+          <legend v-if="scenario.groups.length===1">{{ group.title }}</legend>
           <div class="fields">
             <div v-for="field in group.fields" :key="field.id" class="field" :class="{wide:field.type==='long'}">
               <label :for="field.id">{{ field.label }} <small v-if="field.optional">选填</small></label>
@@ -972,6 +986,7 @@ function displayed(value: string, sensitive?: boolean) {
             </div>
           </div>
         </fieldset>
+        </details>
         <ApplicationReasonDraft v-if="fromNotice && intake" :key="reasonEditorKey"
           :scenario="scenario" :awards="reasonSources" :value="values.reason || ''"
           :disabled="saving || !ready || exporting" @apply="acceptReason"/>
@@ -1026,9 +1041,27 @@ function displayed(value: string, sensitive?: boolean) {
           <button type="button" :disabled="!ready || saving" @click="togglePreview">{{ preview?'收起字段预览':'预览填写内容' }}</button>
         </div>
       </section>
+      </div>
 
-      <section v-if="preview" class="panel" aria-label="导出预览">
+      <section v-if="preview" v-show="workspaceView==='preview'" class="panel" aria-label="导出预览">
         <h2>导出内容预览</h2>
+        <div v-if="count || filenameError || intake?.exportBlocked" class="notice notice--warning" role="alert">
+          <p v-if="count">还有 {{ count }} 项待补充或修正。</p>
+          <ul v-if="count" class="preview-problems"><li v-for="(issue,id) in review.errors" :key="id">{{ scenarioFields(scenario).find(field=>field.id===id)?.label || id }} · {{ issue }}</li></ul>
+          <p v-if="filenameError">{{ filenameError }}</p>
+          <p v-if="intake?.exportBlocked">{{ intake.exportBlocked }}</p>
+        </div>
+        <div class="actions preview-review-actions">
+          <button type="button" class="button button--secondary" @click="workspaceView='fill'">返回填写与文件名</button>
+          <button v-if="intake?.exportBlocked" type="button" class="button button--secondary" @click="workspaceView='prepare'">返回核对通知与位置</button>
+        </div>
+        <details v-if="intake?.genericMapping" class="preview-checklist">
+          <summary>查看填写清单</summary>
+          <ul><li v-for="item in mappedFields(intake.genericMapping)" :key="item.field.id">{{ item.field.label }} · {{ displayed(values[item.field.id],item.field.sensitive) }}</li></ul>
+        </details>
+        <label class="field">文件名（不含扩展名）
+          <input :placeholder="suggestedStem" :value="nameOverride" :disabled="exporting" @input="nameOverride=($event.target as HTMLInputElement).value; changed()">
+        </label>
         <dl v-for="group in scenario.groups" :key="group.title" class="preview-values">
           <template v-for="field in group.fields" :key="field.id">
             <dt>{{ field.label }}</dt><dd>{{ displayed(values[field.id],field.sensitive) }}</dd>
@@ -1079,14 +1112,6 @@ function displayed(value: string, sensitive?: boolean) {
             <button type="button" :disabled="!vaultConsent || saving || exporting" @click="deliver('vault')">上传并存入材料库</button>
           </template>
         </details>
-        <details v-if="intake?.genericMapping">
-          <summary>查看填写清单</summary>
-          <ul>
-            <li v-for="item in mappedFields(intake.genericMapping)" :key="item.field.id">
-              {{ item.field.label }} · {{ displayed(values[item.field.id],item.field.sensitive) }}
-            </li>
-          </ul>
-        </details>
         <p v-if="exporting && savedBatchId" role="status">正在复核来源、通知要求及原件…</p>
       </section>
       </template>
@@ -1097,40 +1122,67 @@ function displayed(value: string, sensitive?: boolean) {
 </template>
 
 <style scoped>
-.form-demo{max-width:880px;margin:0 auto;padding:1rem 1rem 6rem;color:#18243a}
-.intro,.panel{margin-bottom:1rem}
-.intro h1{margin:.2rem 0;font-size:2rem}
-.eyebrow{margin-bottom:0;color:#28579b;font-weight:700}
-.panel{background:white;border:1px solid #dce5f0;border-radius:1rem;padding:1rem}
+.form-demo{max-width:880px;margin:0 auto;padding:1rem 1rem 6rem;color:var(--color-text-primary)}
+.workspace-steps{display:flex;gap:.3rem;margin:.6rem 0 1rem}
+.workspace-steps button{flex:1;min-width:0;text-align:center;font-size:.8rem;padding:.5rem .2rem;border:0;border-top:4px solid var(--color-border);border-radius:0;background:transparent}
+.workspace-steps button[aria-current=step]{border-top-color:var(--color-primary-strong);color:var(--color-primary-strong);font-weight:700}
+.stage-summary{display:grid;gap:.3rem;margin-bottom:1rem;padding:var(--space-4);background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-card)}
+.stage-summary span{color:var(--color-text-secondary);font-size:.85rem}
+.stage-summary button{justify-self:start}
+.field-toggle{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin:.4rem 0 1rem;padding:4px;border-radius:var(--radius-sm);background:var(--color-primary-soft)}
+.field-toggle button{min-width:0;border:0;background:transparent;text-align:center;font-size:.82rem}
+.field-toggle button[aria-pressed="true"]{background:var(--color-surface);color:var(--color-primary-strong);box-shadow:var(--shadow-card)}
+.field-group{margin-bottom:.7rem;border:1px solid var(--color-border);border-radius:var(--radius-sm);background:var(--color-surface)}
+.field-group>summary{padding:.8rem;font-weight:700;cursor:pointer}
+.field-group>summary span{display:block;margin-top:.15rem;color:var(--color-text-secondary);font-size:.78rem;font-weight:400}
+.field-group fieldset{margin:0;border:0;border-top:1px solid var(--color-border)}
+.field-group:not(:has(>summary)) fieldset{border-top:0}
+.preview-problems{padding-left:1.3rem;color:var(--color-danger)}
+.preview-review-actions{margin-bottom:var(--space-3)}
+.preview-checklist{margin-bottom:var(--space-3)}
+.panel{margin-bottom:1rem}
+.panel{background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-card);padding:var(--space-4)}
 .panel h2{margin:.1rem 0 .5rem;font-size:1.22rem}
 .panel p{line-height:1.55}
 .scenarios,.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.7rem}
-.scenarios{margin-bottom:1rem}
-button{border:1px solid #c6d5e8;background:#eef5ff;color:#1a4782;border-radius:.55rem;padding:.55rem .7rem;font:inherit;text-align:left;cursor:pointer}
-button[aria-pressed="true"],button.primary{background:#1b4e91;color:white;border-color:#1b4e91}
+.scenario-picker summary{cursor:pointer;font-weight:700}
+.scenario-picker{margin-top:var(--space-3);padding-top:var(--space-3);border-top:1px solid var(--color-border)}
+.scenario-picker summary span{margin-left:8px;color:var(--color-text-secondary);font-size:12px;font-weight:400}
+.scenarios{margin-top:var(--space-3)}
+.demo-identity{margin-top:var(--space-3)!important}
+.demo-identity-note{margin-top:4px;font-size:12px}
+.demo-maintenance{margin-top:var(--space-3);font-size:12px}
+.demo-maintenance summary{cursor:pointer;color:var(--color-text-secondary)}
+.demo-maintenance button{margin-top:var(--space-2)}
+button:not(.button){border:1px solid var(--color-border);background:var(--color-surface-secondary);color:var(--color-text-primary);border-radius:var(--radius-sm);padding:.55rem .7rem;font:inherit;text-align:left;cursor:pointer}
+button[aria-pressed="true"],button.primary{background:var(--color-primary-strong);color:white;border-color:var(--color-primary-strong)}
+.workspace-steps button{flex:1;min-width:0;text-align:center;font-size:.8rem;padding:.5rem .2rem;border:0;border-top:4px solid var(--color-border);border-radius:0;background:transparent}
+.workspace-steps button[aria-current=step]{border-top-color:var(--color-primary-strong);background:transparent;color:var(--color-primary-strong);font-weight:700}
+.field-toggle button{border:0;background:transparent;text-align:center}
+.field-toggle button[aria-pressed="true"]{background:var(--color-surface);color:var(--color-primary-strong);border:0}
 button:disabled{opacity:.55;cursor:default}
 .scenarios small{display:block;margin-top:.2rem}
 .actions,.section-head,.photo-panel{display:flex;gap:.65rem;align-items:flex-start;flex-wrap:wrap}
 .section-head{justify-content:space-between}
-fieldset{min-width:0;border:1px solid #e0e7f0;border-radius:.65rem;padding:.65rem;margin:0 0 .7rem}
-.delivery-review{margin:1rem 0;padding:.7rem;border:1px solid #e0e7f0;border-radius:.65rem}
+fieldset{min-width:0;border:1px solid var(--color-border);border-radius:var(--radius-sm);padding:.65rem;margin:0 0 .7rem}
+.delivery-review{margin:1rem 0;padding:.7rem;border:1px solid var(--color-border);border-radius:var(--radius-sm)}
 .delivery-review h3{margin:0 0 .6rem}
 .vault-archive{margin:1rem 0}
 legend{font-weight:700;padding:0 .2rem}
 .field{display:grid;gap:.2rem;margin:.2rem 0;font-size:.92rem;min-width:0}
-.field input,.field select,.field textarea{box-sizing:border-box;width:100%;min-height:2.4rem;border:1px solid #bacce2;border-radius:.45rem;padding:.45rem;background:white;color:#18243a;font:inherit}
+.field input,.field select,.field textarea{box-sizing:border-box;width:100%;min-height:2.4rem;border:1px solid var(--color-border);border-radius:var(--radius-sm);padding:.45rem;background:white;color:var(--color-text-primary);font:inherit}
 .wide{grid-column:1/-1}
 .warning{color:#9b351f}
 .text-button{border:0;background:transparent;padding:.2rem 0;font-size:.85rem;justify-self:start}
 .toggle{display:flex;gap:.5rem;align-items:center;margin:.75rem 0}
-.preview-values{display:grid;grid-template-columns:minmax(6rem,1fr) 2fr;border-bottom:1px solid #e0e7f0;gap:.35rem}
+.preview-values{display:grid;grid-template-columns:minmax(6rem,1fr) 2fr;border-bottom:1px solid var(--color-border);gap:.35rem}
 .preview-values dt{font-weight:600}
 .preview-values dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
-.photo-panel img,.preview-photo{width:90px;aspect-ratio:5/7;object-fit:cover;border:1px solid #dce5f0}
-.award-archive{border:1px solid #e0e7f0;border-radius:.65rem;padding:.65rem;margin-bottom:.8rem}
+.photo-panel img,.preview-photo{width:90px;aspect-ratio:5/7;object-fit:cover;border:1px solid var(--color-border)}
+.award-archive{border:1px solid var(--color-border);border-radius:var(--radius-sm);padding:.65rem;margin-bottom:.8rem}
 .award-archive h3{margin:.15rem 0;font-size:1rem}
 .reason-snapshot{white-space:pre-wrap;overflow-wrap:anywhere}
 .file-name{overflow-wrap:anywhere}
-.feedback{position:sticky;bottom:4rem;padding:.65rem;border-radius:.5rem;background:#eef5ff}
+.feedback{position:sticky;bottom:4rem;padding:.65rem;border-radius:var(--radius-sm);background:var(--color-primary-soft)}
 @media(max-width:480px){.fields{grid-template-columns:1fr}.form-demo{padding-inline:.7rem}}
 </style>

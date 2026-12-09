@@ -299,11 +299,11 @@ function apply() {
 </template>
 
 <style scoped>
-.assistant-panel{border:1px solid #d8e4f0;border-radius:.7rem;padding:.8rem;margin:1rem 0}
+.assistant-panel{border:1px solid var(--color-border);border-radius:var(--radius-sm);padding:.8rem;margin:1rem 0}
 .assistant-panel fieldset{min-width:0;margin:.75rem 0;padding:.65rem}
 .assistant-panel label,.assistant-panel small{display:block;margin:.35rem 0;overflow-wrap:anywhere}
 .assistant-panel textarea{display:block;width:100%;box-sizing:border-box;margin:.25rem 0}
-.assistant-panel article{border-top:1px solid #e3eaf2;padding:.7rem 0;overflow-wrap:anywhere}
+.assistant-panel article{border-top:1px solid var(--color-border);padding:.7rem 0;overflow-wrap:anywhere}
 .assistant-actions{display:flex;gap:.5rem;flex-wrap:wrap}
 .candidate{white-space:pre-wrap}
 </style>

@@ -33,6 +33,8 @@ const accepted = ref(false)
 const loading = ref(false)
 const error = ref('')
 const pendingMapping = shallowRef<GenericForm>()
+const showInputs = ref(true)
+const reviewExpanded = ref(false)
 const disabled = computed(()=>loading.value || props.busy)
 const noticeFiles = computed(()=>files.value.flatMap((file,index)=>
   /\.(txt|docx)$/i.test(file.name) && !matches.value[index]?.scenario ? [{index,name:file.name}] : []))
@@ -76,6 +78,7 @@ function pauseForm() {
   acknowledged.value = false
   accepted.value = false
   pendingMapping.value = undefined
+  reviewExpanded.value = false
   emit('invalidate')
 }
 
@@ -170,6 +173,7 @@ function inspect() {
     return
   }
   inspected.value = analyzeNotice(text.value)
+  showInputs.value = false
   if (formIndexes.value.length===1) selected.value = formIndexes.value[0]
 }
 
@@ -240,27 +244,34 @@ async function accept(mappingSelection?:GenericMappingSelection) {
 
 <template>
   <section class="intake" aria-label="通知与附件">
-    <h2>1. 核对通知和附件</h2>
+    <h2>{{ pendingMapping ? '核对字段位置' : inspected ? '核对通知与附件' : '准备通知和申请表' }}</h2>
+    <button v-if="inspected && (!pendingMapping || reviewExpanded)" type="button" @click="showInputs=!showInputs">{{ showInputs?'收起通知与原件输入':'查看或修改通知与原件' }}</button>
+    <div v-show="showInputs">
     <p v-if="hasImportedDraft">已带入当前导入草稿中的文字或文件，请先核对。</p>
-    <p>粘贴通知正文或选择通知文件，再选取申请表原件。填写和导出在本机完成。</p>
     <label v-if="noticeFiles.length">从已选文件指定通知正文
       <select :value="noticeIndex ?? ''" :disabled="disabled" @change="chooseImportedNotice">
         <option value="" disabled>选择已导入的通知文件</option>
         <option v-for="file in noticeFiles" :key="file.index" :value="file.index">{{ file.name }}</option>
       </select>
     </label>
-    <label>通知正文<textarea v-model="text" :disabled="disabled" rows="6" maxlength="30000" @input="source='手动编辑的通知正文'; invalidate()"></textarea></label>
-    <label>选择通知文件（TXT 或 DOCX）<input type="file" accept=".txt,.docx" :disabled="disabled" @change="chooseNotice"></label>
-    <label>选择申请表原件（Word、Excel、PDF 或图片）<input type="file" multiple accept=".docx,.xlsx,.xls,.pdf,.png,.jpg,.jpeg" :disabled="disabled" @change="chooseAttachments"></label>
-    <ul v-if="files.length && !inspected">
+    <label>通知正文（与通知文件二选一）<textarea v-model="text" :disabled="disabled" rows="4" maxlength="30000" @input="source='手动编辑的通知正文'; invalidate()"></textarea></label>
+    <label class="file-picker intake-picker"><input type="file" accept=".txt,.docx" :disabled="disabled" @change="chooseNotice"><span><b>选择通知文件</b><small>TXT 或 DOCX；也可直接填写上方正文</small></span></label>
+    <label class="file-picker intake-picker"><input type="file" multiple accept=".docx,.xlsx,.xls,.pdf,.png,.jpg,.jpeg" :disabled="disabled" @change="chooseAttachments"><span><b>选择申请表原件</b><small>填写申请表需提供原件，可选 Word、Excel、PDF 或图片</small></span></label>
+    <p v-if="inspected && !formIndexes.length && !inspected.competition" class="intake-hint">要在此填写，请提供可核验的申请表原件。</p>
+    <ul v-if="files.length && !inspected" class="intake-files">
       <li v-for="(file,index) in files" :key="index">
         {{ file.name }}<p v-if="isLegacyXls(file.name)">{{ legacyXlsHint }}</p>
         <p v-else-if="isPdfAttachment(file.name)">{{ pdfAttachmentHint }}</p>
       </li>
     </ul>
-    <button type="button" :disabled="disabled" @click="inspect">{{ loading?'正在本机核对…':'核对通知与附件' }}</button>
+    <button type="button" class="button button--primary intake-submit" :disabled="disabled" @click="inspect">{{ loading?'正在本机核对…':'核对通知与申请表' }}</button>
+    </div>
     <p v-if="error" role="alert">{{ error }}</p>
     <template v-if="inspected && !loading">
+      <button v-if="pendingMapping" type="button" class="button button--secondary review-summary" :aria-expanded="reviewExpanded" @click="reviewExpanded=!reviewExpanded">
+        通知、附件及规则已核对 · {{ reviewExpanded?'收起摘要':'展开查看或修改' }}
+      </button>
+      <div v-show="!pendingMapping || reviewExpanded">
       <div v-if="inspected.competitionEvidence">
         <p>该通知可能涉及赛事报名或材料提交，可在日程中跟进。<RouterLink to="/plan/schedule">转到日程安排</RouterLink></p>
         <p>{{ source }} · 第 {{ inspected.competitionEvidence.line }} 行 · {{ inspected.competitionEvidence.text }}</p>
@@ -278,7 +289,6 @@ async function accept(mappingSelection?:GenericMappingSelection) {
           </label>
         </li>
       </ul>
-      <p v-if="!formIndexes.length && !inspected.competition">要在此填写，请提供可核验的申请表原件。</p>
       <h3>通知依据</h3>
       <p v-if="!inspected.evidence.length">待核对：未识别到可引用的具体要求，继续前请检查原通知。</p>
       <ol v-else>
@@ -296,28 +306,40 @@ async function accept(mappingSelection?:GenericMappingSelection) {
       </ol>
       <p v-if="unassigned && targets.length && !inspected.competition" role="alert">请确认上方未分配的要求适用哪份附件，或标记待人工核对。</p>
       <p v-if="candidate?.conflict && !inspected.competition" role="alert">{{ candidate.attachment }} · {{ candidate.conflict }}</p>
+      <p v-if="!candidate && !inspected.competition" class="intake-hint">请在附件清单中将可填写的原件用途设为“申请人填写”，并选择要填的原件。</p>
       <label v-if="inspected.competition && formIndexes.length">
         <input v-model="competitionFill" type="checkbox" :disabled="disabled" @change="pauseForm">
         本次仍需填写所选报名附件
       </label>
       <template v-if="!inspected.competition || competitionFill">
         <label><input v-model="acknowledged" type="checkbox" :disabled="disabled" @change="accepted=false; extended=undefined; pendingMapping=undefined; emit('invalidate')"> 我已核对通知原文和需人工办理的要求</label>
-        <button type="button" :disabled="disabled || accepted || !candidate || Boolean(candidate.conflict) || unassigned || !acknowledged" @click="accept()">{{ accepted?'已启用该申请表':'按此通知填写选中原表' }}</button>
-        <GenericMappingReview v-if="pendingMapping" :key="attachmentKeys[selected]" :form="pendingMapping" :disabled="disabled" @accept="accept"/>
+        <p v-if="!acknowledged" class="intake-hint">继续前请核对通知原文和人工办理要求，并勾选确认。</p>
+        <button type="button" class="button button--primary" :disabled="disabled || accepted || !candidate || Boolean(candidate.conflict) || unassigned || !acknowledged" @click="accept()">{{ accepted?'已启用该申请表':'按此通知填写选中原表' }}</button>
       </template>
+      </div>
+      <GenericMappingReview v-if="pendingMapping && (!inspected.competition || competitionFill)" :key="attachmentKeys[selected]" :form="pendingMapping" :disabled="disabled" @accept="accept"/>
     </template>
     <OriginalCopyEditor v-if="extended" :file="extended" />
   </section>
 </template>
 
 <style scoped>
-.intake{background:white;border:1px solid #dce5f0;border-radius:1rem;padding:1rem;margin-bottom:1rem}
+.intake{background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-card);padding:var(--space-4);margin-bottom:1rem}
 .intake h2,.intake h3{margin:.25rem 0 .5rem}
 .intake label{display:block;margin:.7rem 0;overflow-wrap:anywhere}
-.intake textarea{display:block;width:100%;min-height:8rem;margin-top:.3rem;border:1px solid #bacce2;border-radius:.5rem;padding:.5rem}
+.intake textarea{display:block;width:100%;min-height:6rem;margin-top:.3rem;border:1px solid var(--color-border);border-radius:var(--radius-sm);padding:.6rem;font-size:16px}
 .intake input[type=file],.intake select{display:block;max-width:100%;margin-top:.3rem}
+.intake .intake-picker{display:flex;align-items:center;justify-content:flex-start;min-height:64px;margin:var(--space-2) 0;padding:10px 12px;text-align:left}
+.intake-picker b{font-size:13px}
+.intake-picker small{font-size:11px}
+.intake-files{margin:var(--space-2) 0;padding:0;list-style:none}
+.intake-files li{padding:7px 0;border-bottom:1px solid var(--color-border);font-size:12px}
 .intake li{margin:.35rem 0;overflow-wrap:anywhere}
-.intake small{color:#40577a}
-.intake button{background:#eef5ff;border:1px solid #bacce2;border-radius:.55rem;color:#1a4782;padding:.55rem .7rem}
+.intake small{color:var(--color-text-secondary)}
+.intake button:not(.button){background:var(--color-surface-secondary);border:1px solid var(--color-border);border-radius:var(--radius-sm);color:var(--color-text-primary);padding:.55rem .7rem}
+.intake .intake-submit{display:block;width:100%;margin-top:var(--space-3);text-align:center}
+.review-summary{width:100%;margin-bottom:var(--space-3);text-align:left}
+.intake-hint{margin:.4rem 0;color:var(--color-warning);font-size:13px}
+.intake [role=alert]{color:var(--color-danger)}
 .intake button:disabled{opacity:.55}
 </style>

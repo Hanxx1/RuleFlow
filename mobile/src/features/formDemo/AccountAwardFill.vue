@@ -78,7 +78,7 @@ onBeforeUnmount(()=>{request++})
 </template>
 
 <style scoped>
-.award-fill{border:1px solid #e0e7f0;border-radius:.7rem;padding:.7rem;margin-bottom:1rem}
+.award-fill{border:1px solid var(--color-border);border-radius:var(--radius-sm);padding:.7rem;margin-bottom:1rem}
 .award-fill h3{margin:0 0 .5rem}
 .award-fill li{overflow-wrap:anywhere;margin:.5rem 0}
 .award-fill li>small{display:block}
