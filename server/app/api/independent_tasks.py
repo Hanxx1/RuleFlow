@@ -1,4 +1,4 @@
-"""Create user-authored tasks in the v22 task and evidence scope."""
+"""Create and edit user-authored tasks in the v22 task and evidence scope."""
 import hashlib
 import json
 import uuid
@@ -21,6 +21,19 @@ class IndependentTaskCreate(BaseModel):
     deadline: str | None = Field(default=None, min_length=1, max_length=64)
     duration_minutes: int | None = Field(default=None, ge=1, le=1440, strict=True)
     consent: StrictBool
+
+
+def write_input_evidence(db, evidence_id, owner, task_id, title, deadline, duration, locator, now):
+    lines = [f"任务标题：{title}"]
+    if deadline is not None:
+        lines.append(f"截止：{deadline}")
+    if duration is not None:
+        lines.append(f"预计耗时：{duration} 分钟")
+    db.execute(
+        """INSERT INTO evidence(id,owner_id,task_id,case_id,source_kind,source_name,text,locator,created_at)
+           VALUES(?,?,?,NULL,'user_input','用户填写独立任务',?,?,?)""",
+        (evidence_id, owner, task_id, "\n".join(lines), locator, now),
+    )
 
 
 class IndependentTaskReceipt(BaseModel):
@@ -91,16 +104,8 @@ def create_independent_task(body: IndependentTaskCreate, user=Depends(current_us
                VALUES(?,?,NULL,?,'todo',?,?,'[]','user_input',?,?)""",
             (task_id, owner, body.title, deadline, body.duration_minutes, now, now),
         )
-        lines = [f"任务标题：{body.title}"]
-        if body.deadline is not None:
-            lines.append(f"截止：{body.deadline}")
-        if body.duration_minutes is not None:
-            lines.append(f"预计耗时：{body.duration_minutes} 分钟")
-        db.execute(
-            """INSERT INTO evidence(id,owner_id,task_id,case_id,source_kind,source_name,text,locator,created_at)
-               VALUES(?,?,?,NULL,'user_input','用户填写独立任务',?,'创建时填写',?)""",
-            (evidence_id, owner, task_id, "\n".join(lines), now),
-        )
+        write_input_evidence(db, evidence_id, owner, task_id, body.title, body.deadline,
+                             body.duration_minutes, "创建时填写", now)
         db.execute("UPDATE tasks SET evidence_ids_json=? WHERE id=? AND owner_id=?",
                    (json.dumps([evidence_id]), task_id, owner))
         db.execute(
@@ -109,3 +114,118 @@ def create_independent_task(body: IndependentTaskCreate, user=Depends(current_us
             (owner, body.operation_id, digest, task_id, now),
         )
     return data({"id": task_id, "operation_id": body.operation_id})
+
+
+class IndependentTaskEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    expected_revision: int = Field(ge=1, strict=True)
+    consent: StrictBool
+    title: str | None = Field(default=None, min_length=1, max_length=300)
+    deadline: str | None = Field(default=None, min_length=1, max_length=64)
+    duration_minutes: int | None = Field(default=None, ge=1, le=1440, strict=True)
+
+
+class IndependentTaskContent(BaseModel):
+    id: str
+    title: str
+    deadline: str | None
+    duration_minutes: int | None
+    content_revision: int
+    evidence_ids: list[str]
+
+
+class IndependentTaskContentResponse(BaseModel):
+    data: IndependentTaskContent
+    request_id: str
+    meta: dict[str, str]
+
+
+def independent_task(db, owner, task_id):
+    task = db.execute(
+        """SELECT id, title, deadline, duration_minutes, content_revision, evidence_ids_json
+           FROM tasks WHERE id=? AND owner_id=? AND case_id IS NULL AND origin='user_input'""",
+        (task_id, owner),
+    ).fetchone()
+    if task is None:
+        raise HTTPException(404, "独立任务不存在")
+    invalid_refs = {"code": "EVIDENCE_NEEDS_REVIEW", "message": "任务依据待核对"}
+    try:
+        ids = json.loads(task["evidence_ids_json"])
+    except (ValueError, TypeError):
+        raise HTTPException(409, invalid_refs) from None
+    if not isinstance(ids, list) or not ids or not all(isinstance(ref, str) for ref in ids):
+        raise HTTPException(409, invalid_refs)
+    refs = db.execute(
+        """SELECT e.id, e.source_name FROM json_each(?) r JOIN evidence e ON e.id=r.value
+           WHERE e.owner_id=? AND e.task_id=? AND e.case_id IS NULL AND e.source_kind='user_input'
+           ORDER BY r.key""",
+        (task["evidence_ids_json"], owner, task_id),
+    ).fetchall()
+    if len(refs) != len(ids):
+        raise HTTPException(409, invalid_refs)
+    return task, refs
+
+
+def content_response(task):
+    return data(IndependentTaskContent(
+        id=task["id"], title=task["title"], deadline=task["deadline"],
+        duration_minutes=task["duration_minutes"], content_revision=task["content_revision"],
+        evidence_ids=json.loads(task["evidence_ids_json"]),
+    ))
+
+
+@router.get("/api/v1/tasks/{task_id}/content", response_model=IndependentTaskContentResponse)
+def get_independent_task_content(task_id: str, user=Depends(current_user)):
+    with conn() as db:
+        task, _ = independent_task(db, user["id"], task_id)
+        return content_response(task)
+
+
+@router.patch("/api/v1/tasks/{task_id}/content", response_model=IndependentTaskContentResponse)
+def edit_independent_task_content(task_id: str, body: IndependentTaskEdit, user=Depends(current_user)):
+    changes = body.model_dump(exclude_unset=True, exclude={"expected_revision", "consent"})
+    if not body.consent or not changes:
+        raise HTTPException(422, "请提供要编辑的字段并确认保存")
+    if "title" in changes and body.title is None:
+        raise HTTPException(422, "任务标题不能为空")
+    if "deadline" in changes:
+        changes["deadline"] = normalize_deadline(body.deadline)
+
+    owner = user["id"]
+    with conn() as db:
+        db.execute("BEGIN IMMEDIATE")
+        task, active_refs = independent_task(db, owner, task_id)
+        if task["content_revision"] != body.expected_revision:
+            raise HTTPException(409, {"code": "REVISION_CONFLICT", "message": "任务内容已变化，请重新读取",
+                                      "current_revision": task["content_revision"]})
+        changed_fields = {field for field, value in changes.items() if task[field] != value}
+        if not changed_fields:
+            return content_response(task)
+        if changed_fields & {"deadline", "duration_minutes"}:
+            items = db.execute(
+                "SELECT id FROM schedule_items WHERE owner_id=? AND task_id=? ORDER BY starts_at,id",
+                (owner, task_id),
+            ).fetchall()
+            if items:
+                raise HTTPException(409, {"code": "TASK_SCHEDULE_CONFLICT", "message": "请先处理该任务的正式安排",
+                                          "schedule_item_ids": [item["id"] for item in items]})
+
+        updated = {**dict(task), **changes}
+        revision = task["content_revision"] + 1
+        now = stamp()
+        ref = "block:" + str(uuid.uuid4())
+        write_input_evidence(db, ref, owner, task_id, updated["title"],
+                             body.deadline if "deadline" in changed_fields else updated["deadline"],
+                             updated["duration_minutes"], f"内容版本 {revision}", now)
+        # Replace the prior input snapshot. Its evidence row stays available to historical references.
+        # Keep other active task evidence, e.g. independently attached planning evidence.
+        refs = [r["id"] for r in active_refs if r["source_name"] != "用户填写独立任务"]
+        db.execute(
+            """UPDATE tasks SET title=?, deadline=?, duration_minutes=?, evidence_ids_json=?,
+                                content_revision=?, updated_at=? WHERE id=? AND owner_id=?""",
+            (updated["title"], updated["deadline"], updated["duration_minutes"],
+             json.dumps([ref, *refs]), revision, now, task_id, owner),
+        )
+        edited, _ = independent_task(db, owner, task_id)
+        return content_response(edited)
