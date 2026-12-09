@@ -36,7 +36,8 @@ const routes:RouteRecordRaw[]=[
   {path:'/settings/account',component:()=>import('./views/AccountSettingsView.vue'),meta:{title:'账户与安全'}},
   {path:'/vault',component:()=>import('./views/VaultView.vue'),meta:{title:'材料库'}},
   {path:'/knowledge',component:()=>import('./views/KnowledgeLibraryView.vue'),meta:{title:'知识库'}},
-  {path:'/documents/:id/privacy',component:()=>import('./views/DocumentPrivacyView.vue'),meta:{title:'文件隐私与脱敏'}},
+  // Keep old bookmarks usable after retiring the document privacy page.
+  {path:'/documents/:id/privacy',redirect:{path:'/home',query:{},hash:''}},
   {path:'/imports/new',component:()=>import('./features/imports/ImportView.vue'),meta:{title:'导入通知'}},
   {path:'/imports/sources',component:()=>import('./features/imports/ImportSourcesView.vue'),meta:{title:'确认导入来源'}},
   {path:'/imports/:id/sources',component:()=>import('./features/imports/ImportSourcesView.vue'),meta:{title:'确认导入来源'}},
