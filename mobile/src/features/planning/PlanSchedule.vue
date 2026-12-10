@@ -5,6 +5,7 @@ import {useCasesStore} from '../cases/store';
 import {useAccountStore} from '../../stores/account';
 import AppBottomSheet from '../../components/AppBottomSheet.vue';
 import AppState from '../../components/AppState.vue';
+import ScheduleEvidence from './ScheduleEvidence.vue';
 import ClientCalendarPanel from '../../components/ClientCalendarPanel.vue';
 import {loadWorkspace} from '../../services/clientWorkspace';
 import {expandCourses} from '../../services/timetable';
@@ -16,7 +17,7 @@ const account=useAccountStore();
 const calendarConsent=ref(false),cases=useCasesStore();
 const weekdays=['周一','周二','周三','周四','周五','周六','周日'];
 const now=new Date(),weekStart=ref(startOfWeek(now)),selected=ref(key(now));
-const items=ref<any[]>([]),preview=ref<any>(null),loading=ref(false),working=ref(false),error=ref(''),message=ref('');
+const items=ref<any[]>([]),preview=ref<any>(null),loading=ref(false),working=ref(false),error=ref(''),loadError=ref(''),message=ref('');
 const draftExpired=ref(false);
 const formOpen=ref(false),editingId=ref('');
 const form=ref<any>({title:'',kind:'busy',starts_at:'',ends_at:'',task_id:'',repeat_count:1});
@@ -41,16 +42,17 @@ let loadSequence=0;
 async function load(){
   const sequence=++loadSequence, owner=account.user?.id;
   items.value=[];
+  loadError.value='';
   if(!account.signedIn||!owner){loading.value=false;return}
-  loading.value=true;error.value='';
+  loading.value=true;
   try{
     const start=new Date(days.value[0].value),end=new Date(start);
     end.setDate(end.getDate()+7);
     const params=new URLSearchParams({from:start.toISOString(),to:end.toISOString()});
     const rows=await api('/api/v1/schedule?'+params);
     if(sequence===loadSequence&&owner===account.user?.id)items.value=rows;
-  }catch(e:any){
-    if(sequence===loadSequence&&owner===account.user?.id)error.value=e?.message||'日程读取失败';
+  }catch{
+    if(sequence===loadSequence&&owner===account.user?.id)loadError.value='日程读取失败，当前无法确认当天是否有安排。';
   }finally{
     if(sequence===loadSequence)loading.value=false;
   }
@@ -165,8 +167,8 @@ function clearCandidates(){
   previousVersions.value.clear();resetNotice();
   generation++;preview.value=null;candidates.value=[];rejected.value=[];draftExpired.value=false;
 }
-function sourceLabel(task:any){
-  return task.evidence_ids?.length ? '依据 '+task.evidence_ids.join('、') : '待核对';
+function evidenceCase(item: {case_id?: string | null; task_id?: string}) {
+  return item.case_id ?? availableTasks.value.find(task => task.id === item.task_id)?.case_id ?? props.caseId;
 }
 async function addCaseTasks(){
   const id=extraCase.value,owner=account.user?.id;
@@ -290,50 +292,101 @@ async function today(){weekStart.value=startOfWeek(now);selected.value=key(now);
 watch([()=>props.caseId,()=>account.user?.id],()=>{selectedIds.value=[];extraTasks.value=[];extraCase.value='';clearCandidates();load()},{immediate:true});
 </script>
 
-<style scoped>
-.schedule-event { display: block; cursor: default; }
-.event-detail { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 10px; align-items: center; width: 100%; min-height: 44px; text-align: left; }
-.event-detail span { grid-row: span 2; font-size: .8rem; }
-.event-detail b { overflow-wrap: anywhere; }
-.event-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
-.event-actions button { min-height: 44px; }
-</style>
-
 <template>
   <section class="plan-schedule" aria-label="日程安排">
     <div v-if="error" class="notice notice--danger" role="alert">{{error}}<button v-if="draftExpired" class="button button--secondary" type="button" :disabled="working" @click="makePreview">重新预览排程</button></div><div v-if="message" class="notice notice--success">{{message}}</div>
-    <ClientCalendarPanel :tasks="tasks"/>
-    <label v-if="account.signedIn" class="consent-row"><input v-model="calendarConsent" type="checkbox">同意发送本机课表占用时段用于此次排程（不含课程名称和原文件）</label>
-    <AppState v-if="!account.signedIn" title="登录后管理日程" description="课程、忙碌时间和任务安排会按账户保存。"><RouterLink class="button button--primary" to="/auth/login">登录</RouterLink></AppState>
+    <template v-if="!account.signedIn">
+      <ClientCalendarPanel :tasks="tasks"/>
+      <AppState title="登录后管理日程" description="课程、忙碌时间和任务安排会按账户保存。">
+        <RouterLink class="button button--primary" to="/auth/login">登录</RouterLink>
+      </AppState>
+    </template>
     <template v-else>
-      <header class="schedule-toolbar"><button type="button" aria-label="上一周" @click="shiftWeek(-1)">‹</button><div><h2>{{weekLabel}}</h2><p>选择日期查看并编辑当天安排</p></div><div class="schedule-toolbar__actions"><button type="button" @click="today">今天</button><button type="button" aria-label="下一周" @click="shiftWeek(1)">›</button></div></header>
-      <div class="schedule-week" role="tablist" aria-label="选择日期"><button v-for="day in days" :key="day.key" :class="{active:selected===day.key,today:day.isToday}" type="button" role="tab" :aria-selected="selected===day.key" @click="selected=day.key"><span>{{day.label.replace('周','')}}</span><b>{{day.day}}</b><small>{{items.filter(item=>key(new Date(item.starts_at))===day.key).length||''}}</small></button></div>
-      <div class="schedule-legend"><span><i class="schedule-swatch schedule-swatch--course"></i>课程</span><span><i class="schedule-swatch schedule-swatch--busy"></i>忙碌</span><span><i class="schedule-swatch schedule-swatch--task"></i>任务</span></div>
-      <AppState v-if="loading" kind="loading" title="正在读取日程"/>
-      <div v-else-if="dayItems.length" class="schedule-day-list">
-        <article v-for="item in dayItems" :key="item.id" class="schedule-event" :class="'schedule-event--'+item.kind">
-          <button class="event-detail" type="button" @click="openEdit(item)">
-            <span>{{displayTime(item.starts_at)}}—{{displayTime(item.ends_at)}}</span>
-            <b>{{item.title}}</b>
-            <small>{{kindLabels[item.kind]}} · {{item.locked?'已锁定':'点击编辑'}} · {{item.completed===true?'已完成':item.completed===false?'未完成':'待核对'}}</small>
-          </button>
-          <div class="event-actions">
-            <button type="button" class="button button--secondary" :disabled="working||typeof item.completed!=='boolean'"
-              @click="toggleCompletion(item)">{{item.completed?'撤销完成':'完成此片段'}}</button>
-            <button type="button" class="button button--secondary" :disabled="working" @click="toggleLock(item)">{{item.locked?'解锁安排':'锁定安排'}}</button>
+      <section class="schedule-day-panel" aria-label="本周与当天安排">
+        <header class="schedule-toolbar"><button type="button" aria-label="上一周" @click="shiftWeek(-1)">‹</button><div><h2>{{weekLabel}}</h2><p>选择日期查看并编辑当天安排</p></div><div class="schedule-toolbar__actions"><button type="button" @click="today">今天</button><button type="button" aria-label="下一周" @click="shiftWeek(1)">›</button></div></header>
+        <div class="schedule-week" role="tablist" aria-label="选择日期"><button v-for="day in days" :key="day.key" :class="{active:selected===day.key,today:day.isToday}" type="button" role="tab" :aria-selected="selected===day.key" @click="selected=day.key"><span>{{day.label.replace('周','')}}</span><b>{{day.day}}</b><small>{{items.filter(item=>key(new Date(item.starts_at))===day.key).length||''}}</small></button></div>
+        <div class="schedule-legend"><span><i class="schedule-swatch schedule-swatch--course"></i>课程</span><span><i class="schedule-swatch schedule-swatch--busy"></i>忙碌</span><span><i class="schedule-swatch schedule-swatch--task"></i>任务</span></div>
+        <AppState v-if="loading" kind="loading" title="正在读取日程"/>
+        <div v-else-if="loadError" class="notice notice--danger schedule-load-error" role="alert">
+          <p>{{loadError}}</p>
+          <button class="button button--secondary button--small" type="button" :disabled="working" @click="load">重试</button>
+        </div>
+        <div v-else-if="dayItems.length" class="schedule-day-list">
+          <article v-for="item in dayItems" :key="item.id" class="schedule-event" :class="'schedule-event--'+item.kind">
+            <button class="event-detail" type="button" @click="openEdit(item)">
+              <span>{{displayTime(item.starts_at)}}—{{displayTime(item.ends_at)}}</span>
+              <b>{{item.title}}</b>
+              <small>{{kindLabels[item.kind]}} · {{item.locked?'已锁定':'点击编辑'}} · {{item.completed===true?'已完成':item.completed===false?'未完成':'待核对'}}</small>
+            </button>
+            <div class="event-actions">
+              <button type="button" class="button button--secondary" :disabled="working||typeof item.completed!=='boolean'"
+                @click="toggleCompletion(item)">{{item.completed?'撤销完成':'完成此片段'}}</button>
+              <button type="button" class="button button--secondary" :disabled="working" @click="toggleLock(item)">{{item.locked?'解锁安排':'锁定安排'}}</button>
+            </div>
+          </article>
+        </div>
+        <div v-else class="schedule-empty-day">
+          <h3>当天没有安排</h3>
+          <p>可以添加课程、忙碌时间，或预览任务排程。</p>
+        </div>
+        <button class="button button--secondary schedule-add" type="button" @click="openNew">添加安排</button>
+      </section>
+
+      <section class="schedule-setup" aria-label="任务排程">
+        <h2>任务排程</h2>
+        <fieldset class="form-card" :disabled="working"><legend>选择排程任务</legend>
+          <label>添加其他事项的任务<select v-model="extraCase"><option value="">选择事项</option>
+            <option v-for="c in (cases.items||[]).filter(c=>c.id!==caseId && c.relevance!=='FALSE')" :key="c.id" :value="c.id">{{c.title}}</option>
+          </select></label><button type="button" :disabled="!extraCase" @click="addCaseTasks">载入任务</button>
+          <div v-for="task in availableTasks" :key="task.id" class="schedule-task-option">
+            <label><input type="checkbox" v-model="selectedIds" :value="task.id">
+              {{task.title}} · {{cases.items?.find(c=>c.id===task.case_id)?.title}}</label>
+            <ScheduleEvidence :ids="task.evidence_ids" :case-id="task.case_id ?? caseId"/>
           </div>
-        </article>
-      </div>
-      <AppState v-else title="当天没有安排" description="可以添加课程、忙碌时间，或预览任务排程。"/>
-      <details class="surface-card"><summary>填写步骤耗时与拆分方式</summary><form class="form-card" @submit.prevent="savePlanning"><label>排程步骤<select v-model="planning.task_id" required aria-label="排程步骤"><option value="">请选择步骤</option><option v-for="task in tasks" :key="task.id" :value="task.id">{{task.title}}</option></select></label><label>估计耗时分钟<input v-model.number="planning.duration_minutes" type="number" min="1" max="1440" required></label><label><input v-model="planning.splittable" type="checkbox">允许分段安排</label><label>最小片段分钟<input v-model.number="planning.min_chunk_minutes" type="number" min="30" max="240" step="30"></label><label>最大片段分钟<input v-model.number="planning.max_chunk_minutes" type="number" min="30" max="240" step="30"></label><label>重要性（0至1）<input v-model.number="planning.importance" type="number" min="0" max="1" step="0.1"></label><label>执行偏好（0至1）<input v-model.number="planning.preference" type="number" min="0" max="1" step="0.1"></label><button class="button button--secondary" :disabled="working||!planning.task_id">保存步骤排程设置</button><p>用户估计会生成填写依据；已有安排须先移除再修改。</p></form></details><fieldset class="form-card"><legend>排程偏好（仅用于本次草稿）</legend><label>每天开始小时<input v-model.number="preferences.work_start_hour" type="number" min="0" max="22"></label><label>每天结束小时<input v-model.number="preferences.work_end_hour" type="number" min="1" max="23"></label><label>安排间缓冲分钟<input v-model.number="preferences.buffer_minutes" type="number" min="0" max="120"></label><label>每日任务分钟上限<input v-model.number="preferences.daily_max_minutes" type="number" min="30" max="1380"></label><p>课程及忙碌时段始终保留；耗时为估计，草稿须人工核对。</p></fieldset>
-      <fieldset class="form-card" :disabled="working"><legend>选择排程任务</legend>
-        <label>添加其他事项的任务<select v-model="extraCase"><option value="">选择事项</option>
-          <option v-for="c in (cases.items||[]).filter(c=>c.id!==caseId && c.relevance!=='FALSE')" :key="c.id" :value="c.id">{{c.title}}</option>
-        </select></label><button type="button" :disabled="!extraCase" @click="addCaseTasks">载入任务</button>
-        <label v-for="task in availableTasks" :key="task.id"><input type="checkbox" v-model="selectedIds" :value="task.id">
-          {{task.title}} · {{cases.items?.find(c=>c.id===task.case_id)?.title}} <small>{{sourceLabel(task)}}</small></label>
-        <label>偏好开始小时（上海时间）<input type="number" min="0" max="23" v-model.number="preferredHour"></label>
-      </fieldset><div class="schedule-actions"><button class="button button--secondary" type="button" @click="openNew">添加安排</button><button class="button button--primary" type="button" :disabled="working||!selectedIds.length" @click="makePreview">{{working?'处理中…':'预览任务排程'}}</button></div>
+          <label>偏好开始小时（上海时间）<input type="number" min="0" max="23" v-model.number="preferredHour"></label>
+        </fieldset>
+        <details class="schedule-fold">
+          <summary>填写步骤耗时与拆分方式</summary>
+          <form class="form-card" @submit.prevent="savePlanning">
+            <label>排程步骤<select v-model="planning.task_id" required aria-label="排程步骤"><option value="">请选择步骤</option><option v-for="task in tasks" :key="task.id" :value="task.id">{{task.title}}</option></select></label>
+            <label>估计耗时分钟<input v-model.number="planning.duration_minutes" type="number" min="1" max="1440" required></label>
+            <label><input v-model="planning.splittable" type="checkbox">允许分段安排</label>
+            <label>最小片段分钟<input v-model.number="planning.min_chunk_minutes" type="number" min="30" max="240" step="30"></label>
+            <label>最大片段分钟<input v-model.number="planning.max_chunk_minutes" type="number" min="30" max="240" step="30"></label>
+            <label>重要性（0至1）<input v-model.number="planning.importance" type="number" min="0" max="1" step="0.1"></label>
+            <label>执行偏好（0至1）<input v-model.number="planning.preference" type="number" min="0" max="1" step="0.1"></label>
+            <button class="button button--secondary" :disabled="working||!planning.task_id">保存步骤排程设置</button>
+            <p>用户估计会生成填写依据；已有安排须先移除再修改。</p>
+          </form>
+        </details>
+        <details class="schedule-fold">
+          <summary>排程偏好（仅用于本次草稿）</summary>
+          <div class="form-card">
+            <label>每天开始小时<input v-model.number="preferences.work_start_hour" type="number" min="0" max="22"></label>
+            <label>每天结束小时<input v-model.number="preferences.work_end_hour" type="number" min="1" max="23"></label>
+            <label>安排间缓冲分钟<input v-model.number="preferences.buffer_minutes" type="number" min="0" max="120"></label>
+            <label>每日任务分钟上限<input v-model.number="preferences.daily_max_minutes" type="number" min="30" max="1380"></label>
+            <p>课程及忙碌时段始终保留；耗时为估计，草稿须人工核对。</p>
+          </div>
+        </details>
+        <details class="schedule-fold">
+          <summary>查看课表占用</summary>
+          <ClientCalendarPanel :tasks="tasks"/>
+        </details>
+        <div class="schedule-consent">
+          <label class="consent-row">
+            <input v-model="calendarConsent" type="checkbox">
+            同意使用本机课表占用生成账户排程草稿
+          </label>
+          <details class="consent-detail">
+            <summary>查看发送字段与保存说明</summary>
+            <p>预览时会向排程服务发送未来 14 天的本机课表占用起止时间、时段与依据标识及课表版本，用于生成并保存在当前账户的排程草稿；课程名称与原文件不随请求发送。</p>
+          </details>
+        </div>
+        <div class="schedule-actions">
+          <button class="button button--primary" type="button" :disabled="working||!selectedIds.length" @click="makePreview">{{working?'处理中…':'预览任务排程'}}</button>
+        </div>
+      </section>
       <fieldset v-if="candidates.length" class="form-card" :disabled="working"><legend>比较本次找到的 {{candidates.length}} 个方案</legend>
         <p>同等任务覆盖下成本越低越优先。成本为完成耗时（小时）＋最忙一天新增分钟数÷30＋平均偏离偏好分钟数÷30。</p>
         <label v-for="(plan,index) in candidates" :key="plan.draft_id">
@@ -344,13 +397,14 @@ watch([()=>props.caseId,()=>account.user?.id],()=>{selectedIds.value=[];extraTas
         </label>
         <button type="button" @click="clearCandidates">取消本次预览</button>
       </fieldset>
-      <p v-for="item in rejected" :key="item.task_id">{{item.title}}：{{item.detail}} · {{sourceLabel(item)}}</p>
+      <div v-for="item in rejected" :key="item.task_id">{{item.title}}：{{item.detail}}<ScheduleEvidence :ids="item.evidence_ids" :case-id="evidenceCase(item)"/></div>
       <section v-if="preview" class="schedule-preview"><header><div><span class="text-label">排程建议</span><h3>{{preview.suggestions.length}} 个安排片段</h3></div><small v-if="comparison">重算对比 · 第 {{comparison.revision}} 版 → 第 {{preview.revision}} 版</small><small v-else>草稿状态变化后须重新预览</small>
         <button type="button" class="button button--secondary" :disabled="working||draftExpired||!!segmentEdit" @click="recalculate">保留固定片段并重算</button><button class="button button--primary" :disabled="working||draftExpired||!!segmentEdit||!preview.suggestions.length" @click="confirmDraft">{{draftExpired?'草案已过时':'确认整份排程'}}</button></header><article v-for="item in preview.suggestions" :key="item.task_id+item.starts_at"><div><b>{{item.title}}</b><small v-if="item.segment_count>1">第{{item.segment_index}}/{{item.segment_count}}段</small><template v-if="comparison">
           <small v-if="previousTime(item)">重算前 {{previousTime(item)}}</small>
           <small v-else-if="!comparison.previousByKey.has(segmentKey(item))">本次新增片段</small>
         </template>
-        <small>{{comparison ? '当前 ' : ''}}{{segmentRange(item)}} · {{item.scheduled_minutes}} 分钟 · {{sourceLabel(item)}}</small>
+        <small>{{comparison ? '当前 ' : ''}}{{segmentRange(item)}} · {{item.scheduled_minutes}} 分钟</small>
+        <ScheduleEvidence :ids="item.evidence_ids" :case-id="evidenceCase(item)"/>
         <small v-if="item.fixed">已固定</small>
         <button type="button" :disabled="working||draftExpired" @click="openSegment(item)">编辑片段</button>
         <fieldset v-if="segmentEdit && segmentEdit.taskId===item.task_id && segmentEdit.index===item.segment_index" :disabled="working||draftExpired">
@@ -364,14 +418,110 @@ watch([()=>props.caseId,()=>account.user?.id],()=>{selectedIds.value=[];extraTas
       </div></article>
       <article v-for="item in comparison?.removed" :key="'removed/'+segmentKey(item)"><div>
         <b>{{item.title}} · 第 {{item.segment_index}} 段</b>
-        <small>本版已移除 · 原时段 {{segmentRange(item)}}</small><small>{{sourceLabel(item)}}</small>
-      </div></article><div v-if="preview.unscheduled.length" class="schedule-unscheduled"><b>未排入本版（{{preview.unscheduled.length}} 项）</b><p v-for="item in preview.unscheduled" :key="item.task_id">{{item.title}}：{{reasonLabels[item.reason]||item.detail}} · {{sourceLabel(item)}}</p></div></section>
+        <small>本版已移除 · 原时段 {{segmentRange(item)}}</small><ScheduleEvidence :ids="item.evidence_ids" :case-id="evidenceCase(item)"/>
+      </div></article><div v-if="preview.unscheduled.length" class="schedule-unscheduled"><b>未排入本版（{{preview.unscheduled.length}} 项）</b><div v-for="item in preview.unscheduled" :key="item.task_id">{{item.title}}：{{reasonLabels[item.reason]||item.detail}}<ScheduleEvidence :ids="item.evidence_ids" :case-id="evidenceCase(item)"/></div></div></section>
     </template>
-    <AppBottomSheet :open="formOpen" :title="formTitle" @close="formOpen=false"><form class="form-card schedule-form" @submit.prevent="save"><label>标题<input v-model="form.title" required maxlength="200"></label><label>类型<select v-model="form.kind"><option value="busy">忙碌时间</option><option value="course">课程</option><option value="task">事项步骤</option></select></label><label v-if="form.kind==='task'">关联步骤<select v-model="form.task_id" required><option value="">请选择步骤</option><option v-for="task in tasks" :key="task.id" :value="task.id">{{task.title}}</option></select></label><label v-if="!editingId&&form.kind!=='task'">连续每周次数<input v-model.number="form.repeat_count" type="number" min="1" max="13"></label><label>开始时间<input v-model="form.starts_at" type="datetime-local" required></label><label v-if="androidReminders && form.repeat_count===1"><input type="checkbox" v-model="remind" :disabled="!reminderReady">在开始时通过本机通知提醒</label><label>结束时间<input v-model="form.ends_at" type="datetime-local" required></label><div class="button-row"><button v-if="editingId" class="button button--danger" type="button" :disabled="working" @click="remove()">删除</button><button class="button button--primary" :disabled="working">{{working?'保存中…':'保存'}}</button></div></form></AppBottomSheet>
+    <AppBottomSheet :open="formOpen" :title="formTitle" @close="formOpen=false">
+      <form class="form-card schedule-form" @submit.prevent="save">
+        <label>标题<input v-model="form.title" required maxlength="200"></label>
+        <label>类型<select v-model="form.kind"><option value="busy">忙碌时间</option><option value="course">课程</option><option value="task">事项步骤</option></select></label>
+        <label v-if="form.kind==='task'">关联步骤<select v-model="form.task_id" required><option value="">请选择步骤</option><option v-for="task in tasks" :key="task.id" :value="task.id">{{task.title}}</option></select></label>
+        <label v-if="!editingId&&form.kind!=='task'">连续每周次数<input v-model.number="form.repeat_count" type="number" min="1" max="13"></label>
+        <div class="schedule-times">
+          <label>开始时间<input v-model="form.starts_at" type="datetime-local" required></label>
+          <label>结束时间<input v-model="form.ends_at" type="datetime-local" required></label>
+        </div>
+        <label v-if="androidReminders && form.repeat_count===1"><input type="checkbox" v-model="remind" :disabled="!reminderReady">在开始时通过本机通知提醒</label>
+        <div class="button-row"><button v-if="editingId" class="button button--danger" type="button" :disabled="working" @click="remove()">删除</button><button class="button button--primary" :disabled="working">{{working?'保存中…':'保存'}}</button></div>
+      </form>
+    </AppBottomSheet>
   </section>
 </template>
 
 <style scoped>
+.schedule-event { display: block; cursor: default; }
+.event-detail { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 10px; align-items: center; width: 100%; min-height: 44px; text-align: left; }
+.event-detail span { grid-row: span 2; font-size: .8rem; }
+.event-detail b { overflow-wrap: anywhere; }
+.event-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.event-actions button { min-height: 44px; }
+.schedule-day-panel, .schedule-setup, .schedule-times {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-3);
+}
+.schedule-day-panel {
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+}
+.schedule-day-panel .schedule-toolbar,
+.schedule-day-panel .schedule-week,
+.schedule-day-panel .schedule-legend { margin: 0; }
+.schedule-day-panel .schedule-week { padding: 0; box-shadow: none; }
+.schedule-load-error {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+  margin: 0;
+}
+.schedule-load-error p { margin: 0; }
+.schedule-empty-day { padding-top: var(--space-3); border-top: 1px solid var(--color-border); }
+.schedule-empty-day h3, .schedule-empty-day p { margin: 0 0 var(--space-1); }
+.schedule-add { justify-self: start; }
+.schedule-setup { margin-top: var(--space-5); }
+.schedule-setup h2 { font-size: var(--text-section); }
+.schedule-setup fieldset { min-width: 0; }
+.schedule-setup small { overflow-wrap: anywhere; }
+.schedule-task-option { display: grid; gap: var(--space-1); }
+.schedule-consent {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--color-primary-soft);
+}
+.schedule-consent .consent-row { margin: 0; }
+.consent-detail summary {
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+  color: var(--color-primary-strong);
+  font-size: var(--text-caption);
+  font-weight: 650;
+  cursor: pointer;
+}
+.consent-detail p {
+  margin: var(--space-1) 0 0;
+  color: var(--color-text-secondary);
+  font-size: var(--text-caption);
+  line-height: 1.55;
+}
+.schedule-setup .schedule-actions { margin: 0; }
+.schedule-fold {
+  min-width: 0;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+.schedule-fold > summary {
+  min-height: 44px;
+  padding: 12px 14px;
+  color: var(--color-primary-strong);
+  font-weight: 650;
+  cursor: pointer;
+}
+.schedule-fold > .form-card, .schedule-fold > .surface-card {
+  margin: 0;
+  padding: 2px 14px 14px;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.schedule-fold :deep(.surface-card > h2) { display: none; }
+.schedule-times input { max-width: 100%; }
+
 .schedule-preview > header { flex-wrap: wrap; }
 .schedule-preview > article small { font-size: .75rem; overflow-wrap: anywhere; }
 .schedule-preview > article > div { max-width: 100%; }
