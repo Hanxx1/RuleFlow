@@ -2,7 +2,7 @@ import {demoPlan} from '../../demo/plan';
 import {accountApi} from '../account/request';
 import {updateTaskReminders} from '../../core/native/reminders';
 import {defineStore} from 'pinia';
-import {hasSession} from '../../core/http';
+import {getSessionGeneration,hasSession} from '../../core/http';
 import {loadDemo,loadPublicDemos} from '../../demo/data';
 import {loadWorkspace} from '../../services/clientWorkspace';
 import {matchLocal} from '../../services/localMatching';
@@ -10,13 +10,36 @@ import {useAccountStore} from '../../stores/account';
 
 
 const profile={student_type:'undergraduate',enrollment_year:2024,college:'示例学院',major:'示例专业'};
-export const useCasesStore=defineStore('cases',{state:()=>({items:[] as any[],selected:null as any,plan:null as any,resources:null as any,demo:null as any,publicDemos:null as any[]|null,selectionRequest:0,resourcesRequest:0,loading:false,error:''}),actions:{
-  async applyLocalRelevance(items:any[]){const workspace=await loadWorkspace(useAccountStore().user?.id||'offline');for(let i=0;i<items.length;i+=4)await Promise.all(items.slice(i,i+4).map(async item=>{try{let r:any;if(item.id.startsWith('demo-public-')){const b=await this.publicBundle(item.id);r={rules:b.rules,evidence:b.blocks}}else if(item.id==='demo-assessment'){const b=await this.ensureDemo();r={rules:b.rules.map((x:any,index:number)=>({...x,kind:index?'action_trigger':'scope',evidence_ids:x.ast.args?.flatMap((a:any)=>a.evidence||[])||x.ast.evidence||[]})),evidence:b.blocks}}else r=await accountApi('/api/v1/cases/'+item.id+'/resources');item.relevance=matchLocal(r,workspace,item.id).relevance}catch{item.relevance='UNKNOWN'}}));return items},
+export const useCasesStore=defineStore('cases',{state:()=>({items:[] as any[],selected:null as any,plan:null as any,resources:null as any,demo:null as any,publicDemos:null as any[]|null,selectionRequest:0,resourcesRequest:0,listRequest:null as symbol|null,loading:false,error:''}),actions:{
+  async applyLocalRelevance(items:any[],current:()=>boolean=()=>true){if(!current())return items;const workspace=await loadWorkspace(useAccountStore().user?.id||'offline');for(let i=0;i<items.length&&current();i+=4)await Promise.all(items.slice(i,i+4).map(async item=>{if(!current())return;try{let r:any;if(item.id.startsWith('demo-public-')){const b=await this.publicBundle(item.id);r={rules:b.rules,evidence:b.blocks}}else if(item.id==='demo-assessment'){const b=await this.ensureDemo();r={rules:b.rules.map((x:any,index:number)=>({...x,kind:index?'action_trigger':'scope',evidence_ids:x.ast.args?.flatMap((a:any)=>a.evidence||[])||x.ast.evidence||[]})),evidence:b.blocks}}else r=await accountApi('/api/v1/cases/'+item.id+'/resources');item.relevance=matchLocal(r,workspace,item.id).relevance}catch{item.relevance='UNKNOWN'}}));return items},
   async applySelectionRelevance(id:string){const owner=useAccountStore().user?.id||'offline',selected=this.selected,resources=this.resources,workspace=await loadWorkspace(owner);if(owner!==(useAccountStore().user?.id||'offline')||this.selected!==selected||selected?.id!==id||!resources||this.resources!==resources)return;const result=matchLocal(resources,workspace,id);selected.relevance=result.relevance;resources.local_evaluation=result;resources.client_profile_revision=workspace.revision},
   async ensurePublicDemos(){if(!this.publicDemos)this.publicDemos=await loadPublicDemos();return this.publicDemos},
   async publicBundle(id:string){const bundles=await this.ensurePublicDemos();const bundle=bundles.find((b:any)=>b.id===id);if(!bundle)throw Error('离线实例不存在');return bundle},
   async ensureDemo(){if(!this.demo)this.demo=await loadDemo(profile);return this.demo},
-  async load(filters:Record<string,string|number|undefined>={}){this.loading=true;this.error='';try{if(hasSession()){const params=new URLSearchParams();Object.entries(filters).forEach(([key,value])=>{if(value!==undefined&&value!=='')params.set(key,String(value))});if(!params.has('limit'))params.set('limit','100');this.items=await accountApi('/api/v1/cases?'+params.toString())}else{const d=await this.ensureDemo();let items=[{...d.notice,id:'demo-assessment',category:'academic',relevance:d.relevance,status:'demo',updated_at:'离线示例',task_count:d.tasks.nodes.length,done_task_count:0,progress:0},...(await this.ensurePublicDemos()).map((b:any)=>({...b.notice,updated_at:'公开通知演示',task_count:b.tasks.nodes.length,done_task_count:0,progress:0}))];if(filters.q)items=items.filter(item=>item.title.includes(String(filters.q)));this.items=items}this.items.forEach(item=>item.relevance='UNKNOWN');await this.applyLocalRelevance(this.items)}catch(e:any){this.error=e.message}finally{this.loading=false}},
+  async load(filters:Record<string,string|number|undefined>={},isActive:()=>boolean=()=>true){
+    const ticket=Symbol(),owner=useAccountStore().user?.id||'offline',generation=getSessionGeneration();
+    this.listRequest=ticket;
+    const current=()=>this.listRequest===ticket&&isActive()&&generation===getSessionGeneration()&&owner===(useAccountStore().user?.id||'offline');
+    if(!current())return;
+    this.loading=true;this.error='';
+    try{
+      let items:any[];
+      if(hasSession()){
+        const params=new URLSearchParams();Object.entries(filters).forEach(([key,value])=>{if(value!==undefined&&value!=='')params.set(key,String(value))});
+        if(!params.has('limit'))params.set('limit','100');
+        items=await accountApi('/api/v1/cases?'+params.toString());
+      }else{
+        const d=await this.ensureDemo();if(!current())return;
+        items=[{...d.notice,id:'demo-assessment',category:'academic',relevance:d.relevance,status:'demo',updated_at:'离线示例',task_count:d.tasks.nodes.length,done_task_count:0,progress:0},...(await this.ensurePublicDemos()).map((b:any)=>({...b.notice,updated_at:'公开通知演示',task_count:b.tasks.nodes.length,done_task_count:0,progress:0}))];
+        if(filters.q)items=items.filter(item=>item.title.includes(String(filters.q)));
+      }
+      if(!current())return;
+      items.forEach(item=>item.relevance='UNKNOWN');
+      await this.applyLocalRelevance(items,current);
+      if(current())this.items=items;
+    }catch(e:any){if(current())this.error=e.message}
+    finally{if(this.listRequest===ticket)this.loading=false}
+  },
   async loadOne(id:string){
     const request=++this.selectionRequest,owner=useAccountStore().user?.id||'offline';
     ++this.resourcesRequest;this.loading=true;this.error='';this.selected=null;this.resources=null;
