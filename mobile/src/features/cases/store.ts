@@ -40,7 +40,26 @@ export const useCasesStore=defineStore('cases',{state:()=>({items:[] as any[],se
     if(request!==this.resourcesRequest||selection!==this.selectionRequest||this.selected!==selected||owner!==(useAccountStore().user?.id||'offline'))return;
     this.resources=resources;await this.applySelectionRelevance(id);return resources;
   },
-  async loadPlan(id:string){if(id.startsWith('demo-public-')){const b=await this.publicBundle(id);const saved=JSON.parse(localStorage.getItem('zhishi-public-demo-tasks')||'{}');this.plan=demoPlan(b.tasks.nodes.map((t:any)=>({...t,status:saved[t.id]||t.status})),b.tasks.edges);return this.plan}if(id==='demo-assessment'){const d=await this.ensureDemo();const saved=JSON.parse(localStorage.getItem('zhishi-demo-tasks')||'[]');const states=Object.fromEntries(saved.map((task:any)=>[task.id,task.status]));this.plan=demoPlan(d.tasks.nodes.map((task:any)=>({...task,status:states[task.id]||task.status})),d.tasks.edges);return this.plan}this.plan=await accountApi(`/api/v1/cases/${id}/plan`);return this.plan},
+  async loadPlan(id:string){
+    const selection = this.selectionRequest;
+    const owner = useAccountStore().user?.id;
+    let plan;
+    if (id.startsWith('demo-public-')) {
+      const bundle = await this.publicBundle(id);
+      const saved = JSON.parse(localStorage.getItem('zhishi-public-demo-tasks') || '{}');
+      plan = demoPlan(bundle.tasks.nodes.map((task:any) => ({...task, status:saved[task.id] || task.status})), bundle.tasks.edges);
+    } else if (id === 'demo-assessment') {
+      const demo = await this.ensureDemo();
+      const saved = JSON.parse(localStorage.getItem('zhishi-demo-tasks') || '[]');
+      const states = Object.fromEntries(saved.map((task:any) => [task.id, task.status]));
+      plan = demoPlan(demo.tasks.nodes.map((task:any) => ({...task, status:states[task.id] || task.status})), demo.tasks.edges);
+    } else {
+      plan = await accountApi(`/api/v1/cases/${id}/plan`);
+    }
+    if (this.selectionRequest !== selection || useAccountStore().user?.id !== owner) return;
+    this.plan = plan;
+    return this.plan;
+  },
   async create(title:string,category='other'){if(!hasSession())throw Error('手动创建需先登录；本机模式提供只读离线示例');const x=await accountApi('/api/v1/cases',{method:'POST',body:JSON.stringify({title,category})});this.items.unshift(x);return x},
   async updateCase(id:string,changes:any){
     if(!hasSession())throw Error('离线示例不能编辑事项字段');

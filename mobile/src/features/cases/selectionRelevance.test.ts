@@ -43,3 +43,18 @@ describe('RF-023 selected case and evidence read isolation',()=>{
   expect(store.selected).toBeNull();expect(store.resources).toBeNull();
  });
 });
+
+it('keeps the new plan when a previous case finishes reading late', async () => {
+  const store = useCasesStore();
+  const previous = deferred();
+  mocks.api.mockReturnValueOnce(previous.promise);
+  const oldRead = store.loadPlan('first');
+  mocks.api.mockResolvedValueOnce({id: 'second'});
+  await store.loadOne('second');
+  const current = {ordered_tasks: [{id: 'second-task'}]};
+  mocks.api.mockResolvedValueOnce(current);
+  await store.loadPlan('second');
+  previous.resolve({ordered_tasks: [{id: 'first-task'}]});
+  await oldRead;
+  expect(store.plan).toEqual(current);
+});
