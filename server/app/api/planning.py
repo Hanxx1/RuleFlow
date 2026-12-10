@@ -231,7 +231,7 @@ def compute_schedule(body,user):
   tasks=[dict(owned('tasks',task_id,user['id'])) for task_id in body.task_ids]
   if body.case_id and any(task['case_id']!=body.case_id for task in tasks):raise HTTPException(422,'任务不属于指定事项')
  else:
-  sql="SELECT * FROM tasks WHERE owner_id=? AND status IN ('todo','in_progress')";params:list[object]=[user['id']]
+  sql="SELECT * FROM tasks WHERE owner_id=? AND case_id IS NOT NULL AND status IN ('todo','in_progress')";params:list[object]=[user['id']]
   if body.case_id:sql+=' AND case_id=?';params.append(body.case_id)
   with conn() as c:tasks=[dict(row) for row in c.execute(sql,params).fetchall()]
  tasks=[task for task in tasks if task['status'] in {'todo','in_progress'}]

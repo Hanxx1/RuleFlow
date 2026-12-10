@@ -12,21 +12,34 @@ import {createPinia} from '/node_modules/.vite/deps/pinia.js';
 import {createRouter,createMemoryHistory,RouterView,RouterLink} from '/node_modules/.vite/deps/vue-router.js';
 import Panel from '/src/components/LocalMatchPanel.vue';
 import Profile from '/src/views/ClientProfileView.vue';
+import Relevance from '/src/views/RelevanceView.vue';
+import App from '/src/App.vue';
+import {useCasesStore} from '/src/features/cases/store.ts';
 import {emptyWorkspace,loadWorkspace,saveWorkspace,formAssertions,indexedWorkspace} from '/src/services/clientWorkspace.ts';
 import {useAccountStore} from '/src/stores/account.ts';
 const data=reactive({caseId:'case-one',compact:true,resources:{rules:[{id:'rank',label:'排名要求',ast:{op:'lte',field:'profile.rank_percent',value:20},evidence_ids:['block:notice']}],evidence:[{id:'block:notice',text:'专业排名前20%'}]}});
 const pinia=createPinia();
-const router=createRouter({history:createMemoryHistory(),routes:[{path:'/',component:{render:()=>h(Panel,data)}},{path:'/profile',component:Profile}]});
+const evaluated=[];
+const router=createRouter({history:createMemoryHistory(),routes:[{path:'/',component:{render:()=>h(Panel,{...data,onEvaluated:value=>evaluated.push(value)})}},{path:'/profile',component:Profile},{path:'/relevance/:id',component:Relevance}]});
 const originalRead=indexedWorkspace.read.bind(indexedWorkspace);let release;
-window.rf023={data,async setFacts(facts,scope='',validUntil=null){const owner=useAccountStore(pinia).user?.id||'offline';const current=await loadWorkspace(owner);await saveWorkspace({...current,assertions:formAssertions(facts,scope,validUntil)});},
+const cases=useCasesStore(pinia);let releaseCase,delayedCase='';
+cases.publicBundle=async id=>{
+ const bundle={id,notice:{id,title:id==='demo-public-one'?'第一事项':'第二事项'},rules:[{id:'rank',label:'排名要求',ast:{op:'lte',field:'profile.rank_percent',value:id==='demo-public-one'?20:5},evidence_ids:['block:notice']}],blocks:[{id:'block:notice',text:'排名要求'}],tasks:{nodes:[]},materials:[],facts:[]};
+ if(id===delayedCase){delayedCase='';await new Promise(resolve=>{releaseCase=resolve})}return bundle;
+};
+window.rf023={data,evaluated,async setFacts(facts,scope='',validUntil=null){const owner=useAccountStore(pinia).user?.id||'offline';const current=await loadWorkspace(owner);await saveWorkspace({...current,assertions:formAssertions(facts,scope,validUntil)});},
+ async silentFacts(facts){const owner=useAccountStore(pinia).user?.id||'offline';const current=await originalRead(owner);await indexedWorkspace.write(owner,{...current,revision:current.revision+1,assertions:formAssertions(facts)});},
  async clear(){await indexedWorkspace.remove('offline');window.dispatchEvent(new Event('zhishi-client-changed'));},
  account(id){useAccountStore(pinia).user=id?{id,email:'synthetic@example.invalid'}:null;},
  fail(){indexedWorkspace.read=async()=>{throw Error('PRIVATE STORAGE ERROR')};window.dispatchEvent(new Event('zhishi-client-changed'));},
  recover(){indexedWorkspace.read=originalRead;},
- delay(){indexedWorkspace.read=owner=>new Promise(resolve=>{release=async()=>resolve(await originalRead(owner))});window.dispatchEvent(new Event('zhishi-client-changed'));},
- release(){indexedWorkspace.read=originalRead;return release?.();}};
+ delay(){indexedWorkspace.read=owner=>{const snapshot=originalRead(owner);return new Promise(resolve=>{release=async()=>resolve(await snapshot)})};window.dispatchEvent(new Event('zhishi-client-changed'));},
+ release(){indexedWorkspace.read=originalRead;return release?.();},
+ routeCase(id,delay=false){if(delay)delayedCase=id;return router.push('/relevance/'+id)},
+ switchCaseOwner(id){delayedCase=String(router.currentRoute.value.params.id);useAccountStore(pinia).user={id,email:'synthetic@example.invalid'};},
+ releaseCase(){releaseCase?.();}};
 await router.push('/');await router.isReady();
-createApp({render:()=>h('main',[h(RouterLink,{to:'/'},()=> '返回资格核对'),h(RouterView)])}).use(pinia).use(router).mount('#app');
+createApp({render:()=>h('main',[h(RouterLink,{to:'/'},()=> '返回资格核对'),h(App)])}).use(pinia).use(router).mount('#app');
 </script></html>`;
 (async()=>{
  await mkdir(output,{recursive:true});const browser=await chromium.launch({channel:'msedge',headless:true});
@@ -93,9 +106,67 @@ createApp({render:()=>h('main',[h(RouterLink,{to:'/'},()=> '返回资格核对')
   await page.evaluate(()=>{window.rf023.data.resources.evidence=[];});
   await panel.getByText('通知依据缺失，请先核对来源；补充个人资料不能替代通知依据。',{exact:true}).waitFor();
   assert.equal(await panel.getByText('待核对资料：身份、排名百分比',{exact:true}).count(),0);
+  // Resume events must re-read IndexedDB even without an in-page change event.
+  await page.evaluate(()=>{
+   window.rf023.data.resources.evidence=[{id:'block:notice',text:'专业排名前20%'}];
+   window.rf023.data.resources.rules[0].ast={op:'lte',field:'profile.rank_percent',value:20};
+   return window.rf023.setFacts({rank_percent:10});
+  });
+  await panel.locator('.status-badge').filter({hasText:'相关'}).waitFor();
+  for(const event of ['focus','pageshow','visibilitychange']){
+   await page.evaluate(()=>window.rf023.silentFacts({rank_percent:30}));
+   assert.equal(await panel.locator('.status-badge').innerText(),'相关');
+   await page.evaluate(event=>{(event==='visibilitychange'?document:window).dispatchEvent(new Event(event));},event);
+   await panel.locator('.status-badge').filter({hasText:'不相关'}).waitFor();
+   await page.evaluate(()=>window.rf023.setFacts({rank_percent:10}));
+   await panel.locator('.status-badge').filter({hasText:'相关'}).waitFor();
+  }
+  await page.evaluate(()=>window.rf023.delay());
+  await panel.getByText('正在读取本机资料，读取完成后再核对条件。',{exact:true}).waitFor();
+  await page.evaluate(()=>window.rf023.silentFacts({rank_percent:30}));
+  await page.evaluate(()=>{window.rf023.evaluated.length=0;for(const event of ['focus','pageshow'])window.dispatchEvent(new Event(event));document.dispatchEvent(new Event('visibilitychange'));});
+  await page.evaluate(()=>window.rf023.release());
+  await panel.locator('.status-badge').filter({hasText:'不相关'}).waitFor();
+  assert.ok(!(await page.evaluate(()=>window.rf023.evaluated)).includes('TRUE'));
+  await page.evaluate(()=>window.rf023.setFacts({rank_percent:10}));
+  await page.clock.install({time:new Date('2026-12-01T15:59:59Z')});
+  await page.clock.pauseAt(new Date('2026-12-01T15:59:59Z'));
+  await page.evaluate(()=>window.rf023.setFacts({rank_percent:10},'','2026-12-01'));
+  await panel.locator('.status-badge').filter({hasText:'相关'}).waitFor();
+  await page.clock.fastForward(1000);
+  await panel.locator('.status-badge').filter({hasText:'待确认'}).waitFor();
+  await expand();await panel.getByText('排名百分比：已有资料已过期',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>window.rf023.evaluated.at(-1)),'UNKNOWN');
+  await page.evaluate(()=>window.rf023.setFacts({rank_percent:10},'','2026-12-03'));
+  await panel.locator('.status-badge').filter({hasText:'相关'}).waitFor();
+  await page.clock.fastForward(4*86400000);
+  await panel.locator('.status-badge').filter({hasText:'待确认'}).waitFor();
+  await expand();await panel.getByText('排名百分比：已有资料已过期',{exact:true}).waitFor();
   for(const width of [320,390,1280]){await page.setViewportSize({width,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true)}
   await page.setViewportSize({width:390,height:844});await page.screenshot({path:path.join(output,'rf023-mobile.png'),fullPage:true});
+  // App's real route transition needs animation frames after the clock checks.
+  await page.clock.resume();
+  await page.evaluate(async()=>{await window.rf023.setFacts({rank_percent:10});await window.rf023.routeCase('demo-public-one')});
+  try{await page.getByRole('heading',{name:'第一事项',exact:true}).waitFor()}
+  catch(error){console.error('RELEVANCE BODY:',await page.locator('body').innerText());throw error}
+  await panel.locator('.status-badge').filter({hasText:'相关'}).waitFor();
+  await page.evaluate(()=>window.rf023.routeCase('demo-public-two',true));
+  await page.getByRole('heading',{name:'正在读取判断依据',exact:true}).waitFor();
+  assert.equal(await panel.count(),0);
+  await page.evaluate(()=>window.rf023.releaseCase());
+  await page.getByRole('heading',{name:'第二事项',exact:true}).waitFor();
+  await panel.locator('.status-badge').filter({hasText:'不相关'}).waitFor();
+  // The actual App account watcher resets Pinia while Relevance is mounted.
+  // New-owner reads must start after that reset, with the old panel withdrawn.
+  await page.evaluate(()=>window.rf023.switchCaseOwner('fresh-owner'));
+  await page.getByRole('heading',{name:'正在读取判断依据',exact:true}).waitFor();
+  assert.equal(await panel.count(),0);
+  await page.evaluate(()=>window.rf023.releaseCase());
+  await page.getByRole('heading',{name:'第二事项',exact:true}).waitFor();
+  await panel.getByText('排名百分比：尚未记录',{exact:true}).waitFor();
+  await page.evaluate(()=>window.rf023.setFacts({rank_percent:1}));
+  await panel.locator('.status-badge').filter({hasText:'相关'}).waitFor();
   assert.deepEqual(errors,[]);assert.deepEqual(requests,[]);
-  console.log('PASS RF-023: real IndexedDB/profile save/return, loading, error/retry, scope/expiry, OR and nested conditions in compact/full panels, account isolation, missing evidence, 320/390/1280px; no API requests');
+  console.log('PASS RF-023: real App account reset with Relevance mounted, new-owner reload, IndexedDB/profile save/return, loading, error/retry, scope/expiry, OR and nested conditions, account isolation, missing evidence, coalesced pending focus/pageshow/visibility refresh, Shanghai midnight and late timer expiry, UNKNOWN event, relevance route ID switch, 320/390/1280px; no API requests');
  }finally{await browser.close()}
 })().catch(error=>{console.error(error);process.exitCode=1});

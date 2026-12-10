@@ -26,6 +26,10 @@
 ## 产品说明与已有能力边界
 
 - [FRONTEND_CAPABILITY_MAP.md](product/FRONTEND_CAPABILITY_MAP.md)
+- [公共前端体验设计决策](product/FRONTEND_EXPERIENCE_DECISIONS.md)
+- [前端协作规范 v1.0](product/FRONTEND_DESIGN_STANDARD.md) · [页面责任表](product/FRONTEND_PAGE_OWNERSHIP.md) · [实施流程](product/FRONTEND_OPTIMIZATION_WORKFLOW.md) · [GPT 初始化指令](product/GPT_INITIALIZATION.md)
+- 前端任务清单：[B](product/tasks/B_FRONTEND_TASKS.md) · [C](product/tasks/C_FRONTEND_TASKS.md) · [D](product/tasks/D_FRONTEND_TASKS.md)
+- [实际页面参考截图与采集来源](product/references/README.md)
 - [SMART_RECOGNITION_SUBFUNCTIONS.md](product/SMART_RECOGNITION_SUBFUNCTIONS.md)
 - [已知限制.md](product/已知限制.md)
 

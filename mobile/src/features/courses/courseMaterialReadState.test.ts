@@ -4,6 +4,7 @@ import {useCourseMaterialReadState, type CourseMaterialReader, type CourseMateri
 
 const row = (documentId='doc-one'): CourseMaterialReadItem => ({documentId, title:'合成课程讲义', status:'valid'});
 const flush = async () => {await Promise.resolve(); await Promise.resolve();};
+const invalidStatuses=['document_changed','original_missing','index_missing','index_version_unknown','pending_offline'] as const;
 function deferred<T>() {let resolve!: (value:T)=>void, reject!: (reason?:unknown)=>void;
   const promise=new Promise<T>((yes,no)=>{resolve=yes;reject=no;}); return {promise,resolve,reject};}
 function setup(reader?:CourseMaterialReader, enabled=true) {
@@ -80,6 +81,43 @@ describe('CM-002 read-only CM-004 consumption',()=>{
     expect(JSON.stringify(s.state.items.value)).not.toMatch(/缓存|撤权响应/);
     expect(s.state.hits.value).toEqual([]);expect(s.state.searched.value).toBe(false);
     expect(s.state.error.value).toContain('无法核验');expect(reader.list).toHaveBeenCalledTimes(1);s.stop();
+  });
+  it.each(invalidStatuses)('replaces cached validity on %s and keeps other documents searchable',async status=>{
+    const reader=client([{...row(),excerpt:'旧摘要',evidence:'旧依据'},row('still-readable')]),s=setup(reader);
+    await flush();s.state.query.value='评分';await s.state.search();expect(s.state.hits.value).toHaveLength(1);
+    reader.search.mockResolvedValueOnce([{...row(),status,excerpt:'失效响应摘要',evidence:'失效响应依据'}]);
+    await s.state.search();
+    expect(s.state.items.value[0]).toEqual({documentId:'doc-one',title:'合成课程讲义',status});
+    expect(s.state.items.value[1]).toEqual(row('still-readable'));
+    expect(JSON.stringify(s.state.items.value)).not.toMatch(/旧摘要|旧依据|失效响应/);
+    expect(s.state.hits.value).toEqual([]);expect(s.state.searched.value).toBe(false);
+    expect(s.state.error.value).toContain('无法核验');expect(reader.list).toHaveBeenCalledTimes(1);
+    reader.search.mockResolvedValueOnce([row('still-readable')]);await s.state.search();
+    expect(s.state.hits.value.map(item=>item.documentId)).toEqual(['still-readable']);
+    // A later search cannot silently promote the invalid document; refresh must reverify it.
+    reader.search.mockResolvedValueOnce([row()]);await s.state.search();
+    expect(s.state.items.value[0].status).toBe(status);expect(s.state.hits.value).toEqual([]);s.stop();
+  });
+  it.each(invalidStatuses)('does not retain content supplied with an invalid list row (%s)',async status=>{
+    const s=setup(client([{...row(),status,excerpt:'失效摘要',evidence:'失效依据'}]));await flush();
+    expect(s.state.items.value).toEqual([{documentId:'doc-one',title:'合成课程讲义',status}]);s.stop();
+  });
+  it('does not add invalidation rows outside the known course list',async()=>{
+    const s=setup(client());await flush();s.state.query.value='评分';
+    s.context.reader!.search=async()=>[{...row('other-course'),status:'original_missing'}];
+    await s.state.search();expect(s.state.items.value).toEqual([row()]);expect(s.state.hits.value).toEqual([]);s.stop();
+  });
+  it.each(['ownerId','courseId','revision'] as const)('ignores a late invalidation after %s changes',async key=>{
+    const reader=client(),s=setup(reader);await flush();const pending=deferred<CourseMaterialReadItem[]>();
+    reader.search.mockReturnValueOnce(pending.promise);s.state.query.value='评分';const old=s.state.search();
+    if(key==='revision')s.context.revision=2;else s.context[key]='another';await flush();
+    pending.resolve([{...row(),status:'document_changed'}]);await old;
+    expect(s.state.items.value).toEqual([row()]);expect(s.state.error.value).toBe('');s.stop();
+  });
+  it('does not apply any invalidation from a malformed search response',async()=>{
+    const reader=client(),s=setup(reader);await flush();s.state.query.value='评分';
+    reader.search.mockResolvedValueOnce([{...row(),status:'original_missing'},{...row('bad'),status:'invented'} as any]);
+    await s.state.search();expect(s.state.items.value).toEqual([row()]);expect(s.state.hits.value).toEqual([]);s.stop();
   });
   it('does not let earlier query results replace a later query or a cleared input',async()=>{
     const reader=client(),s=setup(reader);await flush();const pending=deferred<CourseMaterialReadItem[]>();

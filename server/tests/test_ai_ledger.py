@@ -244,3 +244,30 @@ def test_v23_boundary_has_no_ai_tables_and_v24_preserves_its_ledger(old_database
     runner.apply_schema_upgrades(c)
     assert list(c.execute('SELECT * FROM schema_migrations WHERE version<=23 ORDER BY version')) == original
     assert {row[0] for row in c.execute("SELECT name FROM sqlite_schema WHERE name IN ('ai_operations','ai_attempts')")} == {'ai_operations', 'ai_attempts'}
+
+
+@pytest.mark.parametrize('outcome,charged', [('failed', 4), ('not_sent', None)])
+def test_retry_budget_rejection_releases_only_unsent_lease_and_keeps_history(storage, outcome, charged):
+    first = claim(storage)
+    number = reserve(storage, first)
+    ledger.finish_attempt(storage[0], first, number, outcome=outcome, charged_units=charged)
+    with storage[0]() as c:
+        history = [tuple(row) for row in c.execute('SELECT * FROM ai_attempts')]
+    retry = claim(storage, retry_failed=True)
+    with pytest.raises(ledger.LedgerError, match='AI_BUDGET_EXCEEDED'):
+        reserve(storage, retry, ledger.Budget('test', 0, 0, 6))
+    with pytest.raises(ledger.LedgerError, match='AI_EXECUTION_STALE'):
+        ledger.release_unsent_claim(storage[0], first)
+    ledger.release_unsent_claim(storage[0], retry)
+    next_lease = claim(storage, retry_failed=True)
+    assert next_lease.token not in {first.token, retry.token}
+    with storage[0]() as c:
+        assert [tuple(row) for row in c.execute('SELECT * FROM ai_attempts')] == history
+    assert reserve(storage, next_lease) == 2
+    with pytest.raises(ledger.LedgerError, match='AI_ATTEMPT_EXISTS'):
+        ledger.release_unsent_claim(storage[0], next_lease)
+    ledger.finish_attempt(storage[0], next_lease, 2, outcome='unknown')
+    with pytest.raises(ledger.LedgerError, match='AI_EXECUTION_STALE'):
+        ledger.release_unsent_claim(storage[0], next_lease)
+    with pytest.raises(ledger.LedgerError, match='AI_OPERATION_UNCERTAIN'):
+        claim(storage, retry_failed=True)

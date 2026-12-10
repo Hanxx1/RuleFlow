@@ -126,10 +126,11 @@ def _owned(c, lease):
 
 
 def release_unsent_claim(open_connection, lease: Lease):
-    """Allow explicit retry after policy rejection, before any attempt exists."""
+    """Release an unsent lease; terminal history does not own execution rights."""
     with _write(open_connection) as c:
         _owned(c, lease)
-        if c.execute('SELECT 1 FROM ai_attempts WHERE owner_id=? AND operation_key=?',
+        if c.execute("SELECT 1 FROM ai_attempts WHERE owner_id=? AND operation_key=? "
+                     "AND state IN ('reserved','in_flight','unknown')",
                      (lease.owner_id, lease.operation_key)).fetchone():
             raise LedgerError('AI_ATTEMPT_EXISTS')
         c.execute("UPDATE ai_operations SET state='failed',updated_at=? WHERE owner_id=? "
