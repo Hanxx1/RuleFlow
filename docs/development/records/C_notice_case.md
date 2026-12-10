@@ -2108,3 +2108,14 @@ T17长文件名/T21上传门禁受阻；T19真实未知回执及协议恢复未�
 
 
 **C02 提交推送授权补记（2026-12-07）：** 用户明确要求“提交并推送”。提交前确认10份源码与已测试证据快照逐字节一致，diff空白检查通过，原RF-013未提交改动及C01工作区保留。本次仅提交推送`feat/C02-notice-import-ux`，同时准备仓库外PR DES；不创建/合并PR或发布。628项移动端、16项后端专项及构建证据沿用同源码版本，不重复宣称条件项已通过；最终commit/远端一致性见Git回执。
+
+
+### 2026-12-10 续：#100 首轮独立评审增量修复
+
+1. **任务信息** — C；用户明确要求完成C的在途PR评审修复并直接更新原PR；沿 `feat/C02-notice-import-ux` 提交推送，未合并或发布。当前本地定向验证通过，最终Head及CI以本轮Git/Actions回执为准。
+2. **技术实现** — ImportView.vue、ImportSourcesView.vue、batchStore.ts、新增 ImportReview.regression.test.ts、testSupport/mountedPage.ts 及本记录；后端、RF-055公共草稿与原生分享机制不修改。
+3. **设计与关键决策** — 同身份 /forms/import 合法交接保留原通知草稿和附件；真正离页及登录清理在用户确认时捕获 snapshot，排队中到达的新版草稿/分享不被旧操作清除。复用 RF-055 原 captureDraft/finish 与分享ID机制，未改 draftStore 或原生桥。按现有后端来源 POST 语义，仅在没有来源步骤已确认且 source POST 明确422时分类为 SourceWriteRejected；不把回读422、其他4xx或传输异常当作未写入。已确认正文不重复提交；剩余链接可修正并重新授权。mutationUnknown 传入实际预览子组件的 locked 门禁。
+4. **遇到的问题及解决** — 新增挂载测试宿主初期缺客户端模板及控件浏览器桩，补齐后5项业务回归通过；没有删除或跳过断言。
+5. **测试与验证** — npm test -- src/features/imports/ImportReview.regression.test.ts src/features/imports/ImportView.test.ts src/features/imports/ImportSourcesView.test.ts src/features/imports/draftStore.test.ts src/features/imports/batchStore.test.ts：5文件31 passed。新增5项实际挂载Vue/Pinia/Router和受控HTTP/桥响应，核查填表取得正文/文件、队列后到分享保全、正文已保存后URL422修正、POST成功后回读422仍锁定、未知删除后实际preview入口零POST。npm run build 类型/生产构建通过，574 modules；既有CJS/大chunk及旧setup测试生命周期警告保留。
+6. **运行证据** — 原PR #100及其评审评论、本次命令回执和新增回归源码；新提交、远端CI和修复回复由原PR追溯。原始Codex会话分享/导出待成员保留，无APK。
+7. **未完成与限制** — 未修改 RF-055 已验收的公共安全契约，不扩展 T17/T19–T24 或新生产入口。未重跑全量后端、真实原生分享或 Android；仍需原评审方增量复审。

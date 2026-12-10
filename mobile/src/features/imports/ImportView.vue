@@ -6,7 +6,7 @@ import AppHeader from '../../components/AppHeader.vue';
 import GuideLink from '../../components/GuideLink.vue';
 import ImportSourceList from './ImportSourceList.vue';
 import {useImportDraftStore} from './draftStore';
-import {useImportBatchStore} from './batchStore';
+import {SourceWriteRejected,useImportBatchStore} from './batchStore';
 import {useAccountStore} from '../../stores/account';
 import {redact} from '../../services/privacy';
 import {requirePrivacyReview} from '../../services/privacyGuard';
@@ -28,22 +28,24 @@ const entryPath=String(router.options.history.state.back||'');
 const returnTo=computed(()=>targetBatchId.value?`/imports/${targetBatchId.value}/sources`:String(route.query.from||'').startsWith('/')&&!String(route.query.from).startsWith('//')?String(route.query.from):entryPath.startsWith('/')&&!entryPath.startsWith('//')&&!entryPath.startsWith('/imports')?entryPath:'/home');
 const uncheckedCount=computed(()=>draft.files.length+(draft.url.trim()?1:0));
 const blockedReason=computed(()=>fileError.value|| (uncertain.value?'保存结果待核实，请先查询批次，不要重复保存。':invalidUrl.value?'请修正或清空无效网页链接。':!sources.value.length?'请先输入文字、有效网页链接或选择文件。':!consent.value?'请先核对隐私范围并授权。':''));
-async function confirmLeave(){
+async function confirmLeave(formHandoff=false){
   if(allowLeave.value)return true;
   if(busy.value)return false;
+  if(formHandoff&&!uncertain.value)return true;
   if(!dirty.value)return true;
   if(!window.confirm(uncertain.value?'保存结果尚未确认。离开会清除本地输入，已保存来源不会删除；请先查询原批次。仍要离开？':'离开并清除尚未保存的输入？已保存的来源不会删除。'))return false;
-  await draft.runWithDraft(async()=>{const snapshot=draft.captureDraft();await snapshot.finish()?.cleared});
+  const snapshot=draft.captureDraft();
+  await draft.runWithDraft(async()=>{await snapshot.finish()?.cleared});
   return true;
 }
-onBeforeRouteLeave(confirmLeave);
+onBeforeRouteLeave(to=>confirmLeave(to.path==='/forms/import'));
 onBeforeRouteUpdate((to,from)=>to.query.batch!==from.query.batch?confirmLeave():!busy.value);
 async function leave(){await router.push(returnTo.value)}
 async function login(){
   if(busy.value)return;
   if(dirty.value&&!window.confirm('登录会按现有身份隔离规则清除访客输入。文字请先自行保留，文件需重新选择。继续登录？'))return;
-  const here=captureView();busy.value=true;
-  try{await draft.runWithDraft(async()=>{const snapshot=draft.captureDraft();await snapshot.finish()?.cleared});if(here()){allowLeave.value=true;await router.push('/auth/login')}}
+  const here=captureView(),snapshot=draft.captureDraft();busy.value=true;
+  try{await draft.runWithDraft(async()=>{await snapshot.finish()?.cleared});if(here()){allowLeave.value=true;await router.push('/auth/login')}}
   finally{if(here())busy.value=false}
 }
 function removeSource(id:string){if(busy.value||uncertain.value)return;if((id==='text'||id==='url')&&!window.confirm('移除此项未保存的输入？'))return;draft.remove(id)}
@@ -128,7 +130,7 @@ async function persistSources(){
     });
   }catch(e:any){if(here()){
       // A source POST can succeed before its readback fails. Without a receipt, do not repeat it.
-      uncertain.value=sourceAttempted||(createAttempted&&(!e?.status||e.status>=500));consent.value=false;
+      uncertain.value=sourceAttempted?!(e instanceof SourceWriteRejected):(createAttempted&&(!e?.status||e.status>=500));consent.value=false;
       error.value=uncertain.value?'保存结果暂时无法确认；已确认保存的项已从本页移除，其余输入保留。请先查询批次，勿重复保存。':(e?.message||'来源保存失败，未保存输入已保留。');
     }}finally{if(here())busy.value=false}
 }

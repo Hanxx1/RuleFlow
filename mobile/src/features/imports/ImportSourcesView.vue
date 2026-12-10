@@ -85,7 +85,7 @@ function attachmentList(metadata:Record<string,unknown>):{url:string;title:strin
       <details class="surface-card c02-more"><summary>更多处理方式</summary>
       <RouterLink v-if="batch.source_count" class="button button--secondary" :to="`/imports/${batchId}/forms`">按已保存通知填表</RouterLink>
       <RouterLink class="button button--secondary" :to="`/imports/${batchId}/review`">核对已保存候选</RouterLink>
-        <CandidatePreviewPanel :key="batchId" :batch-id="batchId" :revision="batch.revision" :owner-id="account.user?.id||''" :sources="batch.sources" :locked="busy" @busy="previewBusy=$event"/>
+        <CandidatePreviewPanel :key="batchId" :batch-id="batchId" :revision="batch.revision" :owner-id="account.user?.id||''" :sources="batch.sources" :locked="busy||mutationUnknown" @busy="previewBusy=$event"/>
       </details>
     </template>
   </div>
