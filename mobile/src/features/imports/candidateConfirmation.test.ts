@@ -1,6 +1,8 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
 import {createSSRApp,h} from 'vue';
 import {renderToString} from '@vue/server-renderer';
+import {createRouter,createMemoryHistory} from 'vue-router';
+async function renderPanel(props:any){const router=createRouter({history:createMemoryHistory(),routes:[{path:'/:pathMatch(.*)*',component:{render:()=>null}}]});await router.push('/imports/batch/review');await router.isReady();return renderToString(createSSRApp({render:()=>h(CandidateReviewPanel,props)}).use(router))}
 import {clearSession,setSession} from '../../core/http';
 import {candidateConfirmations,confirmationJournal,parsePending,parseReceipt,type PendingConfirmation} from './candidateConfirmations';
 import {createCandidateConfirmationState} from './candidateConfirmationState';
@@ -166,8 +168,11 @@ describe('confirmation lifecycle',()=>{
  it('retains an operation-key conflict, but unlocks only explicit zero-write stale failures',async()=>{
   const {c,review,client}=await fixture();client.confirm.mockRejectedValue({status:409,code:'OPERATION_KEY_CONFLICT'});
   await c.confirm('candidate');expect(c.state.pending).toHaveLength(1);
-  client.confirm.mockRejectedValue({status:409,code:'SOURCE_STALE'});await c.recover('original-key',true);
-  expect(c.state.pending).toHaveLength(0);expect(review.state.blocked).toBe(true);expect(c.state.consent.candidate).toBe(false);
+  await c.recover('original-key',true);expect(client.confirm).toHaveBeenCalledTimes(1);
+  const next=await fixture();next.client.confirm.mockRejectedValue({status:409,code:'SOURCE_STALE'});await next.c.confirm('candidate');
+  expect(next.c.state.pending).toHaveLength(0);expect(next.review.state.blocked).toBe(true);
+  client.receipt.mockRejectedValue({status:409,code:'SOURCE_STALE'});await c.recover('original-key');
+  expect(c.state.pending).toHaveLength(1);expect(review.state.blocked).toBe(false);expect(c.state.consent.candidate).toBe(true);
  });
  it('uses the latest target revision for a saved link and never silently refreshes it on retry',async()=>{
   const {c,review,client}=await fixture();const row=review.state.data!.candidates[0];
@@ -229,7 +234,54 @@ describe('confirmation lifecycle',()=>{
  });
  it('renders consent, explicit confirmation and unknown-result recovery controls',async()=>{
   const {c,review,client}=await fixture();client.confirm.mockRejectedValue(Error('offline'));await c.confirm('candidate');
-  const html=await renderToString(createSSRApp({render:()=>h(CandidateReviewPanel,{controller:review,confirmation:c})}));
-  expect(html).toContain('查询原回执');expect(html).toContain('按原键重试确认');expect(html).toContain('同意正式执行此项');expect(html).not.toContain('正式事项确认入口尚未接通');
+  const html=await renderPanel({controller:review,confirmation:c});
+  expect(html).toContain('查询原回执');expect(html).toContain('按原键重试确认');expect(html).toContain('前往正式确认');expect(html).not.toContain('同意正式执行此项');expect(html).not.toContain('正式事项确认入口尚未接通');
+ });
+});
+
+describe('C03 operation-key conflict stop',()=>{
+ it('retains the original request but stops retries after an explicit key conflict',async()=>{
+  const {c,client,journal,key}=await fixture();client.confirm.mockRejectedValue({status:409,code:'OPERATION_KEY_CONFLICT'});
+  await c.confirm('candidate');expect(c.state.conflicts).toEqual(['original-key']);expect(journal.read('owner','batch')).toHaveLength(1);
+  await c.recover('original-key',true);expect(client.confirm).toHaveBeenCalledTimes(1);expect(key).toHaveBeenCalledTimes(1);
+  await c.recover('original-key');expect(client.receipt).toHaveBeenCalledTimes(1);
+ });
+});
+
+describe('C03 durable stop in the existing confirmation journal',()=>{
+ it('keeps key-conflict retries stopped after reload, while preserving the original wire request',async()=>{
+  const {c,review,client,journal,storage}=await fixture();client.confirm.mockRejectedValue({status:409,code:'OPERATION_KEY_CONFLICT'});await c.confirm('candidate');
+  const stored=journal.read('owner','batch')[0];expect(stored.retry_blocked).toBe(true);expect(stored.request).toEqual(pending().request);
+  c.dispose();const restored=createCandidateConfirmationState(review,client,confirmationJournal(storage));restored.reset('owner','batch');
+  await restored.recover('original-key',true);expect(client.confirm).toHaveBeenCalledTimes(1);expect(restored.state.conflicts).toEqual(['original-key']);
+  await restored.recover('original-key');expect(client.receipt).toHaveBeenCalledWith(stored);
+  expect(journal.read('owner','batch')).toEqual([]);
+ });
+});
+
+
+describe('late conflict acknowledgement survives disposed views',()=>{
+ it.each([false,true])('blocks a second POST when reentry precedes the conflict: %s',async reenterFirst=>{
+  const first=await fixture(),d=deferred<Response>();setSession('original','');
+  const fetch=vi.fn().mockReturnValueOnce(d.promise).mockResolvedValue(response({detail:{code:'CONFIRMATION_NOT_FOUND'}},404));vi.stubGlobal('fetch',fetch);
+  first.client.confirm.mockImplementation(candidateConfirmations.confirm);const posting=first.c.confirm('candidate');
+  first.c.dispose();first.review.dispose();
+  const next=reenterFirst?await fixture(first.storage):null;
+  d.resolve(response({detail:{code:'OPERATION_KEY_CONFLICT'}},409));await posting;
+  const restored=next||await fixture(first.storage);restored.client.confirm.mockImplementation(candidateConfirmations.confirm);restored.client.receipt.mockImplementation(candidateConfirmations.receipt);
+  expect(first.journal.read('owner','batch')[0].retry_blocked).toBe(true);
+  await restored.c.recover('original-key',true);await restored.c.recover('original-key');await restored.c.recover('original-key',true);
+  expect(fetch.mock.calls.filter(call=>call[1]?.method==='POST')).toHaveLength(1);
+  expect(fetch.mock.calls.some(call=>String(call[0]).endsWith('/notice-candidate-confirmations/original-key'))).toBe(true);
+  expect(restored.c.state.conflicts).toEqual(['original-key']);expect(restored.key).not.toHaveBeenCalled();
+ });
+ it.each(['cleared','replaced','session'])('does not overwrite %s journal state after disposal',async change=>{
+  const first=await fixture(),d=deferred<any>();first.client.confirm.mockReturnValue(d.promise);const posting=first.c.confirm('candidate');first.c.dispose();
+  if(change==='cleared')first.journal.write('owner','batch',[]);
+  if(change==='replaced')first.journal.write('owner','batch',[{...pending(),request:{...pending().request,expected_batch_revision:99}}]);
+  if(change==='session')setSession('new-account','');
+  first.journal.write('other','batch',[pending()]);const before=first.storage.getItem('campusweave:candidate-confirmation:owner:batch');
+  d.resolve(Promise.reject({status:409,code:'OPERATION_KEY_CONFLICT'}));await posting;
+  expect(first.storage.getItem('campusweave:candidate-confirmation:owner:batch')).toBe(before);expect(first.journal.read('other','batch')).toEqual([pending()]);
  });
 });
