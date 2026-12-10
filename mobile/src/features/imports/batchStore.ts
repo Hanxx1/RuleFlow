@@ -9,6 +9,10 @@ const currentBatchKey=(owner:string)=>'zhishi-active-import-batch:'+encodeURICom
 const batchPath=(id:string)=>base+'/'+encodeURIComponent(id);
 type DraftInputs={title:string;text:string;url:string;files:File[]};
 type BatchRequest=(path:string,init?:RequestInit)=>Promise<ImportBatch>;
+// Only a 422 from these source POSTs is a known pre-write validation refusal.
+// Readback errors (including 422) and failures after an acknowledged stage stay unknown.
+export class SourceWriteRejected extends Error {}
+
 
 export const useImportBatchStore=defineStore('import-batch',()=>{
   const account=useAccountStore();
@@ -101,13 +105,21 @@ export const useImportBatchStore=defineStore('import-batch',()=>{
         id=batch.id;
       }
       const path=batchPath(id);
-      if(draft.text.trim())await request(path+'/sources/text',{method:'POST',body:JSON.stringify({text:draft.text.trim(),title:draft.title.trim()||undefined,consent:true})});
-      if(draft.url.trim())await request(path+'/sources/url',{method:'POST',body:JSON.stringify({url:draft.url.trim(),title:draft.title.trim()||undefined,consent:true,include_attachments:true})});
+      let acknowledged=false;
+      const sourcePost:BatchRequest=async(path,init)=>{
+        try{const result=await request(path,init);acknowledged=true;return result}
+        catch(error:any){
+          if(!acknowledged&&error?.status===422)throw new SourceWriteRejected(error.message);
+          throw error;
+        }
+      };
+      if(draft.text.trim())await sourcePost(path+'/sources/text',{method:'POST',body:JSON.stringify({text:draft.text.trim(),title:draft.title.trim()||undefined,consent:true})});
+      if(draft.url.trim())await sourcePost(path+'/sources/url',{method:'POST',body:JSON.stringify({url:draft.url.trim(),title:draft.title.trim()||undefined,consent:true,include_attachments:true})});
       if(draft.files.length){
         const form=new FormData();
         draft.files.forEach(file=>form.append('files',file));
         form.append('consent','true');
-        await request(path+'/sources/files',{method:'POST',body:form});
+        await sourcePost(path+'/sources/files',{method:'POST',body:form});
       }
       return request(path);
     },targetId);
