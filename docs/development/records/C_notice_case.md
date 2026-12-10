@@ -1804,7 +1804,40 @@ $env:TMP=$env:TEMP
 7. **未完成与限制** — 本机Python3.12通过不等于远端Windows/Python3.11 CI已通过；尚未提交推送或重新触发CI。部署仍须允许受控解析子进程。真实Provider费用/usage、生产开放及正式候选生成账本接入不属于此修复，继续按原方案推进。
 
 
+## RF-009/010｜v24 AI 操作与预算账本内部切片（2026-12-04）
+
+### 1. 任务信息
+
+C；用户明确“AI账本继续按v24及原定方案推进”。从最新 main `fcbd7ca` 建立 `feat/RF-009-ai-ledger` / `RuleFlow-RF009-ai-ledger`，复制 #89 同一正式v23前置供本地组合；新增账本已实现及隔离自测，未提交推送、未上线或开放真实调用。
+
+### 2. 技术实现
+
+原 `23-ai-ledger.sql` 精确复用为 `db_migrations/024_ai_ledger.sql`，新 `schema_upgrades/v024_ai_ledger.py` 经原运行器注册v24，结构依赖users、requires=(2,)，连续应用顺序在v23之后。`services/ai_ledger.py` 提供 claim、reserve_attempt、finish_attempt、release_unsent_claim，owner/key规范化摘要、成功指针复放、服务器lease、锁内预算与尝试状态、真实用量和未知预留。只新增内部服务，无HTTP/Provider接线或新依赖。
+
+### 3. 设计与关键决策
+
+沿用原两表/部分唯一索引，不改已发布迁移或预算单位。输入摘要含能力/schema、隐私/提示版本、输入与模型参数；不存原文或凭据。预算回调必须是受信服务端配置并在写锁内读取，缺配置拒绝；账户/全局桶同时计算，已结算按实际、未决/unknown按预留。网络由宿主在预留提交后单次发送；明确未发送才释放、失败重试需显式授权并旋转token，超时未知不自动夺权。成功状态/安全结果指针同事务写入。Demo重置不删除费用账本，避免清空既有用量。
+
+### 4. 遇到的问题及解决
+
+新工作区首次未创建.runtime父目录导致10个fixture setup errors，未执行业务断言；补目录后10项通过，追加跨owner全局预算及已计费失败重试后11项通过。迁移失败注入验证DDL/台账完整回滚，未删除断言或跳过失败。
+
+### 5. 测试与验证
+
+Python3.12.14，真实文件SQLite/独立连接、合成账户，无网络。`pytest server/tests/test_ai_ledger.py server/tests/test_candidate_migration_startup.py server/tests/test_v022_task_evidence_scope.py server/tests/test_migration_runner.py server/tests/test_notice_candidate_storage.py -q -p no:cacheprovider --basetemp=.runtime/ledger-final --tb=short`：85 passed、5项既有弃用警告，9.18秒。11项账本测试覆盖抢占、账户/全局预算、未知计量、重放/冲突、旧token拒绝、计费失败显式重试、实际超预留、写回故障、锁边界、非空v20逐行/原件摘要及v24登记失败回滚重试。未执行全量后端或真实Provider。
+
+### 6. 运行证据
+
+实际Git/pytest回执和 `server/tests/test_ai_ledger.py`；忽略临时目录 `.runtime/ledger-final`。v24与原归档SQL逐字一致；v23前置沿用#89。当前commit/PR/CI为待补充；原始会话分享/导出待用户保留，无APK。
+
+### 7. 未完成与限制
+
+这是可评审的账本内部切片，不是RF-009/010整卡完成。A的预算单位/额度/计价、B复用宿主、真实Provider usage适配、候选发布结果指针接入及人工核清unknown流程仍待既定公共协调；进程崩溃后的running/in_flight尚无恢复入口，会保留预留并阻止重复执行；没有默认额度、自动重发或人工核销接口。不改#81预览开放范围。#89合入并同步前置后再安排本切片评审/合入；本轮未获提交推送授权。
+
+
 **本次提交推送授权补记（2026-12-04）：** 用户已明确“提交并推送”。提交前再次 fetch，最新 main 仍为 `fcbd7ca`；复核工作区、实际 diff 及无冲突状态。本轮按已汇报且验证的增量提交，保留既有实现和上游公共接口；记录中“未提交/未推送”为开发阶段快照，最终结果以本次 Git 回执为准。准备实际改动、真实测试、依赖顺序和限制的 DES；仅推送任务分支，不创建或合并 PR。原始 Codex 会话分享或导出仍待用户保留。
+
+**v24提交前置同步与追加验证（2026-12-04）：** 已实际合并 #89 最新操作键修复 `025ffd5`，保留其原确认实现、测试及记录。正式v24加入后，原v23升级用例的默认初始化预期现为1–24，仍精确核对v23名称、checksum、DDL和全部原业务断言；新增明确的v23边界用例证明仅应用1–23时没有AI表、追加v24后1–23台账逐项不变，不通过删表或跳过用例迁就测试。账本、确认、升级、v21/v22、运行器及候选存储七文件144 passed、5项既有警告，19.75秒，隔离产物`.runtime/ledger-submit-compat`；本轮账本12项。与先前85项有重复，不相加作为独立总数。当前服务/DDL与原85项版本一致，仅追加兼容断言及同步前置文档；未增加HTTP/真实Provider。合并后OpenAPI仍为#89的 `088a217a…`，v24本身不加接口。
 
 
 **推送后CI增量修复（2026-12-04）：** 第一轮提交 `d3e0df5` 已推送到原#81；最新CI run `47317342609` 的慢DNS及冷启动用例通过，但两项慢响应头/正文用例失败，2 failed/837 passed/6 skipped。日志明确显示 mock peer 未被调用（calls=[]）：旧测试仅替换AsyncClient，生产代码调用其构造前仍先求值并创建真实TLS transport，新增发送前截止检查按预期拒绝，测试未进入要测的响应阶段。将测试注入改为替换 AsyncHTTPTransport 工厂，继续使用真实 AsyncClient 和 MockTransport，让慢头/慢体测试不构造被丢弃的真实TLS上下文；保留80ms、0.6秒返回、一次请求和响应关闭全部断言，不删测试或放宽阈值。合成transport/generation/http/ai/analysis_retry五文件128 passed、5项既有警告，8.91秒（`.runtime/submit-ci-transport`）。本次仅测试及本人记录，生产代码、OpenAPI及其他已通过实现不再变化；沿用用户“提交并推送”的本轮授权追加提交到原分支，远端最终结果继续核对。
@@ -2023,6 +2056,19 @@ C；本次用户明确授权RF-015三个接口及RF-017页面后开始开发，�
 **同步接线最终检查：** 完整契约、真实HTTP启动/健康/注册登录/Case往返、342个本地文档目标、路径和diff检查通过。Web类型检查及生产构建通过，542 modules、4.36秒，仅既有Vite CJS/chunk提示。再次验证主线确认模块逐字未变，main除预览router两行接线外与 `b83782e`一致，预览新模块与TLS提交旧模块逐字一致，OCR生成源码无本轮修改。随后提交主线接线合并并正常推送原分支；CI以新head回执为准，不合并PR。
 
 
+#### 2026-12-05 续：v24 同步最新 main 并独立送审
+
+1. **任务信息** — C；用户明确要求 v24 账本同步最新 main 并创建独立 PR。原分支 `feat/RF-009-ai-ledger`，原 head `36b90c8`，同步 main `b160fa5`，其中 #81/#89/#90/#91/#93 及 #88 已合入；本轮授权提交推送及创建独立草稿 PR，不代合并。
+2. **技术实现** — 同步 main 既有实现，唯一人工冲突为本记录末尾追加；保留双方全部非空行及顺序。相对 main 仍仅账本内部服务、精确 v24 载荷/注册、测试及本记录 6 文件；未增加路由、Provider 接线或额度。
+3. **设计与关键决策** — 沿用正式 v23→v24 顺序及原账本方案，完整 OpenAPI 直接继承 main `34c270c7…`，不重写指纹。确认升级测试保留正式 v23 名称/摘要/旧行、回滚及 v23 无 AI 表边界断言。
+4. **遇到的问题及解决** — 沙箱 fetch 因 Windows 凭据上下文失败，正常权限 fetch 成功；开发记录追加冲突按双侧有序保全解决，无业务冲突。
+5. **测试与验证** — Python3.12.14，隔离合成账户及 SQLite；执行 `pytest server/tests/test_ai_ledger.py server/tests/test_notice_candidate_confirmation.py server/tests/test_confirmation_migration_rehearsal.py server/tests/test_candidate_migration_startup.py server/tests/test_v022_task_evidence_scope.py server/tests/test_migration_runner.py server/tests/test_notice_candidate_storage.py -q -p no:cacheprovider --basetemp=.runtime/ledger-main-1205 --tb=short`：156 passed、6 项既有弃用警告，23.66秒。完整 OpenAPI、342 个本地文档目标、路径及 diff 检查通过。未执行全量后端、真实 Provider、生产库或 Android 验收。
+6. **运行证据** — 本轮 Git/pytest/检查回执及 `.runtime/ledger-main-1205` 隔离产物；原提交 `36b90c8`，最终同步提交、PR 及 CI 以实际远端回执为准。原始 Codex 会话分享/导出待用户保留，无 APK。
+7. **未完成与限制** — 仅内部账本可评审切片。A 的预算单位/额度/计价、B 宿主复用、真实 usage 结算、生成发布结果指针、unknown/崩溃核清及正式生成 API/页面仍未完成。预览继续默认生产关闭且 persisted:false；不得据此宣布 RF-009/010 或冻结核心闭环通过。
+
+
+**2026-12-05 #94 首轮 CI 兼容修复：** 新 PR #94 的首轮两路 CI 后端失败；已读取实际日志，pull_request 路为 1 failed、952 passed、6 skipped，唯一失败是 main 新合入的 `test_candidate_confirmation_integration.py` 仍断言默认最新迁移为23。本轮将默认最新预期改为24，并增加确认 v23 名称仍为 confirmation_mapping 的断言，保留其原公共确认/回执/Review业务断言，未改生产逻辑或降低校验。该文件与账本、正式升级三文件23 passed、6项既有警告（`.runtime/ledger-ci-compat-1205`，5.72秒）；远端全量 CI 须以追加推送的新 head 为准。相对 main 增量现为7文件；不得将失败首轮记为通过。
+
 #### 2026-12-05 续：#82 按两项评审增量修复
 
 1. **任务信息** — C；用户要求 #82 按已有意见处理，不扩大范围。原分支 `feat/RF-019-notice-diff`、head `b716a1e`，先同步 main `b160fa5`，沿原 PR 送增量复审，不代合并。
@@ -2074,3 +2120,14 @@ C；本次用户明确授权RF-015三个接口及RF-017页面后开始开发，�
 7. **未完成与限制** — 仅修账户切换竞态及直接影响，不重新设计资格机制、不改共享接口和数据库。main 同步内容不重复记作本轮实现；增量复审与合并由用户安排，RF-023 整卡仍沿既有边界。
 
 **#82 文档冲突同步补记（2026-12-06）：**用户要求简单解决工作记录冲突，随后明确授权“提交并推送”。本轮在原分支同步 main `84025e5`，仅本记录两处追加冲突需人工处理；逐行有序保留 HEAD 与 main 的全部非空行，不额外修改业务代码，其他暂存文件来自 main 既有变更。双侧记录保全、408 个本地文档目标、路径及 diff 空白检查通过；**未执行测试。** 本轮沿原分支提交推送，最终提交与远端状态以 Git 回执及仓库外 DES 为准，不代合并 PR；RF-019 原有验收限制保持，原始 Codex 会话分享或导出待保留。
+
+
+### 2026-12-10 续：#94 首轮独立评审增量修复
+
+1. **任务信息** — C；用户明确要求完成C的在途PR评审修复并直接更新原PR；沿 `feat/RF-009-ai-ledger` 提交推送，未合并或发布。当前本地定向验证通过，最终Head及CI以本轮Git/Actions回执为准。
+2. **技术实现** — server/app/services/ai_ledger.py、server/tests/test_ai_ledger.py 及本记录；既有 v24 SQL/注册载荷逐字保留，无新迁移或公共接口。
+3. **设计与关键决策** — 写锁内先核对当前 execution_token，再仅阻止 reserved/in_flight/unknown 未决尝试释放；历史 settled/released 不再阻止新一轮尚未发送的 lease 释放。原历史结算、未知占用、重试令牌轮换与预算口径保留。按评审同步 origin/main 7502324；仅 C 记录追加冲突，逐行核对保留双方全部非空行和顺序，其他同步文件为 main 既有内容。
+4. **遇到的问题及解决** — fetch 在沙箱凭据上下文失败，经正常权限重试成功；记录追加冲突已保全解决。
+5. **测试与验证** — pytest server/tests/test_ai_ledger.py server/tests/test_candidate_confirmation_integration.py -q -p no:cacheprovider --basetemp=.runtime/pr94-review-1210 --tb=short：17 passed、6项既有弃用警告；新增两种历史结算/释放→显式重试→预算拒绝→释放→原键再取得执行权，以及旧 token 与 unknown 保护断言。OpenAPI 匹配既有 18458369…；文档417目标、路径和 diff 检查通过。
+6. **运行证据** — 原PR #94及其评审评论、本次命令回执和新增回归源码；新提交、远端CI和修复回复由原PR追溯。原始Codex会话分享/导出待成员保留，无APK。
+7. **未完成与限制** — 仅内部账本切片；真实 Provider、usage、人工核清、正式生成接线仍沿原限制，非 RF-009/010 整卡验收。
