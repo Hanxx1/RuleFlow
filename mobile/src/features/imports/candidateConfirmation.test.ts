@@ -258,3 +258,30 @@ describe('C03 durable stop in the existing confirmation journal',()=>{
   expect(journal.read('owner','batch')).toEqual([]);
  });
 });
+
+
+describe('late conflict acknowledgement survives disposed views',()=>{
+ it.each([false,true])('blocks a second POST when reentry precedes the conflict: %s',async reenterFirst=>{
+  const first=await fixture(),d=deferred<Response>();setSession('original','');
+  const fetch=vi.fn().mockReturnValueOnce(d.promise).mockResolvedValue(response({detail:{code:'CONFIRMATION_NOT_FOUND'}},404));vi.stubGlobal('fetch',fetch);
+  first.client.confirm.mockImplementation(candidateConfirmations.confirm);const posting=first.c.confirm('candidate');
+  first.c.dispose();first.review.dispose();
+  const next=reenterFirst?await fixture(first.storage):null;
+  d.resolve(response({detail:{code:'OPERATION_KEY_CONFLICT'}},409));await posting;
+  const restored=next||await fixture(first.storage);restored.client.confirm.mockImplementation(candidateConfirmations.confirm);restored.client.receipt.mockImplementation(candidateConfirmations.receipt);
+  expect(first.journal.read('owner','batch')[0].retry_blocked).toBe(true);
+  await restored.c.recover('original-key',true);await restored.c.recover('original-key');await restored.c.recover('original-key',true);
+  expect(fetch.mock.calls.filter(call=>call[1]?.method==='POST')).toHaveLength(1);
+  expect(fetch.mock.calls.some(call=>String(call[0]).endsWith('/notice-candidate-confirmations/original-key'))).toBe(true);
+  expect(restored.c.state.conflicts).toEqual(['original-key']);expect(restored.key).not.toHaveBeenCalled();
+ });
+ it.each(['cleared','replaced','session'])('does not overwrite %s journal state after disposal',async change=>{
+  const first=await fixture(),d=deferred<any>();first.client.confirm.mockReturnValue(d.promise);const posting=first.c.confirm('candidate');first.c.dispose();
+  if(change==='cleared')first.journal.write('owner','batch',[]);
+  if(change==='replaced')first.journal.write('owner','batch',[{...pending(),request:{...pending().request,expected_batch_revision:99}}]);
+  if(change==='session')setSession('new-account','');
+  first.journal.write('other','batch',[pending()]);const before=first.storage.getItem('campusweave:candidate-confirmation:owner:batch');
+  d.resolve(Promise.reject({status:409,code:'OPERATION_KEY_CONFLICT'}));await posting;
+  expect(first.storage.getItem('campusweave:candidate-confirmation:owner:batch')).toBe(before);expect(first.journal.read('other','batch')).toEqual([pending()]);
+ });
+});

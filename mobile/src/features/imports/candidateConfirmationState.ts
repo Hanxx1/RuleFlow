@@ -38,9 +38,20 @@ export function createCandidateConfirmationState(review:CandidateReviewControlle
   state.notice=receipt.action==='ignore'?'已正式忽略此候选。':'事项已确认；请打开事项继续核对日期与行动，随后才会生成任务。';
  }
  async function execute(p:PendingConfirmation,lookup:boolean){
-  const context=epoch,active=activeTicket();state.busy=p.request.operation_key;review.state.confirming=p.candidateId;state.error='';state.notice='';review.state.notice='';
+  const context=epoch,active=activeTicket(),origin={owner,batch,session:getSessionGeneration(),pending:parsePending(p)},storage=store();
+  state.busy=p.request.operation_key;review.state.confirming=p.candidateId;state.error='';state.notice='';review.state.notice='';
   try{const receipt=await (lookup?client.receipt(p):client.confirm(p));if(active())accept(p,receipt)}
-  catch(error:any){if(active()){
+  catch(error:any){
+   // A disposed view still owns the original request's conflict acknowledgement.
+   // Compare against the current partition; never recreate a cleared/replaced entry.
+   if(error?.status===409&&error?.code==='OPERATION_KEY_CONFLICT'&&origin.session===getSessionGeneration()){
+    try{
+     const values=storage.read(origin.owner,origin.batch);
+     const matches=(item:PendingConfirmation)=>item.setId===origin.pending.setId&&item.candidateId===origin.pending.candidateId&&JSON.stringify(item.request)===JSON.stringify(origin.pending.request);
+     if(values.some(matches))storage.write(origin.owner,origin.batch,values.map(item=>matches(item)?{...item,retry_blocked:true as const}:item));
+    }catch{if(active())state.storageError=true}
+   }
+   if(active()){
    // Only explicit zero-write business failures unlock a fresh review. Generic
    // HTTP errors, key conflicts, invalid responses and lookup 404 stay unknown.
    const zeroWrite:Record<string,number>={CANDIDATE_STALE:409,SOURCE_STALE:409,CASE_REVIEW_STALE:409,
@@ -54,7 +65,7 @@ export function createCandidateConfirmationState(review:CandidateReviewControlle
     state.error='服务端拒绝了本次确认，未写入正式事项。请重新读取候选并核对；服务未就绪时需等待接入。';
    }else if(error?.status===409&&error?.code==='OPERATION_KEY_CONFLICT'){
     if(!state.conflicts.includes(p.request.operation_key))state.conflicts.push(p.request.operation_key);
-    try{persist(state.pending.map(item=>item.request.operation_key===p.request.operation_key?{...item,retry_blocked:true as const}:item))}
+    try{state.pending=store().read(owner,batch);locks()}
     catch{state.storageError=true}
     state.error='原操作键与请求内容冲突，已停止重试。请保留原请求并交由维护人员核实；不会更换操作键。';
    }else state.error=lookup&&error?.status===404&&error?.code==='CONFIRMATION_NOT_FOUND'?
@@ -86,7 +97,10 @@ export function createCandidateConfirmationState(review:CandidateReviewControlle
   finally{if(context===epoch){state.busy='';review.state.confirming=''}}
  }
  async function recover(operationKey:string,retry=false){
-  if(!owner||state.busy||review.state.loading||review.state.saving||(retry&&state.conflicts.includes(operationKey)))return;
+  if(!owner||state.busy||review.state.loading||review.state.saving)return;
+  try{state.pending=store().read(owner,batch);state.conflicts=state.pending.filter(p=>p.retry_blocked).map(p=>p.request.operation_key);locks()}
+  catch{state.storageError=true;state.error='确认恢复信息无法读取，请保留原请求，暂不能重试。';return}
+  if(state.storageError||(retry&&state.conflicts.includes(operationKey)))return;
   const p=state.pending.find(item=>item.request.operation_key===operationKey);if(p)await execute(p,!retry);
  }
  return {state,reset,confirm,recover,canConfirm,dispose(){stop();epoch++;owner='';batch='';state.pending=[];state.receipts=[];state.consent={};review.state.confirming=''}};
