@@ -187,6 +187,48 @@ Windows，复用 `../RuleFlow/.runtime/c-venv/Scripts/python.exe -X utf8`，真�
 
 **提交授权补记：**用户随后明确要求“提交并推送”。本次仅提交上述内部只读核验模块、38项测试、内部接入说明和本人记录，共四个文件，推送 `feat/RF-050-index-verification`。生产代码未再修改，沿用本节95项定向回归及静态检查结果；最终提交号和远端状态以Git回执为准。提供PR DES，不创建、编辑或合并PR，前述未提交状态保留为开发阶段快照。
 
+
+### C05 v1.0 知识库与规则依据实施续记（2026-12-10）
+
+#### 1. 任务信息
+
+C；用户提供四份冻结文档并明确要求“开始C05”，授权本地实施，不含提交、推送、创建 PR、合并或发布。基线已通过 GitHub main 查询与实际 fetch 核对为 `750232401ac742174c46a4d01bfc73180de83548`（含 B04 #104）。独立工作区 `c05-knowledge/RuleFlow`，实际分支 `feat/RF-050-knowledge-evidence-ux`。本轮可用接口范围已实施、自测，仍待独立验收；课程统一检索未接通，RF-050 整卡未完成。只读核查在途 #99/#100/#107/#109/#94，未混入其实现，未修改其他工作树现有改动。
+
+#### 2. 技术实现
+
+修改 `mobile/src/views/KnowledgeLibraryView.vue`、`KnowledgeEvidenceView.vue` 和 C05 在 `publicBenchmark.test.ts` 的消费断言；新增私有目录 `mobile/src/features/knowledge/` 的 `KnowledgeSource.vue`、`knowledgeUi.ts`、`knowledgeUi.test.ts`。D01/D03/D04：搜索优先、紧凑资料列表、文字/文件切换、真实 Privacy Guard 与主动同意、服务端索引状态、删除索引确认和列表刷新。D02：原文优先，按需展示实际检索方式/日期/引用定位，完全不渲染分数和置信度。D05/D06：通知规则与已关联知识依据分区，检索与通知读取独立，失败不当空结果；旧查询/旧账户响应撤下。D07/D08：消费现有 AppBottomSheet 与 EvidenceBottomSheet，取消不写入，关联防重复；使用真实 evidence_id 回读 resources，区分首次/重复/关联失败/成功但回读失败，提供事项核对入口。请求有20秒等待上限，未知写入保留输入并暂停重复发送。
+
+#### 3. 设计与关键决策
+
+保留后端权限、幂等、Review 失效和评估实现，前端不新建协议、索引或课程数据。使用既有 `/knowledge/search` 保留 available/unavailable 及真实匹配方式；旧 `/ask` 会丢失服务不可用状态，不适合本页。现有 category 不能证明校园/课程身份，因此不伪造按来源分组；全部已接入来源可检索，独立校园筛选、课程筛选/具体课程明确显示未接通。B 的 CourseMaterialClient 是可注入接口，当前无正式跨课程客户端；无新 A/B 协调结果，不冒称已确认。通知与知识分区使用后端已关联 Evidence 的真实 locator 语义，不改变共享 DTO。公共组件实现保持原样，仅在实际打开时挂载浮层。
+
+#### 4. 遇到的问题及解决
+
+初次默认 Git TLS 后端报 SEC_E_NO_CREDENTIALS，单次使用 OpenSSL 后 fetch 成功，未修改全局 Git 配置。后端首次 pytest 因系统临时目录拒绝访问产生3项 setup error；指定工作目录内唯一 basetemp 后3项通过，未改测试断言。首次前端完整回归1项旧文案失败及4个关闭浮层 SSR document 错误；改为按需挂载浮层，更新本页既有断言并保留材料库/知识库区分，新增搜索顺序及课程未接通断言。截图检查发现上笔成功回执残留到新导入，清除新表单/输入变化的旧反馈并新增2项回归，重新采集当前截图。保留失败日志与最终日志，不删断言掩盖失败。
+
+#### 5. 测试与验证
+
+Windows、实际 `node --version` 为 v24.20.0、Python 3.12.14，复用本机依赖，无依赖文件变更；后端独立合成数据库/上传根，不访问生产资料或真实模型。
+
+- `npm.cmd --prefix mobile test -- --minWorkers=1 --maxWorkers=2`：最终 **67文件、644项通过，退出0**，含本轮28项 C05 定向测试。初始26项定向命令通过，随后2项随完整回归验证。直接 setup 的生命周期警告与既有同类测试警告保留，不当作真实 UI 证据。
+- `npm.cmd --prefix mobile run build`：最终类型检查及579模块生产构建通过，退出0；保留 Vite CJS/大 chunk 提示。
+- 仓库外 `C05-stage/run-backend-tests.py` 使用隔离 Python 执行 `test_knowledge_api.py test_knowledge_service.py -q -p no:cacheprovider --basetemp=<独立目录>`：**3 passed、6 warnings，退出0**。未执行后端全量。
+- 仓库外 `node C05-stage/live.cjs`：最终退出0，13条真实 API/UI 观察，28张新截图。涵盖访客、空库、文本/文件真实索引、空白文件真实索引失败、命中/无命中、原文定位、取消零关联、真实首次及重复关联、回读、已确认 Review→needs_confirmation、重新评估缺 rank_percent、核对入口、匿名401/其他owner404、删除取消/成功、原件删除409保护及 Evidence 保留、兼容 rules 路由。pageerror 0；320/390/430px 指定场景无页面横向溢出。文本文件结果不能代表 PDF/DOCX/OCR 全格式验收。
+- `node C05-stage/faults.cjs`：退出0，4条明确 HTTP 故障注入观察、5张截图；检索503撤下旧命中并恢复、删除403保留记录、知识503不隐藏通知分区、实际关联成功但注入回读503后仅GET恢复（1 POST/2 GET）。故障注入不代表自然生产超时或完整安全专项。
+- `scripts/check-docs.py` 实查417个本地Markdown目标、`scripts/check-paths.py` 源文件路径、`node scripts/check-demo.mjs` 的8份Demo副本及 `git diff --check` 均退出0，原始日志在交付包；无独立 lint 脚本。Android/软键盘/安全区未执行，无本轮APK产物。
+
+#### 6. 运行证据
+
+仓库外 `C05-v1.0-implementation-evidence/` 保存实际截图、capture-index、live-observations、fault-observations、原始日志、冻结依据、源码快照、diff及 SHA256 清单；交付 ZIP 同名。截图数据均为明确合成账户/资料，真实API与故障注入分别标识；已实际查看空库、320px文件导入、320px关联确认、真实关联证据、回读失败及删除受限等关键截图，未将全部截图等同逐张独立验收。未将账户凭据、数据库、原始上传目录或令牌纳入证据包/Git。代码基线 SHA 加未提交源码哈希定义本轮版本，不能编造新 commit。原始 Codex/GPT 会话分享或导出需用户保留。
+
+#### 7. 未完成与限制
+
+课程全来源/单课程/具体课程检索、校园来源独立过滤和分组仍待 B/CM-004 正式契约及 A 协调；未改 B 服务或调用样例客户端。既有索引版本真实性内部核验仍未接入公开知识接口，本次未补迁移或宣称课程引用有效性已验收。真实处理中瞬态没有服务端证据，不展示进度百分比。未知导入缺按请求查询回执协议，当前仅保留并暂停表单；未知写入保护仅当前页面会话，无跨重载持久 journal，不能自动核实成功/解除锁。公共 Evidence 多引用/定位/焦点、公共消费者整体回归仍需 A；本轮只消费原能力。后续重新确认 Review 的完整闭环、PDF/DOCX/OCR、Android 真机、键盘/安全区、真实模型及 GPT 独立验收未完成。未提交、推送、创建或合并PR、发布。现有 C01—C04 在途分支与本轮本地结果的集成由 A 评审安排。
+
+
+
+**C05 提交推送授权补记（2026-12-10）：** 用户在本地实施结果交付后明确要求“提交并推送”。本次仅提交上述两页、私有知识展示/请求辅助/测试、C05消费断言和本人记录，共7文件，沿 `feat/RF-050-knowledge-evidence-ux`。提交前实际 fetch 核实 main 仍为 `750232401ac742174c46a4d01bfc73180de83548`，目标远端分支尚不存在；沙箱网络首试失败，获准访问网络后正常核实。全部7文件逐一SHA256与已验证快照一致，之后仅补本条授权记录，无业务代码变更，不重复无变化的功能测试。实际644项前端、生产构建、3项后端及33张截图沿本节日志与证据索引；授权补记后再次执行文档/路径/Demo和暂存diff检查。以上“未提交/未推送”为实施阶段快照，最终commit/远端结果以本轮Git回执及仓库外DES为准。仅提交推送，不创建/合并PR、不发布，课程统一检索、Android及独立验收状态不因推送改变。
+
 ## RF-023｜资格提示与本机资料读取修复（2026-11-30）
 
 ### 1. 任务信息
