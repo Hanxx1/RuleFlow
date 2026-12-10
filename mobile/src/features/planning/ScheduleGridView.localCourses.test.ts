@@ -1,4 +1,5 @@
-import {createApp, effectScope, nextTick, reactive, ssrContextKey} from 'vue';
+import {createApp, createSSRApp, effectScope, nextTick, reactive, ssrContextKey} from 'vue';
+import {renderToString} from 'vue/server-renderer';
 import {afterEach, expect, it, vi} from 'vitest';
 import ScheduleGridView from './ScheduleGridView.vue';
 import {api} from '../../core/http';
@@ -119,4 +120,26 @@ it('keeps server events available when the device workspace cannot be read', asy
   await vi.waitFor(() => expect(page.localError.value).toContain('本机课表读取失败'));
   expect(page.items.value.map((item: GridItem) => item.id)).toEqual(['server-event']);
   expect(page.incomplete.value).toBe(true);
+});
+
+it('shows concise failure copy without technical details and only mentions local timetable when loaded', async () => {
+  const renderAfterLoad = async (saved: Workspace) => {
+    vi.mocked(loadWorkspace).mockResolvedValue(saved);
+    vi.mocked(api).mockRejectedValue(Error('CORS blocked http://127.0.0.1:8000/api/v1/schedule'));
+    const {props, page} = openGrid();
+    page.changeDay(wednesday);
+    await vi.waitFor(() => expect(page.loading.value).toBe(false));
+    await vi.waitFor(() => expect(page.localLoading.value).toBe(false));
+    return renderToString(createSSRApp({...ScheduleGridView, setup: () => page}, props));
+  };
+
+  const withLocal = await renderAfterLoad(workspace());
+  expect(withLocal).toContain('账户日程读取失败。仍可查看本机课表。');
+  expect(withLocal).toContain('>重试</button>');
+  expect(withLocal).not.toContain('CORS');
+  expect(withLocal).not.toContain('127.0.0.1');
+
+  const withoutLocal = await renderAfterLoad(emptyWorkspace('alice'));
+  expect(withoutLocal).toContain('账户日程读取失败。');
+  expect(withoutLocal).not.toContain('仍可查看本机课表');
 });
