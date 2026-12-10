@@ -2090,3 +2090,14 @@ C；本次用户明确授权RF-015三个接口及RF-017页面后开始开发，�
 **C01 成员验收与提交授权补记（2026-12-07）：**成员 C 明确反馈“C01验收完成”，随后授权“提交并推送”。本轮更新 C01 决策表、Web 验收清单及结论，保留 Android 真机未执行、独立 GPT 评审/A 最终验收未确认等限制；不将成员验收扩展为设备或发布验收。代码与测试相较上述已验证版本未变，本次仅更新验收文档并执行提交前文档/diff 检查，不重复运行前端测试或构建。提交推送仅限 `feat/C01-cases-frontend`，实际 SHA/远端回执及可直接用于 PR 的 DES 随交付提供；未授权创建 PR 或合并。
 
 **C01 提交前远端复核：**本轮 `git fetch origin main` 已成功，`origin/main` 仍为 `6ea069155c1f4d61a9cb31a052c90f5684476c74`，与任务基线左右差异为 0/0，C01 核心文件无上游增量；远端尚无同名任务分支。408 个本地文档目标及 diff 空白检查通过。
+
+
+### 2026-12-10 续：#99 首轮独立评审增量修复
+
+1. **任务信息** — C；用户明确要求完成C的在途PR评审修复并直接更新原PR；沿 `feat/C01-cases-frontend` 提交推送，未合并或发布。当前本地定向验证通过，最终Head及CI以本轮Git/Actions回执为准。
+2. **技术实现** — CasesView.vue、features/cases/store.ts、既有 CasesView.test.ts、新增 CasesView.lifecycle.test.ts 和 testSupport/mountedPage.ts；CaseCard、布局与其他页面不改。
+3. **设计与关键决策** — 撤销页面内串行查询队列；每次读取携带页面存活/查询代次，卸载及账户切换立即失效。列表 Store 在临时数组完成本机匹配后，按唯一请求、owner、HTTP session 和页面有效性发布结果/错误；过期读取不再发后续资源查询。账户切换清除旧关键词并等待 nextTick，让真实 App 全局重置完成后加载新账户。默认 load 调用兼容原共享消费者，未改 API 参数。
+4. **遇到的问题及解决** — 首次类型检查发现默认回调被推断为 ()=>true，补明确 boolean 返回类型；新增挂载宿主初期缺 SSR context、客户端模板、静态节点和 v-model 浏览器桩，修正测试宿主后业务断言通过。既有串行测试按新请求生命周期改为检查旧 callback 失效，保留空态/错误/筛选断言。
+5. **测试与验证** — npm test -- src/views/CasesView.test.ts src/views/CasesView.lifecycle.test.ts src/features/cases/selectionRelevance.test.ts src/services/evidencePreview.test.ts：4文件16 passed。包含真实 App/Vue/Pinia/Router、公共 HTTP 和受控迟到响应，覆盖离页重进、旧失败不发布、账户重置、新账户不发送旧关键词及默认 Store 消费者。npm run build 类型/生产构建通过，575 modules；Vite CJS/大chunk及测试未注册目标路由警告保留。
+6. **运行证据** — 原PR #99及其评审评论、本次命令回执和新增回归源码；新提交、远端CI和修复回复由原PR追溯。原始Codex会话分享/导出待成员保留，无APK。
+7. **未完成与限制** — 未重跑无关全量测试或 Android。#108 89b403e 完整 diff 静态核对：EvidenceViewer 仅删除脱敏 RouterLink，原件加载/释放、预览失败重试、可靠区域高亮、文字定位保留；evidencePreview、Privacy Guard、原文后端和上传保护无该 PR 改动。旧隐私路由定向 /home；无 C 原文/证据功能退化的源码证据。2项未变坐标单测通过不等于 #108 真机/PWA升级验收。

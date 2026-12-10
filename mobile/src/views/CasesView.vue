@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,onMounted,ref,watch} from 'vue';
+import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch} from 'vue';
 import {useRoute} from 'vue-router';
 import {useAccountStore} from '../stores/account';
 import {useCasesStore} from '../features/cases/store';
@@ -12,7 +12,14 @@ const statusFilters=['all','in_progress','due_soon','completed'];
 const q=ref(''),status=ref(statusFilters.includes(String(route.query.status))?String(route.query.status):'all'),category=ref(''),sort=ref('updated_at_desc'),searchOpen=ref(false);
 const appliedQ=ref(''),refreshing=ref(false),loaded=ref(false);
 const hasFilters=computed(()=>Boolean(appliedQ.value||category.value||status.value!=='all'));
-let pending=false,request:Promise<void>|null=null;
+let mounted=true,version=0;
+onBeforeUnmount(()=>{mounted=false;version++});
+watch(()=>account.user?.id,async()=>{
+  const ticket=++version;loaded.value=false;refreshing.value=false;
+  q.value='';appliedQ.value='';category.value='';status.value='all';
+  await nextTick();
+  if(mounted&&ticket===version)await load();
+},{flush:'sync'});
 onMounted(load);
 watch(()=>route.query.status,async value=>{const next=statusFilters.includes(String(value))?String(value):'all';if(next!==status.value){status.value=next;await load()}});
 function iso(day:Date){return `${day.getFullYear()}-${String(day.getMonth()+1).padStart(2,'0')}-${String(day.getDate()).padStart(2,'0')}`}
@@ -22,17 +29,12 @@ function query(){
   if(status.value==='due_soon'){const today=new Date(),end=new Date(today);end.setDate(end.getDate()+7);filters.deadline_from=iso(today);filters.deadline_to=iso(end)}
   return filters;
 }
-function load():Promise<void>{
-  pending=true;
-  if(request)return request;
+async function load():Promise<void>{
+  if(!mounted)return;
+  const ticket=++version,current=()=>mounted&&ticket===version;
   refreshing.value=true;
-  // The store publishes its own results; serialize reads so an older query
-  // cannot finish after a newer query. Changes during a read use the latest filters.
-  request=(async()=>{
-    try{do{pending=false;await cases.load(query())}while(pending);loaded.value=!cases.error}
-    finally{refreshing.value=false;request=null}
-  })();
-  return request;
+  try{await cases.load(query(),current);if(current())loaded.value=!cases.error}
+  finally{if(current())refreshing.value=false}
 }
 async function chooseStatus(value:string){status.value=value;await load()}
 async function submitSearch(){appliedQ.value=q.value.trim();await load()}

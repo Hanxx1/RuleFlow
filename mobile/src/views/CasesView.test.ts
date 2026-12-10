@@ -29,19 +29,19 @@ describe('C01 query and actual rendered states',()=>{
     const {page,read,html}=await open();read.mockClear();page.searchOpen.value=true;page.q.value='  合成事项  ';
     expect(read).not.toHaveBeenCalled();
     page.category.value='award';await page.load();
-    expect(read).toHaveBeenLastCalledWith(expect.objectContaining({q:'',category:'award'}));
-    await page.submitSearch();expect(read).toHaveBeenLastCalledWith(expect.objectContaining({q:'合成事项'}));
+    expect(read).toHaveBeenLastCalledWith(expect.objectContaining({q:'',category:'award'}),expect.any(Function));
+    await page.submitSearch();expect(read).toHaveBeenLastCalledWith(expect.objectContaining({q:'合成事项'}),expect.any(Function));
     page.searchOpen.value=false;const collapsed=await html();expect(collapsed).not.toContain('type="search"');expect(collapsed).toContain('合成事项</strong>');
     page.sort.value='title_asc';await page.chooseStatus('completed');
-    expect(read).toHaveBeenLastCalledWith(expect.objectContaining({q:'合成事项',status:'completed',sort:'title_asc'}));
+    expect(read).toHaveBeenLastCalledWith(expect.objectContaining({q:'合成事项',status:'completed',sort:'title_asc'}),expect.any(Function));
     await page.clearKeyword();
-    expect(read).toHaveBeenLastCalledWith(expect.objectContaining({q:'',category:'award',status:'completed',sort:'title_asc'}));expect(page.q.value).toBe('');
+    expect(read).toHaveBeenLastCalledWith(expect.objectContaining({q:'',category:'award',status:'completed',sort:'title_asc'}),expect.any(Function));expect(page.q.value).toBe('');
   });
   it('distinguishes successful empty account, filtered empty result and visitor; reset keeps sorting',async()=>{
     const {page,read,html}=await open();expect(await html()).toContain('还没有事项');expect(await html()).not.toContain('没有符合条件');
     page.category.value='research';page.q.value='草稿';page.appliedQ.value='已提交';page.sort.value='deadline_asc';await page.chooseStatus('due_soon');
     expect(await html()).toContain('没有符合条件的事项');expect(await html()).not.toContain('还没有事项');
-    await page.clearFilters();expect(read).toHaveBeenLastCalledWith({q:'',category:'',sort:'deadline_asc',limit:100});expect(page.q.value).toBe('');
+    await page.clearFilters();expect(read).toHaveBeenLastCalledWith({q:'',category:'',sort:'deadline_asc',limit:100},expect.any(Function));expect(page.q.value).toBe('');
     expect(await html()).toContain('还没有事项');
     const visitor=await open(false);expect(await visitor.html()).toContain('离线样例');expect(await visitor.html()).not.toContain('还没有事项');
   });
@@ -59,12 +59,12 @@ describe('C01 query and actual rendered states',()=>{
     }
     expect(result).toContain('href="/cases/new"');expect(result).toContain('href="/imports/new"');
   });
-  it('serializes rapid queries and never displays an empty account during loading or failure; retry recovers',async()=>{
+  it('invalidates rapid old queries and never displays an empty account during loading or failure; retry recovers',async()=>{
     const {page,store,read,html}=await open();const slow=deferred();read.mockImplementationOnce(async()=>{await slow.promise;store.items=[]});
     const first=page.chooseStatus('completed');await nextTick();expect(await html()).toContain('正在读取事项');expect(await html()).not.toContain('还没有事项');
-    page.category.value='exam';const second=page.chooseStatus('in_progress');expect(read).toHaveBeenCalledTimes(2);
+    page.category.value='exam';const second=page.chooseStatus('in_progress');expect(read).toHaveBeenCalledTimes(3);expect(read.mock.calls[1][1]!()).toBe(false);expect(read.mock.calls[2][1]!()).toBe(true);
     slow.resolve();await Promise.all([first,second]);expect(read).toHaveBeenCalledTimes(3);
-    expect(read).toHaveBeenLastCalledWith(expect.objectContaining({category:'exam',status:'in_progress'}));
+    expect(read).toHaveBeenLastCalledWith(expect.objectContaining({category:'exam',status:'in_progress'}),expect.any(Function));
     read.mockImplementationOnce(async()=>{store.error='合成请求失败'});await page.clearFilters();
     const failed=await html();expect(failed).toContain('合成请求失败');expect(failed).toContain('重试');expect(failed).not.toContain('还没有事项');expect(failed).not.toContain('没有符合条件的事项');
     await page.load();expect(await html()).toContain('还没有事项');
