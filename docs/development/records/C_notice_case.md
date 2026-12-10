@@ -2099,3 +2099,14 @@ C；本次用户明确授权RF-015三个接口及RF-017页面后开始开发，�
 
 
 **C04 提交推送授权补记（2026-12-09）：** 用户在五项本地修复结果交付后明确要求“提交并推送”。本轮授权覆盖当前C04完整实现及修复，共13文件，沿 `feat/C04-case-detail-ux`；不创建/合并PR、不发布，不改变独立审批与公共协调状态。提交前重新fetch成功，main仍为 `a399f8c731209bd65fa9f2e33debdd7e4ccbb96c`；全部13文件逐份SHA256与已有测试快照一致，随后只追加本条授权记录，不重复无变化的功能测试。实际655项完整前端、39项定向、生产构建及浏览器证据沿上文；提交前复核文档/路径/Demo及暂存diff。以上“未提交/未推送”为相应阶段记录，最终提交与远端状态以本轮Git回执及仓库外DES为准。原独立“不通过”仍待原验收方复验，D03与其他联验缺口保持。
+
+
+### 2026-12-10 续：#109 首轮独立评审增量修复
+
+1. **任务信息** — C；用户明确要求完成C的在途PR评审修复并直接更新原PR；沿 `feat/C04-case-detail-ux` 提交推送，未合并或发布。当前本地定向验证通过，最终Head及CI以本轮Git/Actions回执为准。
+2. **技术实现** — AnalysisHistoryPanel.vue、AnalysisResultView.vue、C04State.test.ts、新增 C04Review.regression.test.ts、testSupport/mountedPage.ts 及本记录；共享Store和Workspace不改。
+3. **设计与关键决策** — 来源进度查询返回completed时触发既有changed事件，父页显式增加reviewRefresh并回读事项/资源；仍保留未知操作锁和“最新进度不是本次操作回执”提示，不重发。初始读取复用原Store的事项/资源隔离；只有已成功取得当前事项和资源之后的本机资格失败由本页局部隔离，资格UNKNOWN且移除旧local_evaluation，详情继续可见；独立LocalMatchPanel继续展示资料读取失败与重试。
+4. **遇到的问题及解决** — 新增宿主补齐客户端模板/异步调度后通过；原processing测试的受控progress返回completed，原预期“不发changed”与本轮需求冲突，改为断言completed进度刷新且unknown锁不解除，未删除状态断言。
+5. **测试与验证** — npm test -- src/components/C04State.test.ts src/components/C04ReviewFixes.test.ts src/features/cases/C04Review.regression.test.ts src/features/cases/selectionRelevance.test.ts src/services/localMatchState.test.ts：5文件62 passed；包括两项真实挂载页面/Review子组件回归，验证updated_at不变时completed回读needs_confirmation、保持锁/一次POST，以及Workspace拒绝时事项、材料、正式Task仍可见且无旧TRUE。npm run build 类型/生产构建通过，576 modules；保留既有CJS/大chunk、测试目标路由提示。
+6. **运行证据** — 原PR #109及其评审评论、本次命令回执和新增回归源码；新提交、远端CI和修复回复由原PR追溯。原始Codex会话分享/导出待成员保留，无APK。
+7. **未完成与限制** — 未重复完整页面/后端验收或 Android；原D03公共Evidence、跨成员业务联验及持久恢复限制保持。

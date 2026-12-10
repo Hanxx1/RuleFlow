@@ -13,7 +13,7 @@ async function loadHistory(){const context=generation,request=++historyRead,targ
 async function loadSources(){const context=generation,request=++sourcesRead,target=props.caseId;sourcesLoading.value=true;sourcesError.value='';try{const value=await api(`/api/v1/cases/${target}/analysis-inputs`);if(context===generation&&request===sourcesRead){inputs.value=Array.isArray(value)?value:[];if(!inputs.value.some(i=>i.import_id===source.value))source.value=''}}catch{if(context===generation&&request===sourcesRead)sourcesError.value='可重用来源读取失败，请重新读取。'}finally{if(context===generation&&request===sourcesRead)sourcesLoading.value=false}}
 async function latest(importId:string,context:number){
  progressLoading.value=true;
- try{const value=await api(`/api/v1/imports/${encodeURIComponent(importId)}/progress`);if(context===generation)message.value=`本次提交结果未核实。来源最新状态：${({completed:'已完成',cancelled:'已取消',failed:'失败',processing:'处理中',queued:'排队中'} as Record<string,string>)[value.state]||'待核对'}；最新进度不是本次操作回执，暂不能重新提交。`}
+ try{const value=await api(`/api/v1/imports/${encodeURIComponent(importId)}/progress`);if(context===generation){if(value.state==='completed')emit('changed');message.value=`本次提交结果未核实。来源最新状态：${({completed:'已完成',cancelled:'已取消',failed:'失败',processing:'处理中',queued:'排队中'} as Record<string,string>)[value.state]||'待核对'}；最新进度不是本次操作回执，暂不能重新提交。`}}
  catch{if(context===generation)message.value='本次提交结果未核实，最新进度也读取失败；暂不能重新提交。'}
  finally{if(context===generation)progressLoading.value=false}
 }
