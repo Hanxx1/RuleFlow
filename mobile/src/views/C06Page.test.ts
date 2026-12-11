@@ -29,4 +29,3 @@ describe('C06 page state recovery',()=>{
  it('ignores creation responses after owner changes',async()=>{const {state:s,account,router}=await screen();let finish:any;vi.mocked(api).mockReturnValue(new Promise(r=>finish=r));s.caseTitle.value='测试';const pending=s.createCase();account.user={id:'other',email:'other@example.invalid'};finish({id:'private-old'});await pending;expect(router.currentRoute.value.path).toBe('/cases/new');expect(s.createdId.value).toBe('')});
  it('keeps resource errors separate from empty records',async()=>{const {state:s}=await screen('/cases/example/materials');const cases=useCasesStore();vi.mocked(cases.loadResources).mockRejectedValue(new ApiError('拒绝访问','forbidden',403));await s.load();expect(s.phase.value).toBe('error');expect(s.readStatus.value).toBe(403);expect(s.resources.value).toBe(null)});
 });
-
