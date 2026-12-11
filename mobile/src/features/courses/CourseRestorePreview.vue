@@ -1,18 +1,29 @@
 <script setup lang="ts">
-import {computed,ref,watch,onBeforeUnmount} from 'vue';
+import {computed,nextTick,ref,watch,onBeforeUnmount} from 'vue';
 import type {Workspace} from '../../services/clientWorkspace';
 import {backupSizeLimit,previewCourseRestore,summarizeCourseRestore,type CourseRestorePreview,type RestoreMode} from './courseRestorePreview';
-const props=defineProps<{current:Workspace;sample?:boolean}>();
+const props=defineProps<{current:Workspace;sample?:boolean;unavailable?:boolean}>();
 const opened=ref(false),busy=ref(false),error=ref(''),preview=ref<CourseRestorePreview|null>(null),selected=ref<string[]>([]),mode=ref<RestoreMode>('merge'),fileInput=ref<HTMLInputElement|null>(null);
+const region=ref<HTMLElement|null>(null);
+function restoreInvalidatedFocus(active:Element|null){
+  void nextTick(()=>{
+    if(!region.value?.isConnected)return;
+    if(document.activeElement!==document.body&&document.activeElement!==active)return;
+    const target=trigger.value&&!trigger.value.disabled?trigger.value:region.value;
+    target.focus({preventScroll:true});
+  });
+}
+const trigger=ref<HTMLButtonElement|null>(null),heading=ref<HTMLHeadingElement|null>(null);
 let request=0;
+async function open(){if(props.unavailable)return;opened.value=true;await nextTick();heading.value?.focus()}
 function clear(resetFile=true){request++;busy.value=false;preview.value=null;selected.value=[];error.value='';mode.value='merge';if(resetFile&&fileInput.value)fileInput.value.value=''}
-function close(){clear();opened.value=false}
-watch(()=>props.current,()=>{clear();opened.value=false},{deep:true,flush:'sync'});
+async function close(){clear();opened.value=false;await nextTick();trigger.value?.focus()}
+watch(()=>[props.current,props.unavailable],()=>{const active=document.activeElement;const restore=opened.value&&!!region.value?.contains(active);clear();opened.value=false;if(restore)restoreInvalidatedFocus(active)},{deep:true,flush:'sync'});
 onBeforeUnmount(()=>request++);
 const summary=computed(()=>preview.value?summarizeCourseRestore(preview.value,props.current,selected.value,mode.value):null);
 async function readFile(event:Event){
   const file=(event.target as HTMLInputElement).files?.[0];clear(false);
-  if(!file)return;
+  if(!file||props.unavailable)return;
   const token=request;busy.value=true;
   try{
     if(file.size>backupSizeLimit)throw Error('备份过大，最多支持 2 MB 的 JSON 文件');
@@ -24,16 +35,16 @@ async function readFile(event:Event){
 </script>
 
 <template>
-  <section class="restore panel" aria-label="课程备份预览">
-    <button v-if="!opened" type="button" class="button button--secondary" @click="opened=true">预览课程备份</button>
+  <section ref="region" tabindex="-1" class="restore panel" aria-label="课程备份预览" @keydown.esc.stop.prevent="close">
+    <button v-if="!opened" ref="trigger" :disabled="unavailable" type="button" class="button button--secondary" @click="open">预览课程备份</button>
     <template v-else>
-      <h2>课程备份恢复预览</h2>
+      <h2 ref="heading" tabindex="-1">课程备份恢复预览</h2>
       <p>文件仅在本机读取。本页用于核对，不会恢复、覆盖或删除任何数据。实际恢复尚未开放。</p>
       <p v-if="sample">当前为合成样例预览，使用本机体验身份；不会读取账户资料。</p>
       <label>选择本机资料备份（JSON，最多 2 MB）<input ref="fileInput" type="file" accept=".json,application/json" @change="readFile"></label>
       <p v-if="busy" role="status">正在读取备份…</p><p v-if="error" role="alert" class="error">{{error}}</p>
       <template v-if="preview">
-        <p role="status">备份版本 {{preview.backupVersion}} · {{preview.rows.length}} 门课程档案。选择前不会默认勾选任何课程。</p>
+        <p role="status">备份版本 {{preview.backupVersion}} · {{preview.rows.length}} 门课程档案（新增 {{preview.rows.filter(row=>row.status==='新增').length}} · 相同 {{preview.rows.filter(row=>row.status==='相同').length}} · 冲突 {{preview.rows.filter(row=>row.status==='冲突').length}}）。选择前不会默认勾选任何课程。</p>
         <p>课表记录 {{preview.timetableCount}} 条，本次不合并课表。课程与 Task、日程、知识资料及正式依据的关联尚未核验，均待核对；备份不含服务端原文件。</p>
         <p v-if="!preview.rows.length">此备份没有课程档案。旧课表记录不会自动转换为课程档案。</p>
         <label>预览方式<select v-model="mode"><option value="merge">合并：保留当前冲突项</option><option value="replace">覆盖：仅替换选中的已有课程</option></select></label>
