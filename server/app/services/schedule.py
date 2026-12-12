@@ -80,7 +80,7 @@ def _sort_tasks(tasks: list[dict[str, Any]], edges: list[dict[str, Any]], tz):
 
     def priority(task_id: str):
         deadline = task_deadline(by_id[task_id].get("deadline"))
-        return (-by_id[task_id].get('priority_score',0),deadline or datetime.max.replace(tzinfo=tz), by_id[task_id]["case_id"], task_id)
+        return (-by_id[task_id].get('priority_score',0),deadline or datetime.max.replace(tzinfo=tz), by_id[task_id]["case_id"] or "", task_id)
 
     ready = [priority(task_id) + (task_id,) for task_id, count in indegree.items() if count == 0]
     heapq.heapify(ready)

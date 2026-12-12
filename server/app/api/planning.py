@@ -27,13 +27,43 @@ def validate_schedule_links(kind:str,case_id:str|None,task_id:str|None,owner_id:
  if case_id:owned('cases',case_id,owner_id)
  if kind=='task' and not task_id:raise HTTPException(422,'任务日程必须关联 task_id')
  if kind!='task' and task_id:raise HTTPException(422,'只有任务日程可以关联 task_id')
- if kind=='task':check_review(owner_id,case_id)
+ if kind=='task' and case_id is not None:check_review(owner_id,case_id)
  return case_id
 
 def check_review(owner_id:str,case_id:str):
  with conn() as c:
   try:require_confirmed(c,owner_id,case_id)
   except ReviewError as exc:raise HTTPException(exc.status,{'code':exc.code,'message':str(exc)})
+
+def validate_independent_evidence(c, owner_id, task):
+    """Independent tasks have no Case review. Check their own active user-input references."""
+    if task['owner_id'] != owner_id or task['case_id'] is not None or task['origin'] != 'user_input':
+        raise HTTPException(404, '独立任务不存在')
+    invalid = {'code': 'EVIDENCE_NEEDS_REVIEW', 'message': '任务依据待核对'}
+    try:
+        ids = json.loads(task['evidence_ids_json'])
+    except (TypeError, ValueError):
+        raise HTTPException(409, invalid) from None
+    if not isinstance(ids, list) or not ids or not all(isinstance(ref, str) and ref for ref in ids):
+        raise HTTPException(409, invalid)
+    count = c.execute("""
+        SELECT COUNT(*) FROM json_each(?) r JOIN evidence e ON e.id=r.value
+        WHERE e.owner_id=? AND e.task_id=? AND e.case_id IS NULL AND e.source_kind='user_input'
+          AND length(trim(e.text))>0
+    """, (task['evidence_ids_json'], owner_id, task['id'])).fetchone()[0]
+    if count != len(ids):
+        raise HTTPException(409, invalid)
+
+
+def validate_task_scope(c, owner_id, task):
+    if task['case_id'] is None:
+        validate_independent_evidence(c, owner_id, task)
+    else:
+        try:
+            require_confirmed(c, owner_id, task['case_id'])
+        except ReviewError as exc:
+            raise HTTPException(exc.status, {'code': exc.code, 'message': str(exc)}) from exc
+
 
 def normalize_schedule_range(starts_at:str,ends_at:str):
  try:start=parse_instant(starts_at);end=parse_instant(ends_at)
@@ -64,14 +94,13 @@ def validate_schedule_write(c,owner_id,case_id,task_id,starts_at,ends_at,exclude
   lock=c.execute('SELECT locked FROM schedule_locks WHERE item_id=? AND owner_id=?',(exclude_id,owner_id)).fetchone()
   if lock and lock['locked']:raise HTTPException(409,'安排已锁定，请先明确解锁')
  if task_id:
-  try:require_confirmed(c,owner_id,case_id)
-  except ReviewError as exc:raise HTTPException(exc.status,{'code':exc.code,'message':str(exc)})
+  task=c.execute('SELECT * FROM tasks WHERE id=? AND owner_id=? AND case_id IS ?',(task_id,owner_id,case_id)).fetchone()
+  if not task:raise HTTPException(404,'任务不存在')
+  validate_task_scope(c,owner_id,task)
   duplicate=c.execute('SELECT id FROM schedule_items WHERE owner_id=? AND task_id=? AND (? IS NULL OR id<>?)',(owner_id,task_id,exclude_id,exclude_id)).fetchone()
   options=c.execute('SELECT splittable FROM task_planning WHERE task_id=? AND owner_id=?',(task_id,owner_id)).fetchone()
   own_item=c.execute('SELECT 1 FROM schedule_items WHERE id=? AND owner_id=? AND task_id=?',(exclude_id,owner_id,task_id)).fetchone() if exclude_id else None
   if duplicate and not ((allow_split or own_item) and options and options['splittable']):raise HTTPException(409,'该任务已有日程安排')
-  task=c.execute('SELECT * FROM tasks WHERE id=? AND owner_id=? AND case_id=?',(task_id,owner_id,case_id)).fetchone()
-  if not task:raise HTTPException(404,'任务不存在')
   if task['deadline']:
    from ..services.schedule import task_deadline
    deadline=task_deadline(task['deadline'])
@@ -204,6 +233,8 @@ def load_schedule_context(c,owner_id,tasks):
  selected_ids={task['id'] for task in tasks}
  planning={row['task_id']:dict(row) for row in c.execute('SELECT * FROM task_planning WHERE owner_id=?',(owner_id,))}
  for task in tasks:
+  if task['case_id'] is None:
+   validate_independent_evidence(c,owner_id,task)
   if task['id'] in planning:task.update({key:value for key,value in planning[task['id']].items() if key in {'splittable','min_chunk_minutes','max_chunk_minutes','importance','preference'}})
  edges=[dict(row) for row in c.execute('SELECT before_task_id,after_task_id FROM task_edges WHERE owner_id=?',(owner_id,)).fetchall() if row['after_task_id'] in selected_ids]
  existing=[dict(row) for row in c.execute('SELECT * FROM schedule_items WHERE owner_id=? ORDER BY starts_at,id',(owner_id,)).fetchall()]
@@ -235,7 +266,7 @@ def compute_schedule(body,user):
   if body.case_id:sql+=' AND case_id=?';params.append(body.case_id)
   with conn() as c:tasks=[dict(row) for row in c.execute(sql,params).fetchall()]
  tasks=[task for task in tasks if task['status'] in {'todo','in_progress'}]
- for case_id in {task['case_id'] for task in tasks}:check_review(user['id'],case_id)
+ for case_id in {task['case_id'] for task in tasks if task['case_id'] is not None}:check_review(user['id'],case_id)
  with conn() as c:
   edges,existing,statuses,durations=load_schedule_context(c,user['id'],tasks)
  if body.calendar_blocks:
@@ -249,15 +280,16 @@ def compute_schedule(body,user):
   if isinstance(body,ScheduleCandidatesIn):
    if len(tasks)!=len(body.task_ids):raise ValueError('所选任务状态已变化，请重新选择')
    result=generate_candidates(*args,all_task_durations=durations,preferred_hour=body.preferred_hour)
-   refs={task['id']:json.loads(task['evidence_ids_json']) for task in tasks}
-   for group in [result,*result['candidates']]:
-    for item in group.get('suggestions',[])+group['unscheduled']:
-     item['evidence_ids']=refs[item['task_id']]
    plans=result['candidates']
   else:
    result=preview_schedule(*args,all_task_durations=durations)
    plans=[result]
  except ValueError as exc:raise HTTPException(422,str(exc))
+ refs={task['id']:json.loads(task['evidence_ids_json']) for task in tasks
+       if isinstance(body,ScheduleCandidatesIn) or task['case_id'] is None}
+ for group in [result,*result.get('candidates',[])]:
+  for item in group.get('suggestions',[])+group['unscheduled']:
+   if item['task_id'] in refs:item['evidence_ids']=refs[item['task_id']]
  if body.calendar_revision is not None:
   for plan in plans:plan.update(calendar_revision=body.calendar_revision,calendar_blocks=[b.model_dump() for b in body.calendar_blocks])
  return result
@@ -276,13 +308,15 @@ def schedule_candidates(body:ScheduleCandidatesIn,user=Depends(current_user)):
 
 @router.put('/api/v1/tasks/{task_id}/planning')
 def update_task_planning(task_id:str,body:TaskPlanningIn,user=Depends(current_user)):
- task=owned('tasks',task_id,user['id']);check_review(user['id'],task['case_id'])
  if body.min_chunk_minutes%30 or body.max_chunk_minutes%30 or body.min_chunk_minutes>body.max_chunk_minutes:raise HTTPException(422,'分段长度须为30分钟倍数且最小值不大于最大值')
  with conn() as c:
   c.execute('BEGIN IMMEDIATE')
+  task=c.execute('SELECT * FROM tasks WHERE id=? AND owner_id=?',(task_id,user['id'])).fetchone()
+  if not task:raise HTTPException(404,'任务不存在')
+  validate_task_scope(c,user['id'],task)
   if c.execute('SELECT 1 FROM schedule_items WHERE task_id=? AND owner_id=?',(task_id,user['id'])).fetchone():raise HTTPException(409,'任务已有安排，请先移除对应安排再修改耗时或拆分方式')
   ref='block:'+str(uuid.uuid4());now=stamp()
-  c.execute('INSERT INTO evidence(id, owner_id, case_id, source_name, text, locator, page, created_at,source_kind) VALUES(?,?,?,?,?,?,?,?,\'user_input\')',(ref,user['id'],task['case_id'],'用户排程偏好',f'用户估计步骤耗时{body.duration_minutes}分钟；可拆分={body.splittable}；最小片段{body.min_chunk_minutes}分钟；最大片段{body.max_chunk_minutes}分钟；重要性{body.importance}；偏好{body.preference}','用户填写，不代表官方通知',None,now))
+  c.execute('INSERT INTO evidence(id, owner_id, case_id, task_id, source_name, text, locator, page, created_at,source_kind) VALUES(?,?,?,?,?,?,?,?,?,\'user_input\')',(ref,user['id'],task['case_id'],task_id if task['case_id'] is None else None,'用户排程偏好',f'用户估计步骤耗时{body.duration_minutes}分钟；可拆分={body.splittable}；最小片段{body.min_chunk_minutes}分钟；最大片段{body.max_chunk_minutes}分钟；重要性{body.importance}；偏好{body.preference}','用户填写，不代表官方通知',None,now))
   refs=sorted(set(json.loads(task['evidence_ids_json']))|{ref})
   c.execute('UPDATE tasks SET content_revision=content_revision+(duration_minutes IS NOT ? OR evidence_ids_json IS NOT ?),duration_minutes=?,evidence_ids_json=?,updated_at=? WHERE id=? AND owner_id=?',(body.duration_minutes,json.dumps(refs),body.duration_minutes,json.dumps(refs),now,task_id,user['id']))
   c.execute('INSERT INTO task_planning VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(task_id) DO UPDATE SET splittable=excluded.splittable,min_chunk_minutes=excluded.min_chunk_minutes,max_chunk_minutes=excluded.max_chunk_minutes,importance=excluded.importance,preference=excluded.preference,evidence_id=excluded.evidence_id,updated_at=excluded.updated_at',(task_id,user['id'],int(body.splittable),body.min_chunk_minutes,body.max_chunk_minutes,body.importance,body.preference,ref,now))
