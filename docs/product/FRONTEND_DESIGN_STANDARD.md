@@ -108,7 +108,7 @@ CW 标志直接复用 `mobile/public/assets/brand/campusweave-logo.svg`（运行
 | `AnalysisSection` | `title`, `count?` + slot | 分组展示证据及分析条目；可复用，不强制所有区域套卡 |
 | `EvidenceLink` | `label?`, `@open` | 默认查看依据 |
 | `EvidenceBottomSheet` | `open`, `evidence`, `@close` | 复用原文证据，不伪造来源 |
-| `EvidenceViewer` | `evidence` | 原图、真实高亮/文字定位、读取失败重试。现有文件脱敏链接为遗留入口，B05 已取消 |
+| `EvidenceViewer` | `evidence` | 原图、真实高亮/文字定位、读取失败重试。B05 已取消，证据查看器内的文件脱敏入口已退役 |
 | `CaseCard` | `item`, `compact?`, `deadlineLabel?` | 事项卡，首页 compact 已验收；C 若需调整默认布局先评估首页 |
 | `CaseContextHeader` | `item`, `compact?` | 当前事项上下文 |
 | `TaskTimeline` | `tasks`, `compact?`, `@change(id,status)` | 任务展示/状态选择；`TaskTimelineItem` 内实现 compact；C/D 与 A 共用 |

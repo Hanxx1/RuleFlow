@@ -43,10 +43,6 @@ try{
    }
    else if(url.pathname==='/api/v1/knowledge/documents')data=knowledgeSaved?[{id:'knowledge-one',title:'测试细则',status:'indexed'}]:[];
    else if(url.pathname==='/api/v1/knowledge/ask')data={answer:'排名前20%',sources:[{id:'chunk-one',title:'测试细则',quote:'申请条件为专业排名前20%。',reference:{locator:'片段1'}}]};
-   else if(url.pathname==='/api/v1/documents/document-test')data={id:'document-test',name:'测试图片',mime:'image/png'};
-   else if(url.pathname.endsWith('/privacy/scan'))data={revision:1,risk_score:20,findings:[{id:'finding-one',label:'手机号',page:1,preview:'138****5678',location_quality:'line'}]};
-   else if(url.pathname.endsWith('/redact')){assert.equal(route.request().postDataJSON().consent,true);data={id:'copy-one',mime:'image/png'}}
-   else if(url.pathname==='/api/v1/document-copies/copy-one/content')return route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=','base64')});
    else if(url.pathname.endsWith('/cases/review-case'))data=item;
    else if(url.pathname.endsWith('/dashboard'))data={date:'2026-10-14',total_cases:1,today_tasks:[],recent_cases:[item]};
    else if(url.pathname.endsWith('/cases'))data=[item];
@@ -96,13 +92,7 @@ try{
   assert.deepEqual(highlight,{left:'10%',top:'10%',width:'30%',height:'20%'});
   await page.screenshot({path:path.join(os.tmpdir(),`zhishi-evidence-mobile-${width}.png`),fullPage:true});
   await dialog.getByRole('button',{name:'关闭原文依据'}).click();await dialog.waitFor({state:'hidden'});
-  await page.getByRole('button',{name:'查看依据'}).first().click();await page.getByRole('link',{name:'检查此文件隐私'}).click();
-  await page.getByRole('button',{name:'扫描敏感内容'}).click();
-  const copyButton=page.getByRole('button',{name:'生成永久脱敏副本'});assert.equal(await copyButton.isDisabled(),true);
-  await page.getByLabel(/手机号 ·/).check();await page.getByLabel('我已核对所选区域，同意生成脱敏副本。').check();await copyButton.click();
-  await page.getByRole('link',{name:'下载脱敏副本'}).waitFor();
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
-  await page.screenshot({path:path.join(os.tmpdir(),`zhishi-review-mobile-${width}.png`),fullPage:true});
   await page.getByRole('link',{name:'工作台',exact:true}).click();await page.getByRole('link',{name:'导入并分析',exact:true}).click();
   await page.locator('input[type=file]').setInputFiles({name:'large.png',mimeType:'image/png',buffer:Buffer.alloc(10*1024*1024+1)});
   await page.getByRole('alert').filter({hasText:'图片 10 MB'}).waitFor();
@@ -132,7 +122,7 @@ try{
   await page.getByRole('button',{name:'预览任务排程',exact:true}).click();await page.getByRole('button',{name:'确认整份排程',exact:true}).click();
   await page.getByText('整份排程已保存。',{exact:true}).waitFor();assert.equal(draftCommits,2);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
-  await page.close();console.log(`PASS ${width}px: review, history/retry, document privacy, profile/interests, attachment consent, knowledge, split settings, atomic draft, layout`);
+  await page.close();console.log(`PASS ${width}px: review, history/retry, document evidence, profile/interests, attachment consent, knowledge, split settings, atomic draft, layout`);
  }
  const offline=await browser.newPage({viewport:{width:390,height:844},isMobile:true});
  await offline.route('**/api/**',route=>route.abort());
