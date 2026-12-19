@@ -285,3 +285,25 @@ describe('late conflict acknowledgement survives disposed views',()=>{
   expect(first.storage.getItem('campusweave:candidate-confirmation:owner:batch')).toBe(before);expect(first.journal.read('other','batch')).toEqual([pending()]);
  });
 });
+
+it('preserves a late block while adding and completing another candidate in the same batch',async()=>{
+ const first=await fixture(),late=deferred<never>();
+ first.client.confirm.mockReturnValueOnce(late.promise);
+ const posting=first.c.confirm('candidate');first.c.dispose();first.review.dispose();
+ const {c,review,key,client,journal}=await fixture(first.storage);
+ const other={...sample().candidates[0],id:'other'};
+ review.state.data!.candidates.push(other);
+ review.state.drafts.other={...review.state.drafts.candidate};
+ c.state.consent.other=true;key.mockReturnValue('other-key');
+ late.resolve(Promise.reject({status:409,code:'OPERATION_KEY_CONFLICT'}));await posting;
+ const original=()=>journal.read('owner','batch').find(p=>p.request.operation_key==='original-key');
+ expect(original()?.retry_blocked).toBe(true);
+ const second=c.confirm('other');
+ expect(journal.read('owner','batch')).toHaveLength(2);
+ expect(original()?.retry_blocked).toBe(true);
+ await second;
+ expect(journal.read('owner','batch')).toHaveLength(1);
+ expect(original()?.retry_blocked).toBe(true);expect(c.state.conflicts).toContain('original-key');
+ await c.recover('original-key',true);
+ expect(client.confirm).toHaveBeenCalledTimes(1);expect(client.confirm.mock.calls[0][0].candidateId).toBe('other');
+});

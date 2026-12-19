@@ -2167,3 +2167,13 @@ T17 仍 BLOCKED：正式候选生产函数当前只有测试调用，生产入�
 5. **测试与验证** — npm test -- src/features/imports/candidateConfirmation.test.ts：53 passed。新增5项：POST→dispose→409→重进、重进后才409、原条目已清除/请求已替换/session已变化。前两项走真实公共HTTP transport与受控409，断言只有一次确认POST、仍可原键GET且无新键。npm run build 类型/生产构建通过，575 modules；保留既有CJS/大chunk提示。
 6. **运行证据** — 原PR #107及其评审评论、本次命令回执和新增回归源码；新提交、远端CI和修复回复由原PR追溯。原始Codex会话分享/导出待成员保留，无APK。
 7. **未完成与限制** — 只修剩余P1，不重做F01/CAS/未知回执业务，不扩展T17正式候选生产入口；存储故障继续关闭重试，Android和真实后端端到端未执行。
+
+### 2026-12-19 续记｜#107 增量修复
+
+1. 任务信息：C，`feat/C03-candidate-review-ux`，#107 本地定向回归通过，待增量复审。
+2. 技术实现：`candidateConfirmationState.ts` 与 `candidateConfirmation.test.ts`。基于当前账户与批次最新 journal 追加，按原请求精确移除，同步冲突和候选锁。
+3. 设计与关键决策：保留回执查询与现有请求协议。
+4. 问题及解决：重进后旧内存覆盖迟到的 409 标记，现追加和移除时均保留其他操作的禁重试状态。
+5. 测试与验证：Windows、Node 24.20，`npm.cmd --prefix mobile test -- candidateConfirmation.test.ts -t "preserves a late block"`，修复前复现，修复后 1 条通过。重进后收到旧冲突，再确认同批另一候选，原键重试不再发出确认请求。
+6. 运行证据：本分支上述测试和本次 Codex 会话输出，远端 CI 以新 Head 的 Actions 记录为准。
+7. 未完成与限制：仅验证本次评审场景，未做 Android 真机验收，未合入主线。

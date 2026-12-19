@@ -27,12 +27,25 @@ export function createCandidateConfirmationState(review:CandidateReviewControlle
    row.decision_revision>0&&!!row.decision&&
    sameCandidateDecision(review.state.drafts[row.id],row.decision)&&state.consent[row.id]===true;
  }
- function persist(values:PendingConfirmation[]){store().write(owner,batch,values);state.pending=values;locks()}
+ function sameRequest(a:PendingConfirmation,b:PendingConfirmation){
+  return a.setId===b.setId&&a.candidateId===b.candidateId&&JSON.stringify(a.request)===JSON.stringify(b.request);
+ }
+ function updateJournal(change:(latest:PendingConfirmation[])=>PendingConfirmation[]){
+  // A previous view may have recorded a conflict since this view last read the batch.
+  const storage=store(),values=change(storage.read(owner,batch));
+  storage.write(owner,batch,values);
+  state.pending=values;
+  state.conflicts=values.filter(item=>item.retry_blocked).map(item=>item.request.operation_key);
+  locks();
+ }
+ function removePending(p:PendingConfirmation){
+  updateJournal(latest=>latest.filter(item=>!sameRequest(item,p)));
+ }
  function accept(p:PendingConfirmation,receipt:ConfirmationReceipt){
   const row=review.state.data?.id===p.setId?review.state.data.candidates.find(r=>r.id===p.candidateId):undefined;
   if(row)row.confirmation={action:receipt.action,case_id:receipt.case_id};
   state.receipts=[...state.receipts.filter(item=>item.operation_key!==receipt.operation_key),receipt].slice(-20);
-  try{persist(state.pending.filter(item=>item.request.operation_key!==p.request.operation_key))}
+  try{removePending(p)}
   catch{state.error='已取得成功回执，但本机恢复记录未清除；可继续查询原回执。'}
   state.consent[p.candidateId]=false;
   state.notice=receipt.action==='ignore'?'已正式忽略此候选。':'事项已确认；请打开事项继续核对日期与行动，随后才会生成任务。';
@@ -47,7 +60,7 @@ export function createCandidateConfirmationState(review:CandidateReviewControlle
    if(error?.status===409&&error?.code==='OPERATION_KEY_CONFLICT'&&origin.session===getSessionGeneration()){
     try{
      const values=storage.read(origin.owner,origin.batch);
-     const matches=(item:PendingConfirmation)=>item.setId===origin.pending.setId&&item.candidateId===origin.pending.candidateId&&JSON.stringify(item.request)===JSON.stringify(origin.pending.request);
+     const matches=(item:PendingConfirmation)=>sameRequest(item,origin.pending);
      if(values.some(matches))storage.write(origin.owner,origin.batch,values.map(item=>matches(item)?{...item,retry_blocked:true as const}:item));
     }catch{if(active())state.storageError=true}
    }
@@ -59,7 +72,7 @@ export function createCandidateConfirmationState(review:CandidateReviewControlle
     CONFIRMATION_INVALID:422,CONFIRMATION_CONSENT_REQUIRED:422,CONFIRMATION_SOURCE_SELECTION_INVALID:422,
     CANDIDATE_KIND_UNSUPPORTED:422,CONFIRMATION_MIGRATION_REQUIRED:503};
    if(!lookup&&typeof error?.code==='string'&&Object.prototype.hasOwnProperty.call(zeroWrite,error.code)&&zeroWrite[error.code]===error?.status){
-    try{persist(state.pending.filter(item=>item.request.operation_key!==p.request.operation_key))}
+    try{removePending(p)}
     catch{state.storageError=true}
     review.state.blocked=true;state.consent[p.candidateId]=false;
     state.error='服务端拒绝了本次确认，未写入正式事项。请重新读取候选并核对；服务未就绪时需等待接入。';
@@ -91,7 +104,7 @@ export function createCandidateConfirmationState(review:CandidateReviewControlle
     action:decision.action,source_refs:[...decision.source_refs],target_case_id:decision.target_case_id,
     expected_target_review_revision:targetRevision,consent:true}});
    // Durably retain the exact request before POST. Failure here sends nothing.
-   persist([...state.pending,pending]);
+   updateJournal(latest=>[...latest,pending]);
    await execute(pending,false);
   }catch{if(active())state.error='未发送正式确认：目标版本或本机恢复信息无法准备，请重新核对后再试。'}
   finally{if(context===epoch){state.busy='';review.state.confirming=''}}
