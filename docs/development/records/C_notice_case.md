@@ -2174,6 +2174,6 @@ T17 仍 BLOCKED：正式候选生产函数当前只有测试调用，生产入�
 2. 技术实现：`candidateConfirmationState.ts` 与 `candidateConfirmation.test.ts`。基于当前账户与批次最新 journal 追加，按原请求精确移除，同步冲突和候选锁。
 3. 设计与关键决策：保留回执查询与现有请求协议。
 4. 问题及解决：重进后旧内存覆盖迟到的 409 标记，现追加和移除时均保留其他操作的禁重试状态。
-5. 测试与验证：Windows、Node 24.20，`npm.cmd --prefix mobile test -- candidateConfirmation.test.ts -t "preserves a late block"`，修复前复现，修复后 1 条通过。重进后收到旧冲突，再确认同批另一候选，原键重试不再发出确认请求。
+5. 测试与验证：Windows、Node 24.20，`npm.cmd --prefix mobile test -- candidateConfirmation.test.ts -t "preserves a late block"`，修复前复现，修复后 1 条通过。重进后收到旧冲突，再确认同批另一候选，原键重试不再发出确认请求。首个 Head 8d364ea 的 CI #539、#541 在 vue-tsc 报 TS2345（测试将 Promise<never> 传给只接受 never 的 resolve）。改为直接 reject 模拟迟到冲突，mobile 下 vue-tsc --noEmit 和上述单条回归均通过，未修改业务实现或断言。
 6. 运行证据：本分支上述测试和本次 Codex 会话输出，远端 CI 以新 Head 的 Actions 记录为准。
 7. 未完成与限制：仅验证本次评审场景，未做 Android 真机验收，未合入主线。

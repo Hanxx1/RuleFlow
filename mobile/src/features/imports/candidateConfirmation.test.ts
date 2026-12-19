@@ -30,7 +30,7 @@ function receipt(p=pending()){return {operation_key:p.request.operation_key,set_
  evidence_map:p.request.source_refs.map(source_ref=>({source_ref,evidence_id:'block:one'})),
  review_revision:p.request.action==='ignore'?null:1,review_status:p.request.action==='ignore'?null:'needs_confirmation',confirmed_at:'2026-12-04T08:00:00Z'}}
 const response=(value:any,status=200)=>new Response(JSON.stringify(value),{status,headers:{'Content-Type':'application/json'}});
-function deferred<T>(){let resolve!:(value:T)=>void;const promise=new Promise<T>(done=>resolve=done);return {promise,resolve}}
+function deferred<T>(){let resolve!:(value:T)=>void,reject!:(error:unknown)=>void;const promise=new Promise<T>((done,fail)=>{resolve=done;reject=fail});return {promise,resolve,reject}}
 async function fixture(storage=memory()){
  const drafts={latest:vi.fn().mockImplementation(async()=>sample()),targets:vi.fn().mockResolvedValue([{id:'existing',title:'已有事项'}]),historical:vi.fn(),save:vi.fn()};
  const review=createCandidateReviewState(drafts);review.reset('owner','batch');await review.load();
@@ -295,7 +295,7 @@ it('preserves a late block while adding and completing another candidate in the 
  review.state.data!.candidates.push(other);
  review.state.drafts.other={...review.state.drafts.candidate};
  c.state.consent.other=true;key.mockReturnValue('other-key');
- late.resolve(Promise.reject({status:409,code:'OPERATION_KEY_CONFLICT'}));await posting;
+ late.reject({status:409,code:'OPERATION_KEY_CONFLICT'});await posting;
  const original=()=>journal.read('owner','batch').find(p=>p.request.operation_key==='original-key');
  expect(original()?.retry_blocked).toBe(true);
  const second=c.confirm('other');
