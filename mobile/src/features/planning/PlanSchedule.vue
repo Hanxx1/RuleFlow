@@ -20,13 +20,35 @@ const now=new Date(),weekStart=ref(startOfWeek(now)),selected=ref(key(now));
 const items=ref<any[]>([]),preview=ref<any>(null),loading=ref(false),working=ref(false),error=ref(''),loadError=ref(''),message=ref('');
 const draftExpired=ref(false);
 const formOpen=ref(false),editingId=ref('');
+const originalTaskId=ref('');
+const showOriginalTask=computed(()=>!!originalTaskId.value && !props.tasks.some(task=>task.id===originalTaskId.value));
 const form=ref<any>({title:'',kind:'busy',starts_at:'',ends_at:'',task_id:'',repeat_count:1});
 const preferences=ref({work_start_hour:8,work_end_hour:21,buffer_minutes:0,daily_max_minutes:240});
 const planning=ref({task_id:'',duration_minutes:30,splittable:false,min_chunk_minutes:30,max_chunk_minutes:60,importance:0,preference:0});
 async function savePlanning(){working.value=true;resetNotice();try{const {task_id,...body}=planning.value;await api('/api/v1/tasks/'+task_id+'/planning',{method:'PUT',body:JSON.stringify(body)});clearCandidates();message.value='步骤排程设置已保存，请重新预览。'}catch(e:any){error.value=e?.message||'设置保存失败'}finally{working.value=false}}
 const days=computed(()=>Array.from({length:7},(_,index)=>{const value=new Date(weekStart.value);value.setDate(value.getDate()+index);return {value,key:key(value),label:weekdays[index],day:value.getDate(),month:value.getMonth()+1,isToday:key(value)===key(now)}}));
 const weekLabel=computed(()=>{const first=days.value[0],last=days.value[6];return first.month===last.month?`${first.month}月${first.day}日—${last.day}日`:`${first.month}月${first.day}日—${last.month}月${last.day}日`});
-const dayItems=computed(()=>items.value.filter(item=>key(new Date(item.starts_at))===selected.value));
+// Use the same local calendar as the week request. An end at midnight is exclusive.
+function dayBounds(day:string){
+  const start=new Date(day+'T00:00:00');
+  const end=new Date(start);
+  end.setDate(end.getDate()+1);
+  return [start.getTime(),end.getTime()];
+}
+function itemsOnDay(day:string){
+  const [start,end]=dayBounds(day);
+  return items.value.filter(item=>Date.parse(item.starts_at)<end && Date.parse(item.ends_at)>start);
+}
+const dayCounts=computed(()=>new Map(days.value.map(day=>[day.key,itemsOnDay(day.key).length])));
+const dayItems=computed(()=>itemsOnDay(selected.value));
+function dayRange(item:{starts_at:string;ends_at:string}){
+  const [start,end]=dayBounds(selected.value);
+  const fromEarlier=Date.parse(item.starts_at)<start;
+  const until=Date.parse(item.ends_at);
+  const left=fromEarlier?'00:00':displayTime(item.starts_at);
+  const right=until>=end?'24:00':displayTime(item.ends_at);
+  return left+'—'+right+(fromEarlier||until>end?' · 跨日':'');
+}
 const formTitle=computed(()=>editingId.value?'编辑安排':'添加安排');
 const kindLabels:Record<string,string>={course:'课程',busy:'忙碌',task:'任务'};
 const reasonLabels:Record<string,string>={already_scheduled:'已有安排',blocked_by_predecessor:'等待前置任务',deadline_passed:'截止时间已过',outside_preview_window:'不在预览范围',invalid_deadline:'截止时间格式无效',no_available_slot:'没有满足截止时间的空闲时段'};
@@ -81,8 +103,18 @@ async function toggleCompletion(item:{id:string;completed?:boolean}){
     if(owner===account.user?.id)error.value=e?.message||'片段状态保存失败，请重试';
   }finally{working.value=false}
 }
-function openNew(){remind.value=false;reminderReady.value=true;resetNotice();editingId.value='';const [starts_at,ends_at]=selectedRange();form.value={title:'',kind:'busy',starts_at,ends_at,task_id:'',repeat_count:1};formOpen.value=true}
-async function openEdit(item:any){remind.value=false;reminderReady.value=false;resetNotice();editingId.value=item.id;form.value={title:item.title,kind:item.kind,starts_at:inputValue(new Date(item.starts_at)),ends_at:inputValue(new Date(item.ends_at)),task_id:item.task_id||'',repeat_count:1};formOpen.value=true;
+function openNew(){remind.value=false;reminderReady.value=true;resetNotice();editingId.value='';originalTaskId.value='';const [starts_at,ends_at]=selectedRange();form.value={title:'',kind:'busy',starts_at,ends_at,task_id:'',repeat_count:1};formOpen.value=true}
+async function openEdit(item:any){
+  remind.value=false;
+  reminderReady.value=false;
+  resetNotice();
+  editingId.value=item.id;
+  originalTaskId.value=item.task_id||'';
+  form.value={
+    title:item.title,kind:item.kind,task_id:originalTaskId.value,repeat_count:1,
+    starts_at:inputValue(new Date(item.starts_at)),ends_at:inputValue(new Date(item.ends_at)),
+  };
+  formOpen.value=true;
   try {const enabled=await isReminderEnabled(account.user!.id,item.id);if(editingId.value===item.id){remind.value=enabled;reminderReady.value=true}}
   catch {error.value='无法读取本机提醒设置，请重试。'}
 }
@@ -93,11 +125,14 @@ async function save(){
   resetNotice();
   try{
     const series=!editingId.value && Number(form.value.repeat_count)>1;
+    const taskId=form.value.kind==='task'?form.value.task_id||null:null;
+    // The list spans the whole account. PATCH keeps the stored case unless a new task is chosen.
+    const assignCase=!editingId.value || (taskId && taskId!==originalTaskId.value);
     const body={
       title:form.value.title.trim(),kind:form.value.kind,
       starts_at:new Date(form.value.starts_at).toISOString(),
       ends_at:new Date(form.value.ends_at).toISOString(),
-      case_id:props.caseId||null,task_id:form.value.kind==='task'?form.value.task_id||null:null
+      ...(assignCase?{case_id:props.caseId||null}:{}),task_id:taskId
     };
     const path=editingId.value ? '/api/v1/schedule/items/'+editingId.value :
       series ? '/api/v1/schedule/series' : '/api/v1/schedule/items';
@@ -304,7 +339,7 @@ watch([()=>props.caseId,()=>account.user?.id],()=>{selectedIds.value=[];extraTas
     <template v-else>
       <section class="schedule-day-panel" aria-label="本周与当天安排">
         <header class="schedule-toolbar"><button type="button" aria-label="上一周" @click="shiftWeek(-1)">‹</button><div><h2>{{weekLabel}}</h2><p>选择日期查看并编辑当天安排</p></div><div class="schedule-toolbar__actions"><button type="button" @click="today">今天</button><button type="button" aria-label="下一周" @click="shiftWeek(1)">›</button></div></header>
-        <div class="schedule-week" role="tablist" aria-label="选择日期"><button v-for="day in days" :key="day.key" :class="{active:selected===day.key,today:day.isToday}" type="button" role="tab" :aria-selected="selected===day.key" @click="selected=day.key"><span>{{day.label.replace('周','')}}</span><b>{{day.day}}</b><small>{{items.filter(item=>key(new Date(item.starts_at))===day.key).length||''}}</small></button></div>
+        <div class="schedule-week" role="tablist" aria-label="选择日期"><button v-for="day in days" :key="day.key" :class="{active:selected===day.key,today:day.isToday}" type="button" role="tab" :aria-selected="selected===day.key" @click="selected=day.key"><span>{{day.label.replace('周','')}}</span><b>{{day.day}}</b><small>{{dayCounts.get(day.key)||''}}</small></button></div>
         <div class="schedule-legend"><span><i class="schedule-swatch schedule-swatch--course"></i>课程</span><span><i class="schedule-swatch schedule-swatch--busy"></i>忙碌</span><span><i class="schedule-swatch schedule-swatch--task"></i>任务</span></div>
         <AppState v-if="loading" kind="loading" title="正在读取日程"/>
         <div v-else-if="loadError" class="notice notice--danger schedule-load-error" role="alert">
@@ -314,7 +349,7 @@ watch([()=>props.caseId,()=>account.user?.id],()=>{selectedIds.value=[];extraTas
         <div v-else-if="dayItems.length" class="schedule-day-list">
           <article v-for="item in dayItems" :key="item.id" class="schedule-event" :class="'schedule-event--'+item.kind">
             <button class="event-detail" type="button" @click="openEdit(item)">
-              <span>{{displayTime(item.starts_at)}}—{{displayTime(item.ends_at)}}</span>
+              <span>{{dayRange(item)}}</span>
               <b>{{item.title}}</b>
               <small>{{kindLabels[item.kind]}} · {{item.locked?'已锁定':'点击编辑'}} · {{item.completed===true?'已完成':item.completed===false?'未完成':'待核对'}}</small>
             </button>
@@ -425,7 +460,13 @@ watch([()=>props.caseId,()=>account.user?.id],()=>{selectedIds.value=[];extraTas
       <form class="form-card schedule-form" @submit.prevent="save">
         <label>标题<input v-model="form.title" required maxlength="200"></label>
         <label>类型<select v-model="form.kind"><option value="busy">忙碌时间</option><option value="course">课程</option><option value="task">事项步骤</option></select></label>
-        <label v-if="form.kind==='task'">关联步骤<select v-model="form.task_id" required><option value="">请选择步骤</option><option v-for="task in tasks" :key="task.id" :value="task.id">{{task.title}}</option></select></label>
+        <label v-if="form.kind==='task'">关联步骤
+          <select v-model="form.task_id" required>
+            <option value="">请选择步骤</option>
+            <option v-if="showOriginalTask" :value="originalTaskId">保留原关联步骤（详情待核对）</option>
+            <option v-for="task in tasks" :key="task.id" :value="task.id">{{task.title}}</option>
+          </select>
+        </label>
         <label v-if="!editingId&&form.kind!=='task'">连续每周次数<input v-model.number="form.repeat_count" type="number" min="1" max="13"></label>
         <div class="schedule-times">
           <label>开始时间<input v-model="form.starts_at" type="datetime-local" required></label>
