@@ -38,9 +38,9 @@ async function load(){
   await nextTick();if(!current())return;
   try{
     const item=await cases.loadOne(id);if(!current())return;
-    if(!item)throw Error('事项未能读取');selected.value={...item};
+    if(!item)throw Error('事项未能读取');
     const data=await cases.loadResources(id);if(!current())return;
-    if(!data)throw Error('事项资料未能读取');resources.value=data;
+    if(!data)throw Error('事项资料未能读取');selected.value={...item};resources.value=data;
     if(route.path.endsWith('/flow')){
       let result;
       if(id.startsWith('demo-')){

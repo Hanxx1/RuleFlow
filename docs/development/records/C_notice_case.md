@@ -1644,6 +1644,16 @@ $env:TMP=$env:TEMP
 
 **C06 提交授权补记（2026-12-11）：**用户明确要求“提交并推送”。本轮提交范围仅为 Page.vue、C06Page.test.ts 和本人的 C_notice_case.md，包含 C06 首版及上述三项复审修复。提交与远端 SHA 以本轮实际 Git 回执追溯；未授权创建 PR 或合并。原有设备、真实业务链路及跨成员验收限制保持。
 
+### 2026-12-19 续记｜#115 增量修复
+
+1. 任务信息：C，`feat/C06-case-pages-ux`，#115 本地定向回归通过，待增量复审。
+2. 技术实现：`Page.vue` 与 `C06Page.test.ts`。资源读取成功并通过当前请求检查后再复制事项。
+3. 设计与关键决策：沿用原事项引用，不修改共享 Store 或提醒流程。
+4. 问题及解决：过早复制导致页头持续显示 UNKNOWN，现读取本机计算后的值。
+5. 测试与验证：Windows、Node 24.20，`npm.cmd --prefix mobile test -- C06Page.test.ts -t "copies the resolved"`，修复前复现，修复后 1 条通过。模拟资源加载期间资格从 UNKNOWN 更新到 TRUE，页头数据正确。
+6. 运行证据：本分支上述测试和本次 Codex 会话输出，远端 CI 以新 Head 的 Actions 记录为准。
+7. 未完成与限制：仅验证本次评审场景，未做 Android 真机验收，未合入主线。
+
 ## RF-001｜C 模块走读子项
 
 ### 1. 任务信息
