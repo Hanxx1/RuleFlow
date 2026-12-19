@@ -55,3 +55,20 @@ describe('C05 evidence confirmation and readback',()=>{
   it('rejects old account attachment results',async()=>{const {page,account}=await open(Evidence);page.askAttach(chunk);const late=deferred();vi.mocked(api).mockReturnValueOnce(late.promise);const old=page.attach();account.user={id:'b',email:'b@example.invalid'};late.resolve({evidence_id:saved.id});await old;expect(page.receipt.value).toBeNull();expect(page.linked.value).toBeNull()});
 });
 it('renders actual source information while completely hiding score and confidence',async()=>{const html=await renderToString(createSSRApp({render:()=>h(Source,{item:{...chunk,effective_date:'2026-12-10'}})}));expect(html).toContain(chunk.quote);expect(html).toContain('2026-12-10');expect(html).toContain('片段 1');expect(html).not.toContain('0.91832');expect(html).not.toContain('0.99');expect(html).not.toContain('置信度')});
+
+it('uncertain deletion can close and reopen without resending for that index',async()=>{
+ const {page}=await open(Library),item={id:'index'};
+ page.askDelete(item);vi.mocked(api).mockRejectedValueOnce(Error('lost'));await page.remove();
+ page.closeDelete();expect(page.deleteTarget.value).toBeNull();
+ page.askDelete(item);expect(page.deleteUnknown.value).toBe(true);
+ vi.mocked(api).mockResolvedValueOnce([item]);await page.reconcileDelete();await page.remove();
+ expect(page.deleteUnknown.value).toBe(true);expect(writes()).toHaveLength(1);
+});
+it('uncertain deletion invalidates old search hits when readback confirms absence',async()=>{
+ const {page}=await open(Library);
+ page.query.value='排名';await nextTick();vi.mocked(api).mockResolvedValueOnce({items:[chunk]});await page.search();
+ expect(page.result.value.items).toHaveLength(1);
+ page.askDelete({id:'doc'});vi.mocked(api).mockRejectedValueOnce(Error('lost'));await page.remove();
+ await page.reconcileDelete();
+ expect(page.result.value).toBeNull();expect(page.deleteTarget.value).toBeNull();expect(page.deleteUnknown.value).toBe(false);
+});

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {onBeforeUnmount,ref,watch} from 'vue';
+import {computed,onBeforeUnmount,ref,watch} from 'vue';
 import {useAccountStore} from '../stores/account';
 import AppHeader from '../components/AppHeader.vue';
 import AppState from '../components/AppState.vue';
@@ -13,14 +13,38 @@ const account=useAccountStore();
 const items=ref<any[]>([]),listLoading=ref(false),listError=ref('');
 const query=ref(''),searched=ref(''),searching=ref(false),searchError=ref(''),result=ref<any>(null);
 const importOpen=ref(false),mode=ref<'text'|'file'>('text'),title=ref(''),text=ref(''),file=ref<File|null>(null),fileKey=ref(0),consent=ref(false),manual=ref(false),saving=ref(false),importError=ref(''),importMessage=ref(''),importUnknown=ref(false),importResult=ref<any>(null);
-const deleting=ref(false),deleteTarget=ref<any>(null),deleteError=ref(''),deleteUnknown=ref(false),message=ref('');
+const deleting=ref(false),deleteTarget=ref<any>(null),deleteError=ref(''),message=ref('');
+const pendingDeletes=ref(new Set<string>());
+const deleteUnknown=computed(()=>pendingDeletes.value.has(deleteTarget.value?.id));
+const unknownDeleteMessage='删除结果未知，请重新读取资料列表核实；不会自动重发删除。';
 let epoch=0,listRun=0,searchRun=0;
 const current=(value:number)=>value===epoch&&account.signedIn;
-watch(()=>account.user?.id,()=>{epoch++;listRun++;searchRun++;items.value=[];listLoading.value=false;listError.value='';query.value='';searched.value='';searching.value=false;searchError.value='';result.value=null;importOpen.value=false;title.value='';text.value='';file.value=null;fileKey.value++;consent.value=false;manual.value=false;saving.value=false;importUnknown.value=false;importResult.value=null;importError.value='';importMessage.value='';deleteTarget.value=null;deleting.value=false;deleteError.value='';deleteUnknown.value=false;message.value='';if(account.signedIn)void load()},{immediate:true,flush:'sync'});
+watch(()=>account.user?.id,()=>{epoch++;listRun++;searchRun++;items.value=[];listLoading.value=false;listError.value='';query.value='';searched.value='';searching.value=false;searchError.value='';result.value=null;importOpen.value=false;title.value='';text.value='';file.value=null;fileKey.value++;consent.value=false;manual.value=false;saving.value=false;importUnknown.value=false;importResult.value=null;importError.value='';importMessage.value='';deleteTarget.value=null;deleting.value=false;deleteError.value='';pendingDeletes.value.clear();message.value='';if(account.signedIn)void load()},{immediate:true,flush:'sync'});
 watch([mode,title,text,file],()=>{consent.value=false;manual.value=false;if(!saving.value){importMessage.value='';importResult.value=null;importError.value=''}});
 watch(query,()=>{searchRun++;searching.value=false;result.value=null;searchError.value='';searched.value=''});
 onBeforeUnmount(()=>{epoch++});
-async function load(){if(!account.signedIn)return;const e=epoch,r=++listRun;listLoading.value=true;listError.value='';try{const data=await request('/api/v1/knowledge/documents');if(current(e)&&r===listRun)items.value=data}catch(error){if(current(e)&&r===listRun)listError.value=knowledgeError(error)}finally{if(current(e)&&r===listRun)listLoading.value=false}}
+function clearSearchResults(){searchRun++;result.value=null;searching.value=false;searched.value='';searchError.value=''}
+async function load(){
+  if(!account.signedIn)return;
+  const e=epoch,r=++listRun,pending=[...pendingDeletes.value];
+  listLoading.value=true;listError.value='';
+  try{
+    const data=await request('/api/v1/knowledge/documents');
+    if(!current(e)||r!==listRun)return;
+    items.value=data;
+    for(const id of pending){
+      if(items.value.some(item=>item.id===id)){
+        if(deleteTarget.value?.id===id)deleteError.value='资料仍在列表中，删除结果尚未核实，请稍后再次读取。';
+        continue;
+      }
+      pendingDeletes.value.delete(id);
+      if(deleteTarget.value?.id===id)deleteTarget.value=null;
+      clearSearchResults();
+      message.value='已核实：该索引不在资料列表中。原件与已关联证据保留。';
+    }
+  }catch(error){if(current(e)&&r===listRun)listError.value=knowledgeError(error)}
+  finally{if(current(e)&&r===listRun)listLoading.value=false}
+}
 async function search(){if(!account.signedIn||!query.value.trim())return;const e=epoch,r=++searchRun,q=query.value.trim();searching.value=true;result.value=null;searchError.value='';searched.value=q;try{const data=await request('/api/v1/knowledge/search',{method:'POST',body:JSON.stringify({query:q})});if(current(e)&&r===searchRun)result.value=data}catch(error){if(current(e)&&r===searchRun)searchError.value=knowledgeError(error)}finally{if(current(e)&&r===searchRun)searching.value=false}}
 function closeImport(){if(!saving.value)importOpen.value=false}
 function openImport(){if(!saving.value&&!importUnknown.value){importError.value='';importMessage.value='';importResult.value=null}importOpen.value=true}
@@ -43,10 +67,10 @@ async function save(){
   }catch(error){if(current(e)){importUnknown.value=sent&&uncertain(error);importError.value=importUnknown.value?'导入结果未知。请重新读取资料列表核对，勿重复导入；当前表单已保留。':knowledgeError(error)}}
   finally{if(current(e))saving.value=false}
 }
-function askDelete(item:any){if(deleting.value||deleteUnknown.value)return;deleteTarget.value=item;deleteError.value=''}
-function closeDelete(){if(!deleting.value&&!deleteUnknown.value)deleteTarget.value=null}
-async function reconcileDelete(){if(!deleteTarget.value)return;const e=epoch,target=deleteTarget.value;await load();if(!current(e)||deleteTarget.value!==target||listError.value)return;if(!items.value.some(item=>item.id===target.id)){message.value='已核实：该索引不在资料列表中。原件与已关联证据保留。';deleteUnknown.value=false;deleteTarget.value=null}else deleteError.value='资料仍在列表中，删除结果尚未核实，请稍后再次读取。'}
-async function remove(){if(!deleteTarget.value||deleting.value||deleteUnknown.value)return;const e=epoch,target=deleteTarget.value;deleting.value=true;deleteError.value='';try{await request('/api/v1/knowledge/documents/'+encodeURIComponent(target.id),{method:'DELETE'});if(!current(e))return;searchRun++;result.value=null;searching.value=false;message.value='索引已删除，原始资料与已关联事项证据保留。';deleteTarget.value=null;await load()}catch(error){if(current(e)){deleteUnknown.value=uncertain(error);deleteError.value=deleteUnknown.value?'删除结果未知，请重新读取资料列表核实；不会自动重发删除。':knowledgeError(error)}}finally{if(current(e))deleting.value=false}}
+function askDelete(item:any){if(deleting.value)return;deleteTarget.value=item;deleteError.value=deleteUnknown.value?unknownDeleteMessage:''}
+function closeDelete(){if(!deleting.value)deleteTarget.value=null}
+async function reconcileDelete(){if(deleteUnknown.value)await load()}
+async function remove(){if(!deleteTarget.value||deleting.value||deleteUnknown.value)return;const e=epoch,target=deleteTarget.value;deleting.value=true;deleteError.value='';try{await request('/api/v1/knowledge/documents/'+encodeURIComponent(target.id),{method:'DELETE'});if(!current(e))return;clearSearchResults();message.value='索引已删除，原始资料与已关联事项证据保留。';deleteTarget.value=null;await load()}catch(error){if(current(e)){if(uncertain(error))pendingDeletes.value.add(target.id);deleteError.value=deleteUnknown.value?unknownDeleteMessage:knowledgeError(error)}}finally{if(current(e))deleting.value=false}}
 function statusLabel(status:string){return ({indexed:'已索引',indexing_failed:'索引失败',processing:'处理中',pending:'待索引'} as Record<string,string>)[status]||status||'状态待核对'}
 </script>
 <template><div class="page page--utility knowledge-library">
@@ -70,7 +94,7 @@ function statusLabel(status:string){return ({indexed:'已索引',indexing_failed
     <section class="surface-card library-documents" aria-label="已导入资料"><div class="section-heading"><h2>已导入资料</h2><button class="text-button" :disabled="listLoading" @click="load">刷新</button></div>
       <p v-if="listLoading" role="status">正在读取资料…</p><p v-if="listError" class="notice notice--danger" role="alert">{{listError}}</p><p v-if="message" class="notice notice--success" role="status">{{message}}</p>
       <p v-if="!listLoading&&!listError&&!items.length" class="secondary">尚未导入资料。导入后可按关键词查找原文。</p>
-      <ul><li v-for="item in items" :key="item.id"><div><strong>{{item.title}}</strong><small>{{item.publisher}} · {{statusLabel(item.status)}}</small></div><button class="text-button danger" :disabled="deleting||deleteUnknown" @click="askDelete(item)">删除索引</button></li></ul>
+      <ul><li v-for="item in items" :key="item.id"><div><strong>{{item.title}}</strong><small>{{item.publisher}} · {{statusLabel(item.status)}}</small></div><button class="text-button danger" :disabled="deleting" @click="askDelete(item)">{{pendingDeletes.has(item.id)?'核实删除结果':'删除索引'}}</button></li></ul>
     </section><GuideLink topic="knowledge" label="知识库导入与检索说明"/>
   </template>
   <AppBottomSheet v-if="importOpen" :open="importOpen" title="导入知识资料" @close="closeImport"><form class="form-card" @submit.prevent="save">
@@ -85,7 +109,7 @@ function statusLabel(status:string){return ({indexed:'已索引',indexing_failed
     <button v-if="importUnknown||importResult&&importResult.status!=='indexed'" type="button" class="button button--secondary" @click="load">重新读取资料列表</button><p v-if="importUnknown" class="secondary">确认列表前保持暂停。列表不能按请求唯一定位导入回执，结果不明确时请勿重新提交。</p>
     <button class="button button--primary" :disabled="saving||importUnknown||!consent||mode==='file'&&!manual">{{saving?'正在导入…':'确认导入'}}</button><button type="button" class="button button--secondary" :disabled="saving" @click="closeImport">关闭</button>
   </form></AppBottomSheet>
-  <AppBottomSheet v-if="deleteTarget" :open="Boolean(deleteTarget)" title="删除知识索引" @close="closeDelete"><h3>{{deleteTarget?.title}}</h3><p>删除后，该资料不再参与知识库检索。原始文件不会删除，已关联事项 Evidence 保留。</p><p v-if="deleteError" role="alert" class="notice notice--danger">{{deleteError}}</p><button v-if="deleteUnknown" class="button button--secondary" :disabled="listLoading" @click="reconcileDelete">重新读取并核实</button><div class="button-row"><button class="button button--secondary" :disabled="deleting||deleteUnknown" @click="closeDelete">取消</button><button class="button button--danger" :disabled="deleting||deleteUnknown" @click="remove">{{deleting?'正在删除…':'确认删除索引'}}</button></div></AppBottomSheet>
+  <AppBottomSheet v-if="deleteTarget" :open="Boolean(deleteTarget)" title="删除知识索引" @close="closeDelete"><h3>{{deleteTarget?.title}}</h3><p>删除后，该资料不再参与知识库检索。原始文件不会删除，已关联事项 Evidence 保留。</p><p v-if="deleteError" role="alert" class="notice notice--danger">{{deleteError}}</p><button v-if="deleteUnknown" class="button button--secondary" :disabled="listLoading" @click="reconcileDelete">重新读取并核实</button><div class="button-row"><button class="button button--secondary" :disabled="deleting" @click="closeDelete">{{deleteUnknown?'关闭':'取消'}}</button><button class="button button--danger" :disabled="deleting||deleteUnknown" @click="remove">{{deleting?'正在删除…':'确认删除索引'}}</button></div></AppBottomSheet>
 </div></template>
 <style scoped>
 .knowledge-library{display:grid;gap:var(--space-4)}h2{font-size:var(--text-section)}h2 small{font-size:14px;font-weight:400}.secondary,small{color:var(--color-text-secondary)}p{margin:6px 0}.section-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}.text-button{min-height:44px}.danger{color:var(--color-danger)}ul{list-style:none;padding:0;margin:0}li{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--color-border);padding:10px 0}li>div{min-width:0}small{display:block}li button{flex-shrink:0}fieldset{border:0;padding:0;margin:0;display:grid;gap:12px;min-width:0}.mode-switch{display:flex;gap:24px}.mode-switch label{display:flex;gap:8px;align-items:center;min-height:44px}input[type=file]{max-width:100%}strong,span,small,p,h3{overflow-wrap:anywhere}.form-card{min-width:0}.button-row{flex-wrap:wrap}
