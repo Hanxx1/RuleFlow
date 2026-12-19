@@ -2103,6 +2103,16 @@ C；本次用户明确授权RF-015三个接口及RF-017页面后开始开发，�
 6. **运行证据** — 原PR #99及其评审评论、本次命令回执和新增回归源码；新提交、远端CI和修复回复由原PR追溯。原始Codex会话分享/导出待成员保留，无APK。
 7. **未完成与限制** — 未重跑无关全量测试或 Android。#108 89b403e 完整 diff 静态核对：EvidenceViewer 仅删除脱敏 RouterLink，原件加载/释放、预览失败重试、可靠区域高亮、文字定位保留；evidencePreview、Privacy Guard、原文后端和上传保护无该 PR 改动。旧隐私路由定向 /home；无 C 原文/证据功能退化的源码证据。2项未变坐标单测通过不等于 #108 真机/PWA升级验收。
 
+### 2026-12-19 续记｜#99 增量修复
+
+1. 任务信息：C，`feat/C01-cases-frontend`，#99 本地定向回归通过，待增量复审。
+2. 技术实现：`features/cases/store.ts` 与 `CasesView.lifecycle.test.ts`。隔离本机匹配失败，发布前仍检查请求、页面、账户及会话。
+3. 设计与关键决策：不改变 loadPlan() 和其他消费者调用方式。
+4. 问题及解决：本机画像读取异常曾让成功返回的事项丢失，现保留列表并显示待核对。
+5. 测试与验证：Windows、Node 24.20，`npm.cmd --prefix mobile test -- CasesView.lifecycle.test.ts -t "keeps default load"`，修复前复现，修复后 1 条通过。默认 load() 保留事项、资格 UNKNOWN、无列表错误。
+6. 运行证据：本分支上述测试和本次 Codex 会话输出，远端 CI 以新 Head 的 Actions 记录为准。
+7. 未完成与限制：仅验证本次评审场景，未做 Android 真机验收，未合入主线。
+
 ## C02｜通知导入前端体验优化 v1.0（2026-12-07）
 
 ### 1. 任务信息

@@ -35,7 +35,8 @@ export const useCasesStore=defineStore('cases',{state:()=>({items:[] as any[],se
       }
       if(!current())return;
       items.forEach(item=>item.relevance='UNKNOWN');
-      await this.applyLocalRelevance(items,current);
+      try{await this.applyLocalRelevance(items,current)}
+      catch{if(!current())return;items.forEach(item=>item.relevance='UNKNOWN')}
       if(current())this.items=items;
     }catch(e:any){if(current())this.error=e.message}
     finally{if(this.listRequest===ticket)this.loading=false}

@@ -7,7 +7,7 @@ import CasesView from './CasesView.vue';
 import {useCasesStore} from '../features/cases/store';
 import {useAccountStore} from '../stores/account';
 import {setSession,clearSession} from '../core/http';
-import {emptyWorkspace} from '../services/clientWorkspace';
+import {emptyWorkspace,loadWorkspace} from '../services/clientWorkspace';
 import {app,capture,container,deferred,environment,flush,response} from '../testSupport/mountedPage';
 vi.mock('../services/clientWorkspace',async original=>({...await original<any>(),loadWorkspace:vi.fn(async(owner:string)=>emptyWorkspace(owner))}));
 let mounted:ReturnType<typeof app>;
@@ -39,4 +39,13 @@ it('loads a new account after the real App reset without sending the previous ac
 it('retains default load for shared Store consumers and ignores a replaced list read',async()=>{
  const f=await open(),outside=f.store.load({q:'outside'});await flush();f.requests[1].reply.resolve(response([{id:'outside',title:'其他消费者'}]));await outside;
  f.requests[0].reply.resolve(response([{id:'old',title:'旧页面'}]));await flush();expect(f.store.items.map(i=>i.id)).toEqual(['outside']);
+});
+it('keeps default load items UNKNOWN when the local profile read fails',async()=>{
+ const f=await open();f.requests[0].reply.resolve(response([]));await flush();
+ vi.mocked(loadWorkspace).mockRejectedValueOnce(Error('IndexedDB failed'));
+ const loading=f.store.load();await flush();
+ f.requests[1].reply.resolve(response([{id:'available',title:'可读取事项',relevance:'TRUE'}]));
+ await loading;
+ expect(f.store.items).toEqual([{id:'available',title:'可读取事项',relevance:'UNKNOWN'}]);
+ expect(f.store.error).toBe('');expect(f.store.loading).toBe(false);
 });
