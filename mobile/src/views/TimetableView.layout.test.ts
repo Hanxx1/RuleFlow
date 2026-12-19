@@ -29,15 +29,18 @@ it.each([
   expect(back).toContain(`aria-label="${label}"`);
 });
 
-it('puts semester settings and confirmed courses before entry actions, and keeps the initial state neutral', async () => {
+it('uses 课程表 naming, omits overlap hints, and keeps confirmed courses before entry actions', async () => {
   const html = await renderTimetable();
-  const order = ['学期设置','已确认课程','添加课程','手工录入','导入课表','图片、PDF 和 Word 须确认后上传。','按课表安排任务'];
+  const order = ['课程表','学期设置','已确认课程','添加课程','手工录入','导入课程表','按课程表安排任务'];
   let offset = 0;
   for (const label of order) {
     const index = html.indexOf(label, offset);
     expect(index, label).toBeGreaterThanOrEqual(offset);
     offset = index + label.length;
   }
-  expect(html).not.toContain('当前设备还没有已确认课程。');
-  expect(html).not.toContain('确认保存变更');
+  expect(html).not.toContain('本机课表');
+  expect(html).not.toContain('重叠');
+  expect(html).not.toContain('处理同名课次');
+  expect(html).not.toContain('当前还没有已确认课程。');
+  expect(html).not.toContain('确认保存课程');
 });
