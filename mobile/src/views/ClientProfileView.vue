@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,nextTick,onMounted,ref,watch} from 'vue';
+import {computed,nextTick,onMounted,onUnmounted,ref,watch} from 'vue';
 import {useCasesStore} from '../features/cases/store';
 import {useRoute} from 'vue-router';
 import AppHeader from '../components/AppHeader.vue';
@@ -10,7 +10,7 @@ import ExperienceArchive from '../features/experience/ExperienceArchive.vue';
 import {useAccountStore} from '../stores/account';
 import schema from '../../../shared/profile.schema.json';
 import {profilePayload} from '../services/profileFacts';
-import {api} from '../core/http';
+import {api,getSessionGeneration} from '../core/http';
 import {emptyWorkspace,loadWorkspace,saveWorkspace,formAssertions,parseSupplement,resolvedFacts,indexedWorkspace,exportWorkspace,importWorkspace,type Assertion} from '../services/clientWorkspace';
 const account=useAccountStore(),owner=computed(()=>account.user?.id||'offline');
 function copy<T>(value:T):T{return JSON.parse(JSON.stringify(value))}
@@ -28,7 +28,10 @@ const groups=[
 ] as const;
 const labels:Record<string,string>={school:'学校',student_type:'身份',college:'学院',major:'专业',class_name:'班级',enrollment_year:'入学年份',graduation_year:'毕业年份',role:'角色',rank_percent:'排名百分比',team_size:'学生队员人数',certificate_level:'证书等级',moral_score:'德育成绩',advisor_count:'指导教师人数',participation_count:'当前赛事参赛次数',disciplinary_status:'处分记录',coursework_status:'课程合格情况',fitness_status:'体育合格情况',moral_bonus_items:'德育加分项目'};
 const categories:Record<string,string>={academic:'教务',award:'奖助评优',exam:'考试',competition:'竞赛',research:'科研申报',career:'就业实习',other:'其他'};
-async function saveInterests(){error.value='';try{await persist({...data.value,interests:[...interestsDraft.value]});message.value='关注分类已保存在本机，不覆盖硬性资格判断。'}catch(e:any){error.value=e.message}}
+async function saveInterests(){return runSave(async current=>{
+  if(!await persist({...data.value,interests:[...interestsDraft.value]},current)||!current())return;
+  message.value='关注分类已保存在本机，不覆盖硬性资格判断。'
+})}
 const enums:Record<string,string>={undergraduate:'本科生',graduate:'研究生',teacher:'教师',other:'其他',clear:'无记录',recorded:'有记录',passed:'合格',failed:'不合格'};
 const conflicts=computed(()=>resolvedFacts(data.value,scope.value).conflicts);
 const facts=computed(()=>resolvedFacts(data.value,scope.value).facts);
@@ -41,28 +44,129 @@ const summary=computed(()=>[facts.value.student_type,facts.value.school,facts.va
 const title=computed(()=>({overview:'个人画像',basic:'基本信息',qualification:'学业与资格',edit:'编辑资料',review:'资料核对',supplement:'补充个人情况',experience:'经历档案',interests:'关注分类',maintenance:'备份与清理'} as Record<Panel,string>)[panel.value]);
 function display(v:any){return v===null||v===undefined||v===''?'未填写':Array.isArray(v)?(v.length?v.join('、'):'未填写'):enums[String(v)]||String(v)}
 function scopeLabel(a:Assertion){return a.scope?(choices.value.find(item=>item.id===a.scope)?.title||'指定事项，需核对'):'通用'}
-function reviewStatus(a:Assertion){return !a.confirmed?'pending':a.validUntil&&a.validUntil<today()?'expired':conflicts.value.includes(a.field)?'conflict':'confirmed'}
+function reviewStatus(a:Assertion){return !a.confirmed?'pending':a.validUntil&&a.validUntil<today()?'expired':(!a.scope||a.scope===scope.value)&&conflicts.value.includes(a.field)?'conflict':'confirmed'}
 const reviewStatusLabels={conflict:'存在冲突',expired:'已过期',confirmed:'已确认',pending:'待确认'} as const;
-function show(next:Panel){error.value='';message.value='';cardDraft.value=null;selectedCardId.value=null;panel.value=next;void nextTick(()=>window.scrollTo(0,0))}
-function startEdit(from:Panel='overview'){returnPanel.value=from;draft.value=copy(data.value.form);draftScope.value=scope.value;draftUntil.value=data.value.assertions.find(a=>a.source==='form'&&a.scope===scope.value)?.validUntil||'';show('edit')}
+function show(next:Panel){invalidate();error.value='';message.value='';cardDraft.value=null;selectedCardId.value=null;panel.value=next;void nextTick(()=>window.scrollTo(0,0))}
+function startEdit(from:Panel='overview'){if(!ready.value)return;baseline=copy(data.value);returnPanel.value=from;draft.value=copy(data.value.form);draftScope.value=scope.value;draftUntil.value=data.value.assertions.find(a=>a.source==='form'&&a.scope===scope.value)?.validUntil||'';show('edit')}
 function cancelEdit(){draft.value={};show(returnPanel.value)}
 function back(){if(panel.value==='edit')cancelEdit();else show('overview')}
 function openSupplement(){supplementDraft.value=data.value.supplement;show('supplement')}
 function openInterests(){interestsDraft.value=[...data.value.interests];show('interests')}
-let loadVersion=0;async function reload(){const version=++loadVersion,identity=owner.value;panel.value='overview';draft.value={};cardDraft.value=null;selectedCardId.value=null;error.value='';message.value='';data.value=emptyWorkspace(identity);try{const loaded=await loadWorkspace(identity);if(version===loadVersion&&identity===owner.value)data.value=loaded}catch(e:any){if(version===loadVersion)error.value=e.message}}
-onMounted(reload);watch(owner,reload);
-watch(()=>route.query.case,v=>{scope.value=String(v||'');if(panel.value==='edit')cancelEdit()});
-async function persist(next=data.value){const identity=owner.value;const saved=await saveWorkspace(next,indexedWorkspace,()=>owner.value===identity);if(owner.value===identity)data.value=saved}
-async function saveForm(){busy.value=true;error.value='';try{const normalized=profilePayload(draft.value).facts;const fresh=formAssertions(normalized,draftScope.value,draftUntil.value||null);const next=copy(data.value);next.history=[...next.history,{at:new Date().toISOString(),assertions:next.assertions.filter(a=>a.source==='form'&&a.scope===draftScope.value)}].slice(-500);next.assertions=[...next.assertions.filter(a=>a.source!=='form'||a.scope!==draftScope.value),...fresh];next.form=normalized;await persist(next);scope.value=draftScope.value;draft.value={};show(returnPanel.value);message.value='个人画像已保存在本机，匹配将读取这份资料。'}catch(e:any){error.value=e.message||'画像保存失败。'}finally{busy.value=false}}
-async function parse(){error.value='';busy.value=true;try{const rows=parseSupplement(supplementDraft.value,scope.value);const next=copy(data.value);next.supplement=supplementDraft.value;next.assertions=[...next.assertions.filter(a=>a.source!=='supplement'||a.confirmed),...rows];await persist(next);message.value=rows.length?'补充内容已生成候选，请逐项确认。':'补充原文已保存在本机；未提取到可安全计算的字段，保留待核对。'}catch(e:any){error.value=e.message}finally{busy.value=false}}
-function startCard(a:Assertion){selectedCardId.value=a.id;cardDraft.value=copy(a)}
+const ready=ref(false);
+let generation=0, session=-1;
+let baseline=emptyWorkspace(owner.value);
+function invalidate(){generation++;busy.value=false}
+function context(){
+  const id=generation, identity=owner.value, target=scope.value, token=session;
+  return ()=>id===generation && identity===owner.value && target===scope.value &&
+    token===getSessionGeneration();
+}
+async function reload(){
+  invalidate();
+  session=getSessionGeneration();
+  const current=context();
+  ready.value=false;
+  panel.value='overview';
+  draft.value={};cardDraft.value=null;selectedCardId.value=null;
+  error.value='';message.value='';
+  baseline=emptyWorkspace(owner.value);
+  data.value=emptyWorkspace(owner.value);
+  try{
+    const loaded=await loadWorkspace(owner.value);
+    if(current()){data.value=loaded;ready.value=true}
+  }catch(e:any){if(current())error.value=e.message||'本机资料读取失败'}
+}
+onMounted(reload);
+onUnmounted(invalidate);
+watch([owner,()=>account.user],reload,{flush:'sync'});
+watch(()=>route.query.case,v=>{scope.value=String(v||'');void reload()},{flush:'sync'});
+watch(selectedCardId,invalidate,{flush:'sync'});
+watch([draft,draftScope,draftUntil,supplementDraft,interestsDraft,cardDraft],()=>{
+  if(busy.value)invalidate();
+},{deep:true,flush:'sync'});
+
+async function runSave(action:(current:()=>boolean)=>Promise<void>){
+  if(!ready.value||busy.value)return;
+  const current=context();
+  if(!current()){await reload();return}
+  busy.value=true;error.value='';
+  try{await action(current)}
+  catch(e:any){if(current())error.value=e.message||'本机资料保存失败'}
+  finally{if(current())busy.value=false}
+}
+async function persist(next:typeof data.value,current:()=>boolean){
+  const saved=await saveWorkspace(next,indexedWorkspace,current);
+  if(!current())return false;
+  data.value=saved;
+  return true;
+}
+async function saveForm(){return runSave(async current=>{
+  const normalized=profilePayload(draft.value).facts;
+  const fresh=formAssertions(normalized,draftScope.value,draftUntil.value||null);
+  const next=copy(baseline);
+  next.history=[...next.history,{at:new Date().toISOString(),assertions:next.assertions.filter(a=>a.source==='form'&&a.scope===draftScope.value)}].slice(-500);
+  next.assertions=[...next.assertions.filter(a=>a.source!=='form'||a.scope!==draftScope.value),...fresh];
+  next.form=normalized;
+  if(!await persist(next,current)||!current())return;
+  scope.value=draftScope.value;
+  draft.value={};
+  show(returnPanel.value);
+  message.value='个人画像已保存在本机，匹配将读取这份资料。'
+})}
+async function parse(){return runSave(async current=>{
+  const rows=parseSupplement(supplementDraft.value,scope.value);
+  const next=copy(data.value);
+  next.supplement=supplementDraft.value;
+  next.assertions=[...next.assertions.filter(a=>a.source!=='supplement'||a.confirmed),...rows];
+  if(!await persist(next,current)||!current())return;
+  message.value=rows.length?'补充内容已生成候选，请逐项确认。':'补充原文已保存在本机；未提取到可安全计算的字段，保留待核对。'
+})}
+function startCard(a:Assertion){invalidate();selectedCardId.value=a.id;cardDraft.value=copy(a)}
 function cardValue(value:string){if(!cardDraft.value)return;const spec=properties[cardDraft.value.field];cardDraft.value.value=spec.type.includes('number')||spec.type.includes('integer')?(value===''?null:Number(value)):spec.type.includes('array')?value.split(/[、,，]/).map(v=>v.trim()).filter(Boolean):value;cardDraft.value.confirmed=false}
-async function saveCard(confirmed:boolean){if(!cardDraft.value)return;error.value='';busy.value=true;try{const next=copy(data.value),changed=copy(cardDraft.value),old=next.assertions.find(a=>a.id===changed.id);if(!old)throw Error('资料卡已变化，请重新读取。');if(JSON.stringify(changed.value)!==JSON.stringify(old.value)){changed.source='form';changed.quote=`用户修改 ${labels[changed.field]||changed.field} = ${JSON.stringify(changed.value)}`}changed.validUntil=changed.validUntil||null;changed.confirmed=confirmed;next.assertions=next.assertions.map(a=>a.id===changed.id?changed:a);await persist(next);cardDraft.value=null;message.value=confirmed?'资料卡已确认；冲突资料仍按未知处理。':'修改已保存为待确认。'}catch(e:any){error.value=e.message}finally{busy.value=false}}
-async function remove(id:string){if(!window.confirm('删除这张本机资料卡？'))return;error.value='';try{const next=copy(data.value);next.assertions=next.assertions.filter(a=>a.id!==id);await persist(next);cardDraft.value=null;message.value='资料卡已删除。'}catch(e:any){error.value=e.message}}
-async function migrate(){const identity=owner.value;error.value='';try{const imported=await api('/api/v1/profile');if(identity!==owner.value)return;const next=copy(data.value);next.form=imported;next.assertions.push(...formAssertions(profilePayload(imported).facts).map(a=>({...a,confirmed:false})));await persist(next);message.value='原账户资料已复制到本机，请核对；后续不自动上传画像。'}catch(e:any){if(identity===owner.value)error.value=e.message}}
+async function saveCard(confirmed:boolean){return runSave(async current=>{
+  if(!cardDraft.value)return;
+  const next=copy(data.value),changed=copy(cardDraft.value),old=next.assertions.find(a=>a.id===changed.id);
+  if(!old)throw Error('资料卡已变化，请重新读取。');
+  if(JSON.stringify(changed.value)!==JSON.stringify(old.value)){changed.source='form';
+  changed.quote=`用户修改 ${labels[changed.field]||changed.field} = ${JSON.stringify(changed.value)}`}changed.validUntil=changed.validUntil||null;
+  changed.confirmed=confirmed;
+  next.assertions=next.assertions.map(a=>a.id===changed.id?changed:a);
+  if(!await persist(next,current)||!current())return;
+  cardDraft.value=null;
+  message.value=confirmed?'资料卡已确认；冲突资料仍按未知处理。':'修改已保存为待确认。'
+})}
+async function remove(id:string){if(!window.confirm('删除这张本机资料卡？'))return;return runSave(async current=>{
+  const next=copy(data.value);
+  next.assertions=next.assertions.filter(a=>a.id!==id);
+  if(!await persist(next,current)||!current())return;
+  cardDraft.value=null;
+  message.value='资料卡已删除。'
+})}
+async function migrate(){return runSave(async current=>{
+  const imported=await api('/api/v1/profile');
+  if(!current())return;
+  const next=copy(data.value);
+  next.form=imported;
+  next.assertions.push(...formAssertions(profilePayload(imported).facts).map(a=>({...a,confirmed:false})));
+  if(!await persist(next,current)||!current())return;
+  message.value='原账户资料已复制到本机，请核对；后续不自动上传画像。'
+})}
 function backup(){const blob=new Blob([exportWorkspace(data.value)],{type:'application/json'}),url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='zhishi-private-backup.json';link.click();URL.revokeObjectURL(url)}
-async function restore(event:Event){const file=(event.target as HTMLInputElement).files?.[0];if(!file)return;const identity=owner.value;error.value='';try{const raw=await file.text();if(identity!==owner.value)return;const restored=await importWorkspace(raw,identity);if(identity===owner.value){data.value=restored;message.value='本机资料已恢复。'}}catch(e:any){if(identity===owner.value)error.value=e.message}finally{(event.target as HTMLInputElement).value=''}}
-async function erase(){if(!window.confirm('删除当前身份在本机的画像、补充说明、课表和课程档案？此操作不会删除服务器事项。'))return;const identity=owner.value;error.value='';try{await indexedWorkspace.remove(identity);if(identity!==owner.value)return;data.value=emptyWorkspace(identity);show('overview');message.value='本机资料已删除。';window.dispatchEvent(new CustomEvent('zhishi-client-changed',{detail:{owner:identity}}))}catch(e:any){if(identity===owner.value)error.value=e.message}}
+async function restore(event:Event){const file=(event.target as HTMLInputElement).files?.[0];if(!file)return;const identity=owner.value;(event.target as HTMLInputElement).value='';return runSave(async current=>{
+  const raw=await file.text();
+  if(!current())return;
+  const restored=await importWorkspace(raw,identity);
+  if(current()){data.value=restored;
+  message.value='本机资料已恢复。'}
+})}
+async function erase(){if(!window.confirm('删除当前身份在本机的画像、补充说明、课表和课程档案？此操作不会删除服务器事项。'))return;const identity=owner.value;return runSave(async current=>{
+  await indexedWorkspace.remove(identity);
+  if(!current())return;
+  data.value=emptyWorkspace(identity);
+  show('overview');
+  message.value='本机资料已删除。';
+  window.dispatchEvent(new CustomEvent('zhishi-client-changed',{detail:{owner:identity}}))
+})}
 </script>
 <template>
 <div class="page page--utility page--profile">
@@ -74,7 +178,11 @@ async function erase(){if(!window.confirm('删除当前身份在本机的画像�
   <p v-if="error" class="notice notice--danger" role="alert">{{error}}</p>
   <p v-if="message" class="notice notice--success" role="status">{{message}}</p>
 
-  <template v-if="panel==='overview'">
+  <template v-if="!ready">
+    <button v-if="error" type="button" class="button button--secondary" @click="reload">重新读取本机资料</button>
+    <p v-else role="status">正在读取本机资料…</p>
+  </template>
+  <template v-else-if="panel==='overview'">
     <section class="profile-hero" aria-label="资料摘要">
       <div class="profile-avatar" aria-hidden="true">人</div>
       <div class="profile-hero__copy"><h2>{{hasProfile?(facts.student_type?display(facts.student_type):'个人资料'):hasSavedForm?(needsReview?'资料待核对':'当前范围暂无可用资料'):'完善你的个人资料'}}</h2><p>{{hasProfile?summary:hasSavedForm?'请核对资料状态和适用范围':'用于资格判断与智能填表'}}</p><small>当前设备 · {{account.signedIn?'登录账户资料':'访客资料'}}</small></div>
@@ -132,9 +240,9 @@ async function erase(){if(!window.confirm('删除当前身份在本机的画像�
     <section v-if="cardDraft" class="surface-card form-card" aria-label="资料卡编辑"><h2>核对资料卡</h2>
       <label>资料值<select v-if="properties[cardDraft.field]?.enum" :value="cardDraft.value" @change="cardValue(($event.target as HTMLSelectElement).value)"><option v-for="value in properties[cardDraft.field].enum.filter((v:any)=>v!==null)" :key="value" :value="value">{{enums[value]||value}}</option></select><input v-else :value="Array.isArray(cardDraft.value)?cardDraft.value.join('、'):cardDraft.value" @input="cardValue(($event.target as HTMLInputElement).value)"></label>
       <label>资料卡有效至<input v-model="cardDraft.validUntil" type="date" @change="cardDraft.confirmed=false"></label><label>资料卡适用事项<input v-model="cardDraft.scope" @input="cardDraft.confirmed=false"></label>
-      <blockquote>{{cardDraft.quote}}</blockquote><div class="button-row"><button type="button" class="button button--primary" :disabled="busy" @click="saveCard(true)">确认资料</button><button type="button" class="button button--secondary" :disabled="busy" @click="saveCard(false)">保存待确认</button><button type="button" class="button button--secondary" @click="cardDraft=null">取消</button></div>
+      <blockquote>{{cardDraft.quote}}</blockquote><div class="button-row"><button type="button" class="button button--primary" :disabled="busy" @click="saveCard(true)">确认资料</button><button type="button" class="button button--secondary" :disabled="busy" @click="saveCard(false)">保存待确认</button><button type="button" class="button button--secondary" @click="invalidate();cardDraft=null">取消</button></div>
     </section>
-    <section v-for="bucket in [{title:'需要核对',items:data.assertions.filter(a=>!a.confirmed||Boolean(a.validUntil&&a.validUntil<today())||conflicts.includes(a.field))},{title:'已确认资料',items:data.assertions.filter(a=>a.confirmed&&!(a.validUntil&&a.validUntil<today())&&!conflicts.includes(a.field))}]" :key="bucket.title" class="profile-review">
+    <section v-for="bucket in [{title:'需要核对',items:data.assertions.filter(a=>reviewStatus(a)!=='confirmed')},{title:'已确认资料',items:data.assertions.filter(a=>reviewStatus(a)==='confirmed')}]" :key="bucket.title" class="profile-review">
       <h2>{{bucket.title}}</h2><p v-if="!bucket.items.length" class="profile-intro">暂无资料卡。</p>
       <div v-if="bucket.items.length" class="profile-review__list">
         <button v-for="a in bucket.items" :key="a.id" type="button" class="profile-review__row" @click="selectedCardId=a.id;cardDraft=null">
