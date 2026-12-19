@@ -10,6 +10,13 @@ const out = process.argv[3]
 const base = process.env.FORM_DEMO_URL || 'http://127.0.0.1:5187'
 const text = '学生复学办理通知\n申请理由 12–30 字。\n申请表文件命名为“学号-姓名-复学申请.docx”。\n申请人签字后交件。\n附件2请加盖学院章后交件。'
 
+async function selectFiles(page,files) {
+  await page.getByRole('link',{name:'在本机按通知填写附件'}).waitFor()
+  const fileTab=page.getByRole('button',{name:/^文件 ·/})
+  if(await fileTab.isVisible()) await fileTab.click()
+  await page.locator('.file-picker input').setInputFiles(files)
+}
+
 const prepare = page => page.getByRole('button',{name:'准备与核对'}).click()
 async function editNotice(page) {
   const toggle = page.getByRole('button',{name:'查看或修改通知与原件'})
@@ -37,7 +44,7 @@ async function testMultiple(browser, replacementPath, requests, errors) {
     const body = notice.map(line=>'<w:p><w:r><w:t>'+line+'</w:t></w:r></w:p>').join('')
     const bytes = zipSync({'word/document.xml':strToU8('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'+body+'</w:body></w:document>')})
     await page.goto(base+'/imports/new')
-    await page.locator('.file-picker input').setInputFiles([
+    await selectFiles(page,[
       {name:'办理通知.docx',mimeType,buffer:Buffer.from(bytes)},
       {name:resumeName,mimeType,buffer:await fs.readFile(original)},
       {name:replacementName,mimeType,buffer:await fs.readFile(replacementPath)},
@@ -142,7 +149,7 @@ async function testMultiple(browser, replacementPath, requests, errors) {
     const bytes = await fs.readFile(original)
     const changed = Buffer.from(bytes)
     changed[10] ^= 1
-    await page.locator('.file-picker input').setInputFiles({name:'同名复学申请表.docx',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',buffer:changed})
+    await selectFiles(page,{name:'同名复学申请表.docx',mimeType:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',buffer:changed})
     await page.getByRole('link',{name:'在本机按通知填写附件'}).click()
     await page.getByRole('heading',{name:'准备通知和申请表',exact:true}).waitFor()
     assert.equal(await page.getByRole('textbox',{name:/^通知正文/}).inputValue(),text)
@@ -214,7 +221,7 @@ async function testMultiple(browser, replacementPath, requests, errors) {
     if (process.argv[4] && process.argv[5]) {
       await context.setOffline(false)
       await page.goto(base+'/imports/new')
-      await page.locator('.file-picker input').setInputFiles([process.argv[4],process.argv[5]])
+      await selectFiles(page,[process.argv[4],process.argv[5]])
       await page.getByRole('link',{name:'在本机按通知填写附件'}).click()
       const official = page.getByRole('textbox',{name:/^通知正文/})
       await official.waitFor()
