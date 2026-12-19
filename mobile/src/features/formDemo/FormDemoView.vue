@@ -57,7 +57,10 @@ const notice = ref('')
 const preview = ref(false)
 // This controls only what is visible. Existing intake, draft and confirmation state stays authoritative.
 const workspaceView = ref<'prepare'|'fill'|'preview'>(props.fromNotice ? 'prepare' : 'fill')
-watch(preview,shown=>{ if (shown) workspaceView.value='preview' })
+watch(preview,shown=>{
+  if (shown) workspaceView.value='preview'
+  else if(workspaceView.value==='preview') workspaceView.value=props.fromNotice&&!intake.value?'prepare':'fill'
+})
 const confirmation = shallowRef<ReturnType<typeof createOfficeDelivery>>()
 const verifiedFile = shallowRef<{filename:string;bytes:number}>()
 const vaultConsent = ref(false)
@@ -156,6 +159,8 @@ const review = computed(()=>{
   return result
 })
 const count = computed(()=>Object.keys(review.value.errors).length)
+// Seed each new group once. Native details then owns the user's choice.
+const vInitialOpen = { mounted(el:HTMLDetailsElement, binding:{value:boolean}) { el.open=binding.value } }
 const groups = computed(()=>scenario.value.groups.map(group=>({
   ...group,fields:showAll.value?group.fields:group.fields.filter(field=>completion.value.includes(field.id)),
 })).filter(group=>group.fields.length))
@@ -288,7 +293,7 @@ onMounted(()=>{
 })
 
 function invalidateIntake() {
-  workspaceView.value = 'prepare'
+  workspaceView.value = props.fromNotice ? 'prepare' : 'fill'
   if (intake.value) rememberDraft(intake.value.draftKey ?? 'notice:'+intake.value.id)
   intake.value = undefined
   preview.value = false
@@ -925,7 +930,7 @@ function displayed(value: string, sensitive?: boolean) {
           :key="intake.id" :values="values" :disabled="saving || exporting" @apply="fillFromAccountAward"/>
         <button v-if="awardUses.length" type="button" :disabled="exporting" @click="clearAwardFields">清除奖项带入值</button>
         <p v-if="!groups.length">本次没有资料缺项。可预览，或打开整表修改。</p>
-        <details v-for="group in groups" :key="group.title" class="field-group" :open="scenario.groups.length===1 || group.fields.some(field=>Boolean(review.errors[field.id]))">
+        <details v-for="group in groups" :key="reasonEditorKey + ':' + group.title" class="field-group" v-initial-open="scenario.groups.length===1 || group.fields.some(field=>Boolean(review.errors[field.id]))">
           <summary v-if="scenario.groups.length>1">{{ group.title }} <span>{{ group.fields.length }} 项 · {{ group.fields.filter(field=>Boolean(review.errors[field.id])).length }} 项待补或修正</span></summary>
         <fieldset :disabled="saving || !ready || exporting">
           <legend v-if="scenario.groups.length===1">{{ group.title }}</legend>
