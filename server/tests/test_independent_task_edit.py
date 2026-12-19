@@ -160,3 +160,51 @@ def test_unrelated_evidence_is_preserved_and_out_of_scope_reference_refused():
     updated = edit(task, headers, title="更新").json()["data"]
     new_ref, planning_ref = updated["evidence_ids"]
     assert new_ref != first_ref and planning_ref == "planning-ref"
+
+
+def test_content_openapi_describes_errors_by_method():
+    spec = client.get("/openapi.json").json()
+    schemas = spec["components"]["schemas"]
+    operations = spec["paths"]["/api/v1/tasks/{task_id}/content"]
+
+    def resolve(ref):
+        return schemas[ref["$ref"].rsplit("/", 1)[1]]
+
+    def response_schema(method, status):
+        return operations[method]["responses"][status]["content"]["application/json"]["schema"]
+
+    for method in ("get", "patch"):
+        for status in ("401", "404"):
+            error = resolve(response_schema(method, status))
+            assert error["required"] == ["detail"]
+            assert error["properties"]["detail"]["type"] == "string"
+
+    read_conflict = resolve(response_schema("get", "409"))
+    edit_conflict = resolve(response_schema("patch", "409"))
+    assert read_conflict["required"] == edit_conflict["required"] == ["detail"]
+    evidence = resolve(read_conflict["properties"]["detail"])
+    assert evidence["properties"]["code"]["const"] == "EVIDENCE_NEEDS_REVIEW"
+    detail = edit_conflict["properties"]["detail"]
+    assert detail["discriminator"]["propertyName"] == "code"
+    variants = [resolve(option) for option in detail["oneOf"]]
+    by_code = {variant["properties"]["code"]["const"]: variant for variant in variants}
+    assert set(by_code) == {"EVIDENCE_NEEDS_REVIEW", "REVISION_CONFLICT", "TASK_SCHEDULE_CONFLICT"}
+    assert by_code["EVIDENCE_NEEDS_REVIEW"] == evidence
+    for variant in variants:
+        assert variant["properties"]["message"]["type"] == "string"
+    assert set(evidence["required"]) == {"code", "message"}
+    revision = by_code["REVISION_CONFLICT"]
+    assert set(revision["required"]) == {"code", "message", "current_revision"}
+    assert revision["properties"]["current_revision"]["type"] == "integer"
+    schedule = by_code["TASK_SCHEDULE_CONFLICT"]
+    assert set(schedule["required"]) == {"code", "message", "schedule_item_ids"}
+    ids = schedule["properties"]["schedule_item_ids"]
+    assert ids["type"] == "array" and ids["items"]["type"] == "string"
+
+    validation = resolve(response_schema("get", "422"))
+    assert validation == schemas["HTTPValidationError"]
+    options = response_schema("patch", "422")["anyOf"]
+    assert {option["$ref"] for option in options} == {
+        "#/components/schemas/TaskRequestError", "#/components/schemas/HTTPValidationError",
+    }
+    assert validation["properties"]["detail"]["type"] == "array"

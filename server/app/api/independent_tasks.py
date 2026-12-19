@@ -60,15 +60,18 @@ class TaskCreateConflict(BaseModel):
     detail: TaskCreateConflictDetail
 
 
+TASK_VALIDATION_CONTENT = {"application/json": {"schema": {"anyOf": [
+    {"$ref": "#/components/schemas/TaskRequestError"},
+    {"$ref": "#/components/schemas/HTTPValidationError"},
+]}}}
+
+
 @router.post("/api/v1/tasks", response_model=IndependentTaskCreateResponse, responses={
     401: {"model": TaskRequestError, "description": "需要登录或会话已过期"},
     409: {"model": TaskCreateConflict, "description": "操作标识已用于其他内容，或原操作创建的任务已删除"},
     422: {
         "description": "输入校验失败、未确认保存或截止格式无效",
-        "content": {"application/json": {"schema": {"anyOf": [
-            {"$ref": "#/components/schemas/TaskRequestError"},
-            {"$ref": "#/components/schemas/HTTPValidationError"},
-        ]}}},
+        "content": TASK_VALIDATION_CONTENT,
     },
 })
 def create_independent_task(body: IndependentTaskCreate, user=Depends(current_user)):
@@ -141,6 +144,37 @@ class IndependentTaskContentResponse(BaseModel):
     meta: dict[str, str]
 
 
+class TaskEvidenceReviewDetail(BaseModel):
+    code: Literal["EVIDENCE_NEEDS_REVIEW"]
+    message: str
+
+
+class TaskRevisionConflictDetail(BaseModel):
+    code: Literal["REVISION_CONFLICT"]
+    message: str
+    current_revision: int
+
+
+class TaskScheduleConflictDetail(BaseModel):
+    code: Literal["TASK_SCHEDULE_CONFLICT"]
+    message: str
+    schedule_item_ids: list[str]
+
+
+class TaskContentReadConflict(BaseModel):
+    detail: TaskEvidenceReviewDetail
+
+
+class TaskContentEditConflict(BaseModel):
+    detail: TaskEvidenceReviewDetail | TaskRevisionConflictDetail | TaskScheduleConflictDetail = Field(discriminator="code")
+
+
+TASK_CONTENT_ACCESS_ERRORS = {
+    401: {"model": TaskRequestError, "description": "需要登录或会话已过期"},
+    404: {"model": TaskRequestError, "description": "独立任务不存在或不可访问"},
+}
+
+
 def independent_task(db, owner, task_id):
     task = db.execute(
         """SELECT id, title, deadline, duration_minutes, content_revision, evidence_ids_json
@@ -175,14 +209,24 @@ def content_response(task):
     ))
 
 
-@router.get("/api/v1/tasks/{task_id}/content", response_model=IndependentTaskContentResponse)
+@router.get("/api/v1/tasks/{task_id}/content", response_model=IndependentTaskContentResponse, responses={
+    **TASK_CONTENT_ACCESS_ERRORS,
+    409: {"model": TaskContentReadConflict, "description": "任务依据待核对"},
+})
 def get_independent_task_content(task_id: str, user=Depends(current_user)):
     with conn() as db:
         task, _ = independent_task(db, user["id"], task_id)
         return content_response(task)
 
 
-@router.patch("/api/v1/tasks/{task_id}/content", response_model=IndependentTaskContentResponse)
+@router.patch("/api/v1/tasks/{task_id}/content", response_model=IndependentTaskContentResponse, responses={
+    **TASK_CONTENT_ACCESS_ERRORS,
+    409: {"model": TaskContentEditConflict, "description": "任务依据待核对、内容版本已变化或已有正式安排"},
+    422: {
+        "description": "字段校验失败、未确认保存、缺少修改字段、标题为空或截止格式无效",
+        "content": TASK_VALIDATION_CONTENT,
+    },
+})
 def edit_independent_task_content(task_id: str, body: IndependentTaskEdit, user=Depends(current_user)):
     changes = body.model_dump(exclude_unset=True, exclude={"expected_revision", "consent"})
     if not body.consent or not changes:
