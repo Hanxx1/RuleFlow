@@ -24,8 +24,8 @@ def registered_upgrade():
     """Load the shipped registry without injecting a module or a fake ledger."""
     runner._load_upgrades.cache_clear()
     upgrades = runner._load_upgrades()
-    assert [item.version for item in upgrades] == [21, 22, 23]
-    upgrade = upgrades[-1]
+    assert [item.version for item in upgrades] == [21, 22, 23, 24]
+    upgrade = upgrades[2]
     assert upgrade.name == 'confirmation_mapping'
     assert upgrade.migration.requires == (21, 22)
     assert upgrade.migration.statements == payload.STATEMENTS
@@ -44,13 +44,13 @@ def healthy(db):
 
 
 def registered(db, upgrade):
-    assert [row[0] for row in ledger(db)] == list(range(1, 24))
+    assert [row[0] for row in ledger(db)] == list(range(1, 25))
     assert tuple(db.execute('SELECT name,checksum FROM schema_migrations WHERE version=23').fetchone()) == (
         upgrade.name, upgrade.checksum)
     assert len(upgrade.checksum) == 64
     for table in TABLES:
         assert db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?", (table,)).fetchone()
-    assert not db.execute("SELECT 1 FROM sqlite_schema WHERE name IN ('ai_operations','ai_attempts')").fetchall()
+    assert {row[0] for row in db.execute("SELECT name FROM sqlite_schema WHERE name IN ('ai_operations','ai_attempts')")} == {'ai_operations', 'ai_attempts'}
     healthy(db)
 
 

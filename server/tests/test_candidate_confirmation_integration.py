@@ -23,7 +23,8 @@ def test_public_save_confirm_lookup_reload_and_review_gate(stored_setup):
     response = client.post(base + '/confirm', headers=headers, json=request)
     assert response.status_code == 200, response.text
     receipt = response.json()['data']
-    assert db.execute('SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 1').fetchone()[0] == 23
+    assert db.execute('SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 1').fetchone()[0] == 24
+    assert db.execute('SELECT name FROM schema_migrations WHERE version=23').fetchone()[0] == 'confirmation_mapping'
     assert db.execute('SELECT count(*) FROM tasks').fetchone()[0] == 0
     assert db.execute('SELECT title FROM cases WHERE id=?', (receipt['case_id'],)).fetchone()[0] == decision['title']
     before = list(db.iterdump())
