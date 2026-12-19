@@ -5,7 +5,7 @@ export type Segment={item:GridItem;day:string;start:number;end:number;lane:numbe
 const DAY=86400000;
 export const kindLabels={course:'课程',task:'任务',busy:'忙碌'};
 export function gridKind(item:GridItem){
- return item.localEvidence ? '本机课表' : kindLabels[item.kind];
+ return item.localEvidence ? '课程表' : kindLabels[item.kind];
 }
 export function gridEvidence(item:GridItem,id:string,evidence:Record<string,string>){
  return item.localEvidence?.id===id ? item.localEvidence.text : evidence[id];

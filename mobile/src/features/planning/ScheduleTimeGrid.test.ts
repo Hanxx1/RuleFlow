@@ -19,10 +19,11 @@ it('omits the slot index on empty days',async()=>{
  const html=await renderToString(createSSRApp({render:()=>h(ScheduleTimeGrid,{days:['2026-11-09'],items:[],evidence:{}})}));
  expect(html).not.toContain('<details');
 });
-it('groups connected overlaps in week view without swallowing an adjacent event',async()=>{
- const items=[['a','09:00','10:00'],['b','09:30','10:30'],['c','10:00','11:00'],['d','11:00','12:00']].map(([id,start,end])=>({id,title:id,kind:'task' as const,starts_at:`2026-11-09T${start}:00+08:00`,ends_at:`2026-11-09T${end}:00+08:00`,evidence_ids:[]}));
+it('renders items directly in both day and week views without overlap markers',async()=>{
+ const items=[['a','09:00','10:00'],['b','10:00','11:00'],['c','11:00','12:00']].map(([id,start,end])=>({id,title:id,kind:'task' as const,starts_at:`2026-11-09T${start}:00+08:00`,ends_at:`2026-11-09T${end}:00+08:00`,evidence_ids:[]}));
  const render=(days:string[])=>renderToString(createSSRApp({render:()=>h(ScheduleTimeGrid,{days,items,evidence:{}})}));
  const week=await render(['2026-11-09','2026-11-10']);
- expect(week).toContain('data-overlap-count="3"');expect(week).toContain('data-item="d"');expect(week).not.toContain('data-item="a"');
- const day=await render(['2026-11-09']);expect(day).not.toContain('data-overlap-count=');expect(day).toContain('data-item="a"');
+ expect(week).not.toContain('data-overlap-count=');expect(week).not.toContain('重叠');
+ expect(week).toContain('data-item="a"');expect(week).toContain('data-item="c"');
+ const day=await render(['2026-11-09']);expect(day).not.toContain('重叠');expect(day).toContain('data-item="a"');
 });
