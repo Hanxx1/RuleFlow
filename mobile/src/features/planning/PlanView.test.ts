@@ -72,8 +72,8 @@ it('keeps the guest source, progress and task controls ahead of help', async () 
   expect(html).not.toContain('账户日程网格');
   for (const label of ['总体进度', '已完成', '待处理', '现在可以做', '准备申请表', '修改任务状态']) {
     expect(html).toContain(label);
-    expect(html.indexOf(label)).toBeLessThan(html.indexOf('任务状态、课表避让和排程确认怎么用？'));
   }
+  expect(html).not.toContain('任务状态、课表避让和排程确认怎么用？');
   expect(html).not.toContain('核对分析候选');
 });
 
