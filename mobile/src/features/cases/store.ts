@@ -2,7 +2,7 @@ import {demoPlan} from '../../demo/plan';
 import {accountApi} from '../account/request';
 import {updateTaskReminders} from '../../core/native/reminders';
 import {defineStore} from 'pinia';
-import {hasSession} from '../../core/http';
+import {getSessionGeneration,hasSession} from '../../core/http';
 import {loadDemo,loadPublicDemos} from '../../demo/data';
 import {loadWorkspace} from '../../services/clientWorkspace';
 import {matchLocal} from '../../services/localMatching';
@@ -69,5 +69,36 @@ export const useCasesStore=defineStore('cases',{state:()=>({items:[] as any[],se
     if(index>=0)this.items[index]=updated;
     return updated;
   },
-  async setTask(id:string,status:string){if(!hasSession()){const task=this.plan?.ordered_tasks.find((x:any)=>x.id===id);if(task)task.status=status;if(this.selected?.id?.startsWith('demo-public-')){const states=JSON.parse(localStorage.getItem('zhishi-public-demo-tasks')||'{}');states[id]=status;localStorage.setItem('zhishi-public-demo-tasks',JSON.stringify(states))}else localStorage.setItem('zhishi-demo-tasks',JSON.stringify(this.plan?.ordered_tasks||[]));if(this.selected)await this.loadPlan(this.selected.id);return}const owner=useAccountStore().user?.id;await accountApi('/api/v1/tasks/'+id,{method:'PATCH',body:JSON.stringify({status})});if(owner && owner===useAccountStore().user?.id){const notice=await updateTaskReminders(owner,id,status);if(notice)window.alert(notice);}if(this.selected){await this.loadPlan(this.selected.id);await this.loadOne(this.selected.id)}}
+  async setTask(id: string, status: string) {
+    if (!hasSession()) {
+      const task = this.plan?.ordered_tasks.find((x:any) => x.id === id);
+      if (task) task.status = status;
+      if (this.selected?.id?.startsWith('demo-public-')) {
+        const states = JSON.parse(localStorage.getItem('zhishi-public-demo-tasks') || '{}');
+        states[id] = status;
+        localStorage.setItem('zhishi-public-demo-tasks', JSON.stringify(states));
+      } else {
+        localStorage.setItem('zhishi-demo-tasks', JSON.stringify(this.plan?.ordered_tasks || []));
+      }
+      if (this.selected) await this.loadPlan(this.selected.id);
+      return;
+    }
+
+    const caseId = this.selected?.id;
+    const selection = this.selectionRequest;
+    const owner = useAccountStore().user?.id;
+    const generation = getSessionGeneration();
+    const sameAccount = () => generation === getSessionGeneration() && owner === useAccountStore().user?.id;
+    const current = () => sameAccount() && selection === this.selectionRequest && caseId === this.selected?.id;
+
+    await accountApi('/api/v1/tasks/' + id, {method: 'PATCH', body: JSON.stringify({status})});
+    if (owner && sameAccount()) {
+      const notice = await updateTaskReminders(owner, id, status);
+      if (notice && current()) window.alert(notice);
+    }
+    if (!caseId || !current()) return;
+    await this.loadPlan(caseId);
+    // loadOne advances selectionRequest, which would invalidate a newer case's pending plan.
+    if (current()) await this.loadOne(caseId);
+  }
 }});
