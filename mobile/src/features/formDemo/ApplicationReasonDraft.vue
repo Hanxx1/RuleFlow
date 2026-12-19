@@ -114,7 +114,7 @@ async function apply() {
 </template>
 
 <style scoped>
-.reason-draft{border:1px solid #e0e7f0;border-radius:.65rem;margin-bottom:1rem;padding:.7rem;overflow-wrap:anywhere}
+.reason-draft{border:1px solid var(--color-border);border-radius:var(--radius-sm);margin-bottom:1rem;padding:.7rem;overflow-wrap:anywhere}
 .reason-draft summary{cursor:pointer;font-weight:600}
 .reason-draft fieldset{border:0;padding:0;margin:0;min-width:0}
 .reason-draft .award-option,.reason-draft .details-input{display:block;margin:.65rem 0}
