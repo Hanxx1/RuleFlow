@@ -171,6 +171,15 @@ const extraCase=ref('');
 const preferredHour=ref(9);
 const candidates=ref<any[]>([]);
 const rejected=ref<any[]>([]);
+const bestMetrics=computed(()=>{
+  const withMetrics=candidates.value.filter(plan=>plan.metrics);
+  if(!withMetrics.length)return null;
+  return {
+    cost:Math.min(...withMetrics.map(plan=>Number(plan.metrics.cost))),
+    finishAt:Math.min(...withMetrics.map(plan=>Date.parse(plan.metrics.finish_at))),
+    deviation:Math.min(...withMetrics.map(plan=>Number(plan.metrics.preference_distance_minutes))),
+  };
+});
 interface DraftSegment {
   task_id:string; segment_index:number; starts_at:string; ends_at:string; title:string;
   segment_count:number; fixed?:boolean; evidence_ids?:string[];
@@ -198,6 +207,10 @@ function segmentRange(item:DraftSegment){
 let generation=0;
 const availableTasks=computed(()=>[...props.tasks,...extraTasks.value].filter(task=>
   ['todo','in_progress'].includes(task.status)));
+function taskCaseTitle(task:{case_id?:string|null}){
+  const target=task.case_id??props.caseId;
+  return cases.items?.find(c=>c.id===target)?.title || (cases.selected?.id===target ? cases.selected?.title : '') || '';
+}
 function clearCandidates(){
   previousVersions.value.clear();resetNotice();
   generation++;preview.value=null;candidates.value=[];rejected.value=[];draftExpired.value=false;
@@ -234,7 +247,7 @@ async function makePreview(){
     const workspace=await loadWorkspace(account.user!.id);
     if(request!==generation)return;
     const blocks=expandCourses(workspace.courses,key(start),key(end));
-    if(blocks.length&&!calendarConsent.value)throw Error('请明确确认发送本机课表占用时段');
+    if(blocks.length&&!calendarConsent.value)throw Error('请明确确认发送课程表占用时段');
     const result=await api('/api/v1/schedule/candidates',{method:'POST',body:JSON.stringify({
       task_ids:selectedIds.value,preferred_hour:preferredHour.value,window_end:end.toISOString(),
       timezone:'Asia/Shanghai',preferences:preferences.value,calendar_consent:calendarConsent.value,
@@ -276,7 +289,7 @@ async function updateDraft(action:'revisions'|'recalculate',fields:Record<string
     if(epoch!==generation)return;
     if(plan.calendar_revision!==undefined&&plan.calendar_revision!==workspace.revision){
       draftExpired.value=true;
-      throw Error('本机课表已变化，请重新预览');
+      throw Error('课程表已变化，请重新预览');
     }
     const next=await api('/api/v1/schedule/drafts/'+plan.draft_id+'/'+action,{method:'POST',
       body:JSON.stringify({revision:plan.revision??1,calendar_revision:workspace.revision,...fields})});
@@ -309,7 +322,7 @@ async function confirmDraft(){
     if(epoch!==generation)return;
     if(plan.calendar_revision!==undefined&&plan.calendar_revision!==workspace.revision){
       draftExpired.value=true;
-      throw Error('本机资料或课表已变化，请重新预览');
+      throw Error('本机资料或课程表已变化，请重新预览');
     }
     await api('/api/v1/schedule/drafts/'+plan.draft_id+'/commit',{method:'POST',
       body:JSON.stringify({consent:true,calendar_revision:workspace.revision,revision:plan.revision})});
@@ -329,7 +342,7 @@ watch([()=>props.caseId,()=>account.user?.id],()=>{selectedIds.value=[];extraTas
 
 <template>
   <section class="plan-schedule" aria-label="日程安排">
-    <div v-if="error" class="notice notice--danger" role="alert">{{error}}<button v-if="draftExpired" class="button button--secondary" type="button" :disabled="working" @click="makePreview">重新预览排程</button></div><div v-if="message" class="notice notice--success">{{message}}</div>
+    <div v-if="error" class="notice notice--danger" role="alert">{{error}}<button v-if="draftExpired" class="button button--secondary button--small" type="button" :disabled="working" @click="makePreview">重新预览排程</button></div><div v-if="message" class="notice notice--success">{{message}}</div>
     <template v-if="!account.signedIn">
       <ClientCalendarPanel :tasks="tasks"/>
       <AppState title="登录后管理日程" description="课程、忙碌时间和任务安排会按账户保存。">
@@ -354,9 +367,9 @@ watch([()=>props.caseId,()=>account.user?.id],()=>{selectedIds.value=[];extraTas
               <small>{{kindLabels[item.kind]}} · {{item.locked?'已锁定':'点击编辑'}} · {{item.completed===true?'已完成':item.completed===false?'未完成':'待核对'}}</small>
             </button>
             <div class="event-actions">
-              <button type="button" class="button button--secondary" :disabled="working||typeof item.completed!=='boolean'"
+              <button type="button" class="button button--secondary button--small" :disabled="working||typeof item.completed!=='boolean'"
                 @click="toggleCompletion(item)">{{item.completed?'撤销完成':'完成此片段'}}</button>
-              <button type="button" class="button button--secondary" :disabled="working" @click="toggleLock(item)">{{item.locked?'解锁安排':'锁定安排'}}</button>
+              <button type="button" class="button button--secondary button--small" :disabled="working" @click="toggleLock(item)">{{item.locked?'解锁安排':'锁定安排'}}</button>
             </div>
           </article>
         </div>
@@ -369,93 +382,248 @@ watch([()=>props.caseId,()=>account.user?.id],()=>{selectedIds.value=[];extraTas
 
       <section class="schedule-setup" aria-label="任务排程">
         <h2>任务排程</h2>
-        <fieldset class="form-card" :disabled="working"><legend>选择排程任务</legend>
-          <label>添加其他事项的任务<select v-model="extraCase"><option value="">选择事项</option>
-            <option v-for="c in (cases.items||[]).filter(c=>c.id!==caseId && c.relevance!=='FALSE')" :key="c.id" :value="c.id">{{c.title}}</option>
-          </select></label><button type="button" :disabled="!extraCase" @click="addCaseTasks">载入任务</button>
-          <div v-for="task in availableTasks" :key="task.id" class="schedule-task-option">
-            <label><input type="checkbox" v-model="selectedIds" :value="task.id">
-              {{task.title}} · {{cases.items?.find(c=>c.id===task.case_id)?.title}}</label>
-            <ScheduleEvidence :ids="task.evidence_ids" :case-id="task.case_id ?? caseId"/>
-          </div>
-          <label>偏好开始小时（上海时间）<input type="number" min="0" max="23" v-model.number="preferredHour"></label>
-        </fieldset>
+
+        <div class="ps-card">
+          <fieldset class="ps-fieldset" :disabled="working">
+            <legend class="visually-hidden">选择排程任务</legend>
+            <div class="ps-card__head">
+              <h3>选择排程任务</h3>
+              <span class="ps-pill">已选 {{ selectedIds.length }} 项</span>
+            </div>
+
+            <div class="ps-extra-row">
+              <label class="ps-field-label">添加其他事项的任务
+                <select v-model="extraCase">
+                  <option value="">选择事项</option>
+                  <option v-for="c in (cases.items||[]).filter(c=>c.id!==caseId && c.relevance!=='FALSE')" :key="c.id" :value="c.id">{{c.title}}</option>
+                </select>
+              </label>
+              <button type="button" class="button button--secondary button--small ps-load-btn" :disabled="!extraCase" @click="addCaseTasks">载入任务</button>
+            </div>
+
+            <div class="task-pick-list">
+              <div v-for="task in availableTasks" :key="task.id" class="schedule-task-option" :class="{checked: selectedIds.includes(task.id)}">
+                <label class="task-pick-main">
+                  <input type="checkbox" v-model="selectedIds" :value="task.id">
+                  <span class="task-pick-title">{{task.title}}</span>
+                  <span v-if="taskCaseTitle(task)" class="task-case-chip">{{taskCaseTitle(task)}}</span>
+                </label>
+                <ScheduleEvidence :ids="task.evidence_ids" :case-id="task.case_id ?? caseId"/>
+              </div>
+            </div>
+
+            <div class="pref-inline">
+              <label class="pref-inline__label" for="pref-start-hour">偏好开始时间</label>
+              <select id="pref-start-hour" v-model.number="preferredHour" class="pref-hour-select">
+                <option v-for="h in 24" :key="h-1" :value="h-1">{{ String(h-1).padStart(2, '0') }}:00</option>
+              </select>
+            </div>
+          </fieldset>
+        </div>
+
         <details class="schedule-fold">
           <summary>填写步骤耗时与拆分方式</summary>
-          <form class="form-card" @submit.prevent="savePlanning">
-            <label>排程步骤<select v-model="planning.task_id" required aria-label="排程步骤"><option value="">请选择步骤</option><option v-for="task in tasks" :key="task.id" :value="task.id">{{task.title}}</option></select></label>
-            <label>估计耗时分钟<input v-model.number="planning.duration_minutes" type="number" min="1" max="1440" required></label>
-            <label><input v-model="planning.splittable" type="checkbox">允许分段安排</label>
-            <label>最小片段分钟<input v-model.number="planning.min_chunk_minutes" type="number" min="30" max="240" step="30"></label>
-            <label>最大片段分钟<input v-model.number="planning.max_chunk_minutes" type="number" min="30" max="240" step="30"></label>
-            <label>重要性（0至1）<input v-model.number="planning.importance" type="number" min="0" max="1" step="0.1"></label>
-            <label>执行偏好（0至1）<input v-model.number="planning.preference" type="number" min="0" max="1" step="0.1"></label>
-            <button class="button button--secondary" :disabled="working||!planning.task_id">保存步骤排程设置</button>
-            <p>用户估计会生成填写依据；已有安排须先移除再修改。</p>
+          <form class="fold-body" @submit.prevent="savePlanning">
+            <label class="ps-field-label">排程步骤
+              <select v-model="planning.task_id" required aria-label="排程步骤">
+                <option value="">请选择步骤</option>
+                <option v-for="task in tasks" :key="task.id" :value="task.id">{{task.title}}</option>
+              </select>
+            </label>
+            <div class="ps-grid-2">
+              <label class="ps-field-label">估计耗时分钟<input v-model.number="planning.duration_minutes" type="number" min="1" max="1440" required></label>
+              <div class="ps-field-label">
+                <span>分段策略</span>
+                <label class="ps-toggle-row">
+                  <span>允许分段安排</span>
+                  <input v-model="planning.splittable" type="checkbox">
+                </label>
+              </div>
+            </div>
+            <div class="ps-grid-2">
+              <label class="ps-field-label">最小片段分钟<input v-model.number="planning.min_chunk_minutes" type="number" min="30" max="240" step="30"></label>
+              <label class="ps-field-label">最大片段分钟<input v-model.number="planning.max_chunk_minutes" type="number" min="30" max="240" step="30"></label>
+            </div>
+            <div class="ps-grid-2">
+              <label class="ps-field-label">重要性（0至1）<input v-model.number="planning.importance" type="number" min="0" max="1" step="0.1"></label>
+              <label class="ps-field-label">执行偏好（0至1）<input v-model.number="planning.preference" type="number" min="0" max="1" step="0.1"></label>
+            </div>
+            <button class="button button--secondary button--small button--block" :disabled="working||!planning.task_id">保存步骤排程设置</button>
           </form>
         </details>
+
         <details class="schedule-fold">
           <summary>排程偏好（仅用于本次草稿）</summary>
-          <div class="form-card">
-            <label>每天开始小时<input v-model.number="preferences.work_start_hour" type="number" min="0" max="22"></label>
-            <label>每天结束小时<input v-model.number="preferences.work_end_hour" type="number" min="1" max="23"></label>
-            <label>安排间缓冲分钟<input v-model.number="preferences.buffer_minutes" type="number" min="0" max="120"></label>
-            <label>每日任务分钟上限<input v-model.number="preferences.daily_max_minutes" type="number" min="30" max="1380"></label>
-            <p>课程及忙碌时段始终保留；耗时为估计，草稿须人工核对。</p>
+          <div class="fold-body">
+            <div class="ps-grid-2">
+              <label class="ps-field-label">每天开始时间
+                <select v-model.number="preferences.work_start_hour">
+                  <option v-for="h in 23" :key="h-1" :value="h-1">{{ String(h-1).padStart(2, '0') }}:00</option>
+                </select>
+              </label>
+              <label class="ps-field-label">每天结束时间
+                <select v-model.number="preferences.work_end_hour">
+                  <option v-for="h in 23" :key="h" :value="h">{{ String(h).padStart(2, '0') }}:00</option>
+                </select>
+              </label>
+            </div>
+            <div class="ps-grid-2">
+              <label class="ps-field-label">安排间缓冲分钟<input v-model.number="preferences.buffer_minutes" type="number" min="0" max="120"></label>
+              <label class="ps-field-label">每日任务分钟上限<input v-model.number="preferences.daily_max_minutes" type="number" min="30" max="1380"></label>
+            </div>
           </div>
         </details>
+
         <details class="schedule-fold">
-          <summary>查看课表占用</summary>
+          <summary>查看课程表占用</summary>
           <ClientCalendarPanel :tasks="tasks"/>
         </details>
+
         <div class="schedule-consent">
           <label class="consent-row">
             <input v-model="calendarConsent" type="checkbox">
-            同意使用本机课表占用生成账户排程草稿
+            同意使用课程表占用生成账户排程草稿
           </label>
           <details class="consent-detail">
             <summary>查看发送字段与保存说明</summary>
-            <p>预览时会向排程服务发送未来 14 天的本机课表占用起止时间、时段与依据标识及课表版本，用于生成并保存在当前账户的排程草稿；课程名称与原文件不随请求发送。</p>
+            <p>预览时会向排程服务发送未来 14 天的课程表占用起止时间、时段与依据标识及课程表版本，用于生成并保存在当前账户的排程草稿；课程名称与原文件不随请求发送。</p>
           </details>
         </div>
+
         <div class="schedule-actions">
-          <button class="button button--primary" type="button" :disabled="working||!selectedIds.length" @click="makePreview">{{working?'处理中…':'预览任务排程'}}</button>
+          <button class="button button--primary button--block" type="button" :disabled="working||!selectedIds.length" @click="makePreview">{{working?'处理中…':'预览任务排程'}}</button>
         </div>
       </section>
-      <fieldset v-if="candidates.length" class="form-card" :disabled="working"><legend>比较本次找到的 {{candidates.length}} 个方案</legend>
-        <p>同等任务覆盖下成本越低越优先。成本为完成耗时（小时）＋最忙一天新增分钟数÷30＋平均偏离偏好分钟数÷30。</p>
-        <label v-for="(plan,index) in candidates" :key="plan.draft_id">
-          <input type="radio" name="schedule-candidate" :checked="preview?.draft_id===plan.draft_id" @change="preview=plan;if (!draftExpired) resetNotice()">
-          方案 {{index+1}} <template v-if="plan.metrics">· 成本 {{plan.metrics.cost}} · {{plan.metrics.scheduled_tasks}}/{{selectedIds.length}} 项
-          · {{displayDateTime(plan.metrics.finish_at)}} 完成 · 单日峰值 {{plan.metrics.peak_minutes}} 分钟
-          · 平均偏离 {{plan.metrics.preference_distance_minutes}} 分钟</template><span v-else> · 已编辑，第 {{plan.revision}} 版</span>
-        </label>
-        <button type="button" @click="clearCandidates">取消本次预览</button>
-      </fieldset>
-      <div v-for="item in rejected" :key="item.task_id">{{item.title}}：{{item.detail}}<ScheduleEvidence :ids="item.evidence_ids" :case-id="evidenceCase(item)"/></div>
-      <section v-if="preview" class="schedule-preview"><header><div><span class="text-label">排程建议</span><h3>{{preview.suggestions.length}} 个安排片段</h3></div><small v-if="comparison">重算对比 · 第 {{comparison.revision}} 版 → 第 {{preview.revision}} 版</small><small v-else>草稿状态变化后须重新预览</small>
-        <button type="button" class="button button--secondary" :disabled="working||draftExpired||!!segmentEdit" @click="recalculate">保留固定片段并重算</button><button class="button button--primary" :disabled="working||draftExpired||!!segmentEdit||!preview.suggestions.length" @click="confirmDraft">{{draftExpired?'草案已过时':'确认整份排程'}}</button></header><article v-for="item in preview.suggestions" :key="item.task_id+item.starts_at"><div><b>{{item.title}}</b><small v-if="item.segment_count>1">第{{item.segment_index}}/{{item.segment_count}}段</small><template v-if="comparison">
-          <small v-if="previousTime(item)">重算前 {{previousTime(item)}}</small>
-          <small v-else-if="!comparison.previousByKey.has(segmentKey(item))">本次新增片段</small>
-        </template>
-        <small>{{comparison ? '当前 ' : ''}}{{segmentRange(item)}} · {{item.scheduled_minutes}} 分钟</small>
-        <ScheduleEvidence :ids="item.evidence_ids" :case-id="evidenceCase(item)"/>
-        <small v-if="item.fixed">已固定</small>
-        <button type="button" :disabled="working||draftExpired" @click="openSegment(item)">编辑片段</button>
-        <fieldset v-if="segmentEdit && segmentEdit.taskId===item.task_id && segmentEdit.index===item.segment_index" :disabled="working||draftExpired">
-          <legend>调整第 {{item.segment_index}} 段</legend>
-          <label>开始时间<input v-model="segmentEdit.start" type="datetime-local" :disabled="segmentEdit.wasFixed"></label>
-          <label><input v-model="segmentEdit.fixed" type="checkbox">固定片段时间</label>
-          <small v-if="segmentEdit.wasFixed">保存解除固定后可调整时间。</small>
-          <button type="button" :disabled="!segmentEdit.start" @click="saveSegment">保存草案新版</button>
-          <button type="button" @click="segmentEdit=null">取消编辑</button>
+
+      <section v-if="candidates.length" class="ps-card candidate-panel" aria-label="比较候选方案">
+        <fieldset class="ps-fieldset" :disabled="working">
+          <legend class="visually-hidden">比较候选方案</legend>
+          <div class="ps-card__head">
+            <h3>比较候选方案</h3>
+            <span class="ps-pill">共 {{candidates.length}} 个方案</span>
+          </div>
+
+          <div class="cand-list">
+            <label v-for="(plan,index) in candidates" :key="plan.draft_id" class="cand-card"
+              :class="{selected: preview?.draft_id===plan.draft_id}">
+              <div class="cand-card__top">
+                <span class="cand-card__title">
+                  <input type="radio" name="schedule-candidate" :checked="preview?.draft_id===plan.draft_id"
+                    @change="preview=plan;if (!draftExpired) resetNotice()">
+                  <b>方案 {{index+1}}</b>
+                  <span v-if="preview?.draft_id===plan.draft_id" class="ps-pill ps-pill--solid">当前已选</span>
+                  <span v-else-if="plan.metrics && bestMetrics && Number(plan.metrics.cost)===bestMetrics.cost" class="ps-pill">推荐</span>
+                </span>
+                <span v-if="plan.metrics" class="cand-cost-pill">成本 {{plan.metrics.cost}}</span>
+                <span v-else class="ps-pill ps-pill--info">已编辑 · 第 {{plan.revision}} 版</span>
+              </div>
+              <div v-if="plan.metrics" class="cand-metrics">
+                <div class="cand-metric">
+                  <span>覆盖</span>
+                  <strong>{{plan.metrics.scheduled_tasks}}/{{selectedIds.length}} 项</strong>
+                </div>
+                <div class="cand-metric" :class="{'cand-metric--diff': bestMetrics && Date.parse(plan.metrics.finish_at) > bestMetrics.finishAt}">
+                  <span>完成时间</span>
+                  <strong>{{displayDateTime(plan.metrics.finish_at)}}</strong>
+                </div>
+                <div class="cand-metric">
+                  <span>单日峰值</span>
+                  <strong>{{plan.metrics.peak_minutes}} 分钟</strong>
+                </div>
+                <div class="cand-metric" :class="{'cand-metric--diff': bestMetrics && Number(plan.metrics.preference_distance_minutes) > bestMetrics.deviation}">
+                  <span>平均偏离</span>
+                  <strong>{{plan.metrics.preference_distance_minutes}} 分钟</strong>
+                </div>
+              </div>
+            </label>
+          </div>
+
+          <button type="button" class="button button--secondary button--small button--block" @click="clearCandidates">取消本次预览</button>
         </fieldset>
-      </div></article>
-      <article v-for="item in comparison?.removed" :key="'removed/'+segmentKey(item)"><div>
-        <b>{{item.title}} · 第 {{item.segment_index}} 段</b>
-        <small>本版已移除 · 原时段 {{segmentRange(item)}}</small><ScheduleEvidence :ids="item.evidence_ids" :case-id="evidenceCase(item)"/>
-      </div></article><div v-if="preview.unscheduled.length" class="schedule-unscheduled"><b>未排入本版（{{preview.unscheduled.length}} 项）</b><div v-for="item in preview.unscheduled" :key="item.task_id">{{item.title}}：{{reasonLabels[item.reason]||item.detail}}<ScheduleEvidence :ids="item.evidence_ids" :case-id="evidenceCase(item)"/></div></div></section>
+      </section>
+
+      <div v-if="rejected.length" class="ps-card rejected-panel">
+        <div v-for="item in rejected" :key="item.task_id" class="rejected-row">
+          <b>{{item.title}}</b>
+          <p>{{item.detail}}</p>
+          <ScheduleEvidence :ids="item.evidence_ids" :case-id="evidenceCase(item)"/>
+        </div>
+      </div>
+
+      <section v-if="preview" class="ps-card preview-panel" aria-label="排程建议">
+        <header class="preview-head">
+          <div>
+            <span class="text-label">排程建议</span>
+            <h3>{{preview.suggestions.length}} 个安排片段</h3>
+          </div>
+          <span v-if="comparison" class="ps-pill ps-pill--info">第 {{comparison.revision}} 版 → 第 {{preview.revision}} 版</span>
+        </header>
+
+        <div class="preview-actions">
+          <button type="button" class="button button--secondary button--small" :disabled="working||draftExpired||!!segmentEdit" @click="recalculate">保留固定片段并重算</button>
+          <button type="button" class="button button--primary button--small" :disabled="working||draftExpired||!!segmentEdit||!preview.suggestions.length" @click="confirmDraft">{{draftExpired?'草案已过时':'确认整份排程'}}</button>
+        </div>
+
+        <div class="seg-list">
+          <article v-for="item in preview.suggestions" :key="item.task_id+item.starts_at" class="seg-card"
+            :class="{'seg-card--fixed': item.fixed, 'seg-card--changed': !item.fixed && !!previousTime(item)}">
+            <div class="seg-card__top">
+              <div class="seg-card__name">
+                <b>{{item.title}}</b>
+                <span v-if="item.segment_count>1" class="seg-part-tag">第{{item.segment_index}}/{{item.segment_count}}段</span>
+              </div>
+              <span v-if="item.fixed" class="ps-pill">已固定</span>
+              <span v-else-if="comparison && previousTime(item)" class="ps-pill ps-pill--info">时间已调整</span>
+              <span v-else-if="comparison && !comparison.previousByKey.has(segmentKey(item))" class="ps-pill">本次新增</span>
+            </div>
+
+            <div v-if="comparison && previousTime(item)" class="seg-diff-strip">
+              <span class="seg-diff-old">重算前 {{previousTime(item)}}</span>
+              <span class="seg-diff-new">当前 {{segmentRange(item)}} · {{item.scheduled_minutes}} 分钟</span>
+            </div>
+            <div v-else class="seg-time-line">
+              <span>{{comparison ? '当前 ' : ''}}{{segmentRange(item)}}</span>
+              <span class="seg-time-dur">{{item.scheduled_minutes}} 分钟</span>
+            </div>
+
+            <div class="seg-card__foot">
+              <ScheduleEvidence :ids="item.evidence_ids" :case-id="evidenceCase(item)"/>
+              <button type="button" class="button button--secondary button--small" :disabled="working||draftExpired" @click="openSegment(item)">编辑片段</button>
+            </div>
+
+            <fieldset v-if="segmentEdit && segmentEdit.taskId===item.task_id && segmentEdit.index===item.segment_index"
+              class="seg-inline-editor" :disabled="working||draftExpired">
+              <legend class="visually-hidden">调整第 {{item.segment_index}} 段</legend>
+              <strong class="seg-editor-title">调整第 {{item.segment_index}} 段</strong>
+              <label class="ps-field-label">开始时间<input v-model="segmentEdit.start" type="datetime-local" :disabled="segmentEdit.wasFixed"></label>
+              <label class="seg-fix-check"><input v-model="segmentEdit.fixed" type="checkbox">固定片段时间</label>
+              <div class="seg-editor-btns">
+                <button type="button" class="button button--secondary button--small" @click="segmentEdit=null">取消编辑</button>
+                <button type="button" class="button button--primary button--small" :disabled="!segmentEdit.start" @click="saveSegment">保存草案新版</button>
+              </div>
+            </fieldset>
+          </article>
+
+          <article v-for="item in comparison?.removed" :key="'removed/'+segmentKey(item)" class="seg-card seg-card--removed">
+            <div class="seg-card__top">
+              <b>{{item.title}} · 第 {{item.segment_index}} 段</b>
+              <span class="ps-pill ps-pill--neutral">本版已移除</span>
+            </div>
+            <div class="seg-diff-old">原时段 {{segmentRange(item)}}</div>
+            <ScheduleEvidence :ids="item.evidence_ids" :case-id="evidenceCase(item)"/>
+          </article>
+        </div>
+
+        <div v-if="preview.unscheduled.length" class="schedule-unscheduled-box">
+          <b>未排入本版（{{preview.unscheduled.length}} 项）</b>
+          <div v-for="item in preview.unscheduled" :key="item.task_id" class="unscheduled-row">
+            <span>{{item.title}}：{{reasonLabels[item.reason]||item.detail}}</span>
+            <ScheduleEvidence :ids="item.evidence_ids" :case-id="evidenceCase(item)"/>
+          </div>
+        </div>
+      </section>
     </template>
+
     <AppBottomSheet :open="formOpen" :title="formTitle" @close="formOpen=false">
       <form class="form-card schedule-form" @submit.prevent="save">
         <label>标题<input v-model="form.title" required maxlength="200"></label>
@@ -480,12 +648,13 @@ watch([()=>props.caseId,()=>account.user?.id],()=>{selectedIds.value=[];extraTas
 </template>
 
 <style scoped>
+.plan-schedule { padding-bottom: 16px; }
 .schedule-event { display: block; cursor: default; }
-.event-detail { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 10px; align-items: center; width: 100%; min-height: 44px; text-align: left; }
-.event-detail span { grid-row: span 2; font-size: .8rem; }
+.event-detail { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 10px; align-items: center; width: 100%; min-height: 44px; text-align: left; border: 0; background: transparent; padding: 0; color: inherit; cursor: pointer; }
+.event-detail span { grid-row: span 2; font-size: .8rem; font-variant-numeric: tabular-nums; }
 .event-detail b { overflow-wrap: anywhere; }
-.event-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
-.event-actions button { min-height: 44px; }
+.event-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+
 .schedule-day-panel, .schedule-setup, .schedule-times {
   display: grid;
   min-width: 0;
@@ -496,6 +665,7 @@ watch([()=>props.caseId,()=>account.user?.id],()=>{selectedIds.value=[];extraTas
   border: 1px solid var(--color-border);
   border-radius: var(--radius-card);
   background: var(--color-surface);
+  box-shadow: var(--shadow-card);
 }
 .schedule-day-panel .schedule-toolbar,
 .schedule-day-panel .schedule-week,
@@ -511,11 +681,195 @@ watch([()=>props.caseId,()=>account.user?.id],()=>{selectedIds.value=[];extraTas
 .schedule-empty-day { padding-top: var(--space-3); border-top: 1px solid var(--color-border); }
 .schedule-empty-day h3, .schedule-empty-day p { margin: 0 0 var(--space-1); }
 .schedule-add { justify-self: start; }
+
 .schedule-setup { margin-top: var(--space-5); }
-.schedule-setup h2 { font-size: var(--text-section); }
-.schedule-setup fieldset { min-width: 0; }
-.schedule-setup small { overflow-wrap: anywhere; }
-.schedule-task-option { display: grid; gap: var(--space-1); }
+.schedule-setup > h2 { font-size: var(--text-section); }
+
+.ps-card {
+  min-width: 0;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  padding: 14px;
+  box-shadow: var(--shadow-card);
+  display: grid;
+  gap: 12px;
+}
+.candidate-panel, .rejected-panel, .preview-panel { margin-top: 14px; }
+.ps-fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: grid;
+  gap: 12px;
+}
+.ps-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ps-card__head h3 { margin: 0; font-size: 16px; font-weight: 800; }
+
+.ps-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--color-primary-soft);
+  color: var(--color-primary-strong);
+  font-size: 11px;
+  font-weight: 750;
+  white-space: nowrap;
+}
+.ps-pill--solid { background: var(--color-primary-strong); color: #fff; }
+.ps-pill--info { background: var(--color-info-soft); color: #1962a8; }
+.ps-pill--neutral { background: #eef3f2; color: var(--color-text-secondary); }
+
+.ps-field-label {
+  display: block;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--color-text-secondary);
+}
+.ps-extra-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+}
+.ps-load-btn { min-height: 41px; }
+
+.task-pick-list { display: grid; gap: 8px; }
+.schedule-task-option {
+  display: grid;
+  gap: 7px;
+  padding: 10px 11px;
+  border: 1px solid var(--color-border);
+  border-radius: 13px;
+  background: #fcfefe;
+  transition: background .15s ease, border-color .15s ease;
+}
+.schedule-task-option.checked {
+  background: #f1fbf8;
+  border-color: #88d5c2;
+}
+.task-pick-main {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  cursor: pointer;
+}
+.task-pick-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 750;
+  color: var(--color-text-primary);
+  overflow-wrap: anywhere;
+}
+.task-case-chip {
+  flex: none;
+  max-width: 44%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: #e4f2ef;
+  color: #216659;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.pref-inline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #f4faf8;
+  border: 1px solid #dfede9;
+}
+.pref-inline__label {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--color-text-primary);
+}
+.pref-hour-select {
+  width: 96px;
+  flex: none;
+  margin-top: 0;
+  padding: 7px 10px;
+  font-size: 14px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  background: var(--color-surface);
+}
+
+.schedule-fold {
+  min-width: 0;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 16px;
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+.schedule-fold > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 46px;
+  padding: 12px 14px;
+  background: #f9fdfc;
+  color: var(--color-primary-strong);
+  font-size: 14px;
+  font-weight: 750;
+  cursor: pointer;
+}
+.schedule-fold > summary::-webkit-details-marker { display: none; }
+.schedule-fold > summary::after { content: '⌄'; font-size: 14px; color: var(--color-text-secondary); }
+.schedule-fold[open] > summary { border-bottom: 1px solid #e9f2f0; }
+.schedule-fold[open] > summary::after { content: '⌃'; }
+.fold-body {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px 14px;
+}
+.schedule-fold > .surface-card {
+  margin: 0;
+  padding: 12px 14px 14px;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.schedule-fold :deep(.calendar-panel__head > h2) { display: none; }
+.ps-grid-2 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+}
+.ps-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 43px;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid #d7e5e1;
+  background: #fbfdfd;
+  color: var(--color-text-primary);
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
 .schedule-consent {
   display: grid;
   gap: var(--space-2);
@@ -539,31 +893,226 @@ watch([()=>props.caseId,()=>account.user?.id],()=>{selectedIds.value=[];extraTas
   font-size: var(--text-caption);
   line-height: 1.55;
 }
-.schedule-setup .schedule-actions { margin: 0; }
-.schedule-fold {
-  min-width: 0;
+.schedule-setup .schedule-actions { display: block; margin: 0; }
+
+/* 候选方案对比卡片 */
+.cand-list { display: grid; gap: 9px; }
+.cand-card {
+  display: grid;
+  gap: 9px;
+  padding: 11px 12px;
+  border: 1.5px solid var(--color-border);
+  border-radius: 14px;
   background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition: border-color .15s ease, box-shadow .15s ease, background .15s ease;
 }
-.schedule-fold > summary {
-  min-height: 44px;
-  padding: 12px 14px;
-  color: var(--color-primary-strong);
+.cand-card.selected {
+  border-color: var(--color-primary);
+  background: linear-gradient(155deg, #effbf7 0%, #ffffff 100%);
+  box-shadow: 0 6px 16px rgba(7, 133, 111, 0.11);
+}
+.cand-card__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.cand-card__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.cand-card__title b { font-size: 14.5px; }
+.cand-cost-pill {
+  flex: none;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  background: #edf5f3;
+  color: var(--color-text-primary);
+  font-size: 12px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.cand-card.selected .cand-cost-pill {
+  background: var(--color-primary-strong);
+  color: #fff;
+}
+.cand-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.cand-metric {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 9px;
+  border-radius: 9px;
+  background: rgba(238, 247, 245, 0.78);
+}
+.cand-card.selected .cand-metric { background: rgba(220, 246, 239, 0.58); }
+.cand-metric span { font-size: 11px; color: var(--color-text-secondary); white-space: nowrap; }
+.cand-metric strong { font-size: 12px; font-weight: 750; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cand-metric--diff { background: rgba(255, 241, 218, 0.75) !important; }
+.cand-metric--diff strong { color: #9c5308; }
+
+/* 排程建议与固定重算卡片 */
+.preview-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.preview-head h3 { margin: 2px 0 0; font-size: 17px; font-weight: 800; }
+.preview-actions {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  gap: 8px;
+}
+.preview-actions .button { width: 100%; }
+
+.seg-list { display: grid; gap: 9px; }
+.seg-card {
+  display: grid;
+  gap: 7px;
+  padding: 11px 12px;
+  border: 1px solid var(--color-border);
+  border-left: 3.5px solid #91beb2;
+  border-radius: 13px;
+  background: var(--color-surface);
+}
+.seg-card--fixed {
+  border-color: #bfe8dc;
+  border-left-color: var(--color-primary);
+  background: #f4fcf9;
+}
+.seg-card--changed {
+  border-color: #c8e0f8;
+  border-left-color: var(--color-info);
+  background: #f6faff;
+}
+.seg-card--removed {
+  border-left-color: var(--color-text-tertiary);
+  background: #f7f9f9;
+}
+.seg-card__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.seg-card__name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.seg-card__top b { font-size: 14.5px; overflow-wrap: anywhere; }
+.seg-part-tag {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: #eef4f2;
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  font-weight: 650;
+}
+.seg-time-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-primary);
+}
+.seg-time-dur {
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: #edf4f2;
+  color: var(--color-text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.seg-diff-strip {
+  display: grid;
+  gap: 4px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  background: #edf5ff;
+  border: 1px solid #d1e6fc;
+  font-variant-numeric: tabular-nums;
+}
+.seg-diff-old {
+  font-size: 11.5px;
+  color: var(--color-text-secondary);
+  text-decoration: line-through;
+}
+.seg-diff-new {
+  font-size: 12.5px;
+  font-weight: 750;
+  color: #096958;
+}
+.seg-card__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(226, 236, 233, 0.8);
+}
+
+.seg-inline-editor {
+  min-width: 0;
+  margin: 4px 0 0;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid #cfe2dc;
+  background: var(--color-surface);
+  display: grid;
+  gap: 8px;
+}
+.seg-editor-title { font-size: 12.5px; }
+.seg-fix-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
   font-weight: 650;
   cursor: pointer;
 }
-.schedule-fold > .form-card, .schedule-fold > .surface-card {
-  margin: 0;
-  padding: 2px 14px 14px;
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
+.seg-editor-btns {
+  display: grid;
+  grid-template-columns: 1fr 1.2fr;
+  gap: 7px;
 }
-.schedule-fold :deep(.surface-card > h2) { display: none; }
+.seg-editor-btns .button { width: 100%; }
+
+.rejected-row, .unscheduled-row {
+  display: grid;
+  gap: 4px;
+  font-size: 12.5px;
+}
+.rejected-row p { margin: 0; font-size: 12px; }
+.schedule-unscheduled-box {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--color-warning-soft);
+  color: #7d4e0d;
+  font-size: 12.5px;
+}
+
 .schedule-times input { max-width: 100%; }
 
-.schedule-preview > header { flex-wrap: wrap; }
-.schedule-preview > article small { font-size: .75rem; overflow-wrap: anywhere; }
-.schedule-preview > article > div { max-width: 100%; }
+@media (max-width: 360px) {
+  .ps-grid-2, .cand-metrics, .preview-actions { grid-template-columns: 1fr; }
+}
 </style>
