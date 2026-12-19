@@ -41,7 +41,7 @@ const profileExtra=ref(false);
 const orderedRequirements=computed(()=>[...(course.value?.requirements||[])].sort((a,b)=>requirementStates.indexOf(a.state)-requirementStates.indexOf(b.state)));
 const pendingCount=computed(()=>course.value?.requirements.filter(r=>r.state==='未记录'||r.state==='待核对').length||0);
 type RequirementInput={state:RequirementState;value:string;source:string};
-type Conflict={key:keyof CourseProfile|'requirement';label:string;original:string;latest:string;draft:string;latestValue:string|RequirementInput;draftValue:string|RequirementInput;choice:''|'latest'|'draft'};
+type Conflict={key:keyof CourseProfile|'requirement';label:string;original:string;latest:string;readonly draft:string;latestValue:string|RequirementInput;choice:''|'latest'|'draft'};
 const originalProfile=ref<CourseProfile|null>(null),originalRequirement=ref<RequirementInput|null>(null);
 const conflicts=ref<Conflict[]>([]),missingDraftTarget=ref(false);
 const unresolved=computed(()=>missingDraftTarget.value||conflicts.value.some(item=>!item.choice));
@@ -62,7 +62,7 @@ function reconcileDraft(latest:CoursePreview[]){
       if(local===before||local===saved)profile.value[key]=saved;
       else {
         const pending=previous.find(item=>item.key===key&&!item.choice);
-        if(saved!==before||pending)conflicts.value.push({key,label:profileFields[key],original:pending?.original??before,latest:saved,draft:local,latestValue:saved,draftValue:local,choice:''});
+        if(saved!==before||pending)conflicts.value.push({key,label:profileFields[key],original:pending?.original??before,latest:saved,get draft(){return profile.value[key]},latestValue:saved,choice:''});
       }
     }
     originalProfile.value=copy(current);if(profile.value.teacher||profile.value.location||profile.value.group)profileExtra.value=true;
@@ -74,15 +74,16 @@ function reconcileDraft(latest:CoursePreview[]){
     if(same(local,before)||same(local,saved))requirement.value=copy(saved);
     else {
       const pending=previous.find(item=>item.key==='requirement'&&!item.choice);
-      if(!same(saved,before)||pending)conflicts.value.push({key:'requirement',label:'课程要求（状态、内容与依据）',original:pending?.original??describeRequirement(before),latest:describeRequirement(saved),draft:describeRequirement(local),latestValue:saved,draftValue:local,choice:''});
+      if(!same(saved,before)||pending)conflicts.value.push({key:'requirement',label:'课程要求（状态、内容与依据）',original:pending?.original??describeRequirement(before),latest:describeRequirement(saved),get draft(){return describeRequirement(requirement.value)},latestValue:saved,choice:''});
     }
     originalRequirement.value=copy(saved);
   }
 }
 function chooseConflict(item:Conflict,choice:'latest'|'draft'){
-  const value=choice==='latest'?item.latestValue:item.draftValue;
-  if(item.key==='requirement')requirement.value=copy(value as RequirementInput);
-  else profile.value[item.key]=value as string;
+  if(choice==='latest'){
+    if(item.key==='requirement')requirement.value=copy(item.latestValue as RequirementInput);
+    else profile.value[item.key]=item.latestValue as string;
+  }
   item.choice=choice;
 }
 const requirementMode=ref<'quick'|'full'>('quick');
