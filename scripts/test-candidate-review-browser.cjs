@@ -26,6 +26,7 @@ const sample=()=>({id:'set',batch_id:'batch',analysis_version:1,batch_revision:2
     calls.push([request.method(),url.pathname]);
     let result;
     if(url.pathname==='/api/v1/cases')result=[{id:'existing',title:'已有合成事项',status:'review'}];
+    else if(url.pathname==='/api/v1/notice-candidate-sets/set')result=data;
     else if(url.pathname.endsWith('/candidate-sets/latest'))result=mode==='unsaved'?null:mode==='empty'?{...data,candidates:[]}:data;
     else if(request.method()==='PUT'&&url.pathname.endsWith('/decision')){
      const body=request.postDataJSON();
@@ -45,13 +46,15 @@ const sample=()=>({id:'set',batch_id:'batch',analysis_version:1,batch_revision:2
     const {setSession}=await import('/src/core/http.ts');setSession('synthetic-access','');
     const {useAccountStore}=await import('/src/stores/account.ts');useAccountStore().user={id:'synthetic-owner',email:'synthetic@example.com'};
    });
+   await page.getByRole('button',{name:'展开核对详情',exact:true}).click();
+   await page.getByRole('radio',{name:'新建事项',exact:false}).check();
    const title=page.getByLabel('事项标题',{exact:true});await title.waitFor();
    const save=page.getByRole('button',{name:'保存核对草稿',exact:true});
    await page.waitForFunction(()=>!document.querySelector('fieldset')?.disabled);
    await title.fill('人工核对标题');await save.click();await page.getByText('核对草稿已保存，尚未执行正式事项确认。').waitFor();
    await page.reload();
    await page.evaluate(async()=>{const {setSession}=await import('/src/core/http.ts');setSession('synthetic-access','');const {useAccountStore}=await import('/src/stores/account.ts');useAccountStore().user={id:'synthetic-owner',email:'synthetic@example.com'}});
-   await title.waitFor();assert.equal(await title.inputValue(),'人工核对标题');
+   await page.getByRole('button',{name:'展开核对详情',exact:true}).click();await title.waitFor();assert.equal(await title.inputValue(),'人工核对标题');
    await page.waitForFunction(()=>!document.querySelector('fieldset')?.disabled);
    mode='conflict';await title.fill('冲突后保留的输入');await save.click();await page.getByRole('alert').waitFor();
    assert.equal(await title.inputValue(),'冲突后保留的输入');assert.equal(await save.isDisabled(),true);
@@ -60,10 +63,10 @@ const sample=()=>({id:'set',batch_id:'batch',analysis_version:1,batch_revision:2
    assert.equal(await title.inputValue(),'冲突后保留的输入');
    await page.screenshot({path:path.join(output,`review-${width}.png`),fullPage:true});
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
-   mode='empty';await page.getByRole('button',{name:'重新读取并核对',exact:true}).click();await page.getByText('最新分析没有可办理候选，不回退显示旧版本。').waitFor();
-   mode='unsaved';await page.getByRole('button',{name:'重新读取并核对',exact:true}).click();await page.getByText('此批次尚未保存候选。读取不会触发生成，也不会用旧单事项结果代替。').waitFor();
+   mode='empty';await page.getByRole('button',{name:'手动读取最新版本',exact:true}).click();await page.getByText('最新分析没有可办理候选，不回退显示旧版本。').waitFor();
+   mode='unsaved';await page.getByRole('button',{name:'手动读取最新版本',exact:true}).click();await page.getByText('此批次尚未保存候选').waitFor();
    mode='ready';data.candidates[0].confirmation={action:'ignore',case_id:null};
-   await page.getByRole('button',{name:'重新读取并核对',exact:true}).click();await page.getByText('已正式忽略此候选，核对草稿不可再修改。').waitFor();
+   await page.getByRole('button',{name:'重新读取并核对',exact:true}).click();await page.getByRole('button',{name:'展开核对详情',exact:true}).click();await page.getByText('已正式忽略，核对草稿不可再修改。').waitFor();
    assert.equal(await title.isDisabled(),true);
    assert.equal(calls.filter(([method])=>method==='POST').length,0);
    assert.deepEqual(errors,[]);results.push({width,passed:true,requests:calls.length});await page.close();

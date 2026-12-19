@@ -55,13 +55,13 @@ async function login(page){await page.evaluate(async()=>{
    }else return reply({},404);
    return reply({data:value,request_id:'synthetic'});
   });
-  await page.goto(base+'/imports/batch/review');await login(page);
-  const consent=page.getByLabel('我已核对来源及处理方式，同意正式执行此项',{exact:true});
+  await page.goto(base+'/imports/batch/review');await login(page);await page.getByRole('button',{name:'展开核对详情'}).click();await page.getByRole('button',{name:'前往正式确认'}).click();
+  const consent=page.getByLabel('我已核对标题、来源和处理方式，同意正式执行此项',{exact:true});
   const confirm=page.getByRole('button',{name:'确认此项',exact:true});
   await consent.waitFor();assert.equal(await confirm.isDisabled(),true);assert.equal(posts.length,0);
-  await page.waitForFunction(()=>!document.querySelector('fieldset')?.disabled);
+
   await consent.check();await confirm.click();await page.getByText('待核实的确认请求',{exact:true}).waitFor();
-  assert.equal(posts.length,1);assert.equal(await page.getByLabel('事项标题',{exact:true}).isDisabled(),true);
+  assert.equal(posts.length,1);assert.equal(await page.getByRole('button',{name:'确认此项',exact:true}).isDisabled(),true);
   await page.screenshot({path:path.join(output,`unknown-${width}.png`),fullPage:true});
   await page.reload();await login(page);await page.getByRole('button',{name:'查询原回执',exact:true}).waitFor();
   assert.equal(posts.length,1);
@@ -73,11 +73,11 @@ async function login(page){await page.evaluate(async()=>{
   assert.equal(await page.getByRole('button',{name:'查询原回执',exact:true}).count(),0);
   assert.equal(await page.getByRole('link',{name:'继续核对事项行动',exact:true}).getAttribute('href'),'/cases/new-case/analysis');
   for(const action of ['ignore','link_case']){
-   data=sample(action);await page.reload();await login(page);await consent.waitFor();
-   await page.waitForFunction(()=>!document.querySelector('fieldset')?.disabled);
+   data=sample(action);await page.reload();await login(page);await page.getByRole('button',{name:'展开核对详情'}).click();await page.getByRole('button',{name:'前往正式确认'}).click();await consent.waitFor();
+
    await consent.check();await page.getByRole('button',{name:action==='ignore'?'正式忽略此项':'确认此项',exact:true}).click();
    await page.getByText(action==='ignore'?'已正式忽略此候选。':'事项已确认；请打开事项继续核对日期与行动，随后才会生成任务。',{exact:true}).waitFor();
-   assert.equal(await page.getByLabel('事项标题',{exact:true}).isDisabled(),true);
+   await page.getByRole('button',{name:'返回候选核对',exact:false}).click();assert.equal(await page.getByLabel('事项标题',{exact:true}).isDisabled(),true);
   }
   assert.equal(reviewReads,1);assert.equal(posts.length,4);assert.deepEqual(posts[2].source_refs,[]);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
