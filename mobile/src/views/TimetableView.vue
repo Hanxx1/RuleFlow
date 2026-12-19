@@ -134,7 +134,7 @@ async function confirmImport(){
   if(saving.value || !ready.value || !selectedRows.value.some(hasImportChange))return;
   try{
     if(data.value.revision!==previewRevision.value)throw Error('课程表已变化，请重新预览');
-    await persist(applyImport(data.value.courses,selectedRows.value),'已保存确认的课程。');
+    await persist(applyImport(data.value.courses,selectedRows.value),'');
   }catch(e:any){error.value=e.message}
 }
 function resolveMeeting(row:ImportRow,choice:string){
