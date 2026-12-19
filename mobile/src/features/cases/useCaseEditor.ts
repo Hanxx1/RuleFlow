@@ -1,4 +1,5 @@
 import {ref, watch, type Ref} from 'vue';
+import {useAccountStore} from '../../stores/account';
 import {useCasesStore} from './store';
 
 export function useCaseEditor(caseId: Readonly<Ref<string>>, pageError: Ref<string>) {
@@ -7,7 +8,7 @@ export function useCaseEditor(caseId: Readonly<Ref<string>>, pageError: Ref<stri
   const draft = ref({title: '', category: 'other', status: 'draft', deadline: ''});
   let saveVersion = 0;
 
-  watch(caseId, () => {
+  watch(() => [caseId.value, useAccountStore().user?.id], () => {
     saveVersion++;
     editing.value = false;
     saving.value = false;
@@ -23,6 +24,7 @@ export function useCaseEditor(caseId: Readonly<Ref<string>>, pageError: Ref<stri
   }
 
   async function saveCase() {
+    if(saving.value)return;
     const version = ++saveVersion;
     saving.value = true;
     pageError.value = '';
