@@ -20,14 +20,23 @@ function courseOccurrences(courses:Course[],window?:{from:string;to:string}){
   result.push({id:c.id+':'+day,title:c.title,kind:'course',starts_at:day+'T'+c.startTime+':00+08:00',ends_at:day+'T'+c.endTime+':00+08:00',evidence_ids:[c.evidence.id],quote:c.evidence.text});
  }}return result.sort((a,b)=>a.starts_at.localeCompare(b.starts_at));
 }
-export function courseConflicts(courses:Course[]){
- const blocks=courseOccurrences(courses);
- let latestEnd='';
- return blocks.filter(block=>{
-  const overlaps=block.starts_at<latestEnd;
-  if(block.ends_at>latestEnd)latestEnd=block.ends_at;
-  return overlaps;
+export function timetableOverlaps(courses:Course[]){
+ const blocks = courseOccurrences(courses);
+ const courseIds = new Set<string>();
+ let latest: (typeof blocks)[number] | undefined;
+ const occurrences = blocks.filter(block => {
+   const overlaps = latest !== undefined && block.starts_at < latest.ends_at;
+   if (overlaps) {
+     // Occurrence IDs append ":YYYY-MM-DD" to the original course ID.
+     for (const id of [latest.id, block.id]) courseIds.add(id.slice(0, id.lastIndexOf(':')));
+   }
+   if (!latest || block.ends_at > latest.ends_at) latest = block;
+   return overlaps;
  });
+ return {occurrences, courseIds};
+}
+export function courseConflicts(courses:Course[]){
+ return timetableOverlaps(courses).occurrences;
 }
 export function parseTimetableText(text:string,semesterStart:string,semesterEnd:string){
  const result:Course[]=[],unparsed:string[]=[];for(const raw of text.split(/\r?\n/).filter(s=>s.trim())){
