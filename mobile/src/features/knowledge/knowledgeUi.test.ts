@@ -72,3 +72,20 @@ it('uncertain deletion invalidates old search hits when readback confirms absenc
  await page.reconcileDelete();
  expect(page.result.value).toBeNull();expect(page.deleteTarget.value).toBeNull();expect(page.deleteUnknown.value).toBe(false);
 });
+
+it('returns to results on search and resets the document panel on identity change',async()=>{
+  const {page,account}=await open(Library);
+  page.documentsOpen.value=true;
+  page.query.value='排名';
+  await nextTick();
+  vi.mocked(api).mockResolvedValueOnce({items:[chunk]});
+  await page.search();
+  expect(page.documentsOpen.value).toBe(false);
+  expect(page.searched.value).toBe('排名');
+  page.documentsOpen.value=true;
+  account.user={id:'b',email:'b@example.invalid'};
+  await nextTick();
+  expect(page.documentsOpen.value).toBe(false);
+  expect(page.result.value).toBeNull();
+  expect(page.query.value).toBe('');
+});
