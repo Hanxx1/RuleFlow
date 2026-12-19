@@ -1,9 +1,11 @@
 import {beforeEach,describe,it,expect,vi} from 'vitest';
 import {createPinia,setActivePinia} from 'pinia';
 import {useCasesStore} from './store';
+import {clearSession, setSession} from '../../core/http';
 import {emptyWorkspace,formAssertions} from '../../services/clientWorkspace';
 const mocks=vi.hoisted(()=>({api:vi.fn(),workspace:vi.fn(),account:{user:{id:'owner'} as {id:string}|null}}));
 vi.mock('../account/request',()=>({accountApi:mocks.api}));
+vi.mock('../../core/native/reminders', () => ({updateTaskReminders: async () => ''}));
 vi.mock('../../stores/account',()=>({useAccountStore:()=>mocks.account}));
 vi.mock('../../services/clientWorkspace',async importOriginal=>({...await importOriginal<any>(),loadWorkspace:mocks.workspace}));
 function deferred(){let resolve!:(value:any)=>void;const promise=new Promise<any>(yes=>{resolve=yes});return {promise,resolve}}
@@ -42,4 +44,51 @@ describe('RF-023 selected case and evidence read isolation',()=>{
   const loading=store.loadOne('first');mocks.account.user={id:'other'};old.resolve({id:'first'});await loading;
   expect(store.selected).toBeNull();expect(store.resources).toBeNull();
  });
+});
+
+it('keeps the new plan when a previous case finishes reading late', async () => {
+  const store = useCasesStore();
+  const previous = deferred();
+  mocks.api.mockReturnValueOnce(previous.promise);
+  const oldRead = store.loadPlan('first');
+  mocks.api.mockResolvedValueOnce({id: 'second'});
+  await store.loadOne('second');
+  const current = {ordered_tasks: [{id: 'second-task'}]};
+  mocks.api.mockResolvedValueOnce(current);
+  await store.loadPlan('second');
+  previous.resolve({ordered_tasks: [{id: 'first-task'}]});
+  await oldRead;
+  expect(store.plan).toEqual(current);
+});
+
+it.each(['task update', 'plan refresh'])('keeps the next case plan valid after a late %s', async pending => {
+  const store = useCasesStore();
+  store.selected = {id: 'first'};
+  const late = deferred(), next = deferred();
+  setSession('test-access', 'test-refresh');
+  try {
+    if (pending === 'plan refresh') mocks.api.mockResolvedValueOnce({});
+    mocks.api.mockReturnValueOnce(late.promise);
+    const updating = store.setTask('first-task', 'done');
+    if (pending === 'plan refresh') {
+      await vi.waitFor(() => expect(mocks.api).toHaveBeenCalledWith('/api/v1/cases/first/plan'));
+    }
+
+    mocks.api.mockResolvedValueOnce({id: 'second'}).mockReturnValueOnce(next.promise);
+    await store.loadOne('second');
+    const selection = store.selectionRequest;
+    const reading = store.loadPlan('second');
+    late.resolve({ordered_tasks: []});
+    await updating;
+
+    const plan = {ordered_tasks: [{id: 'second-task'}]};
+    next.resolve(plan);
+    expect(await reading).toEqual(plan);
+    expect(store.plan).toEqual(plan);
+    expect(store.selected.id).toBe('second');
+    expect(store.selectionRequest).toBe(selection);
+    expect(mocks.api.mock.calls.filter(([path]) => path.startsWith('/api/v1/cases/second'))).toHaveLength(2);
+  } finally {
+    clearSession();
+  }
 });
