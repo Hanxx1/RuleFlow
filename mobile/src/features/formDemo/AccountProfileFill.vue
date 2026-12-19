@@ -104,9 +104,9 @@ onBeforeUnmount(()=>{read++})
 </template>
 
 <style scoped>
-.profile-fill{border:1px solid #e0e7f0;border-radius:.7rem;padding:.7rem;margin-bottom:1rem}
+.profile-fill{border:1px solid var(--color-border);border-radius:var(--radius-sm);padding:.7rem;margin-bottom:1rem}
 .profile-fill h3{margin:0 0 .5rem}
 .profile-fill li{overflow-wrap:anywhere}
-.profile-fill button{border:1px solid #c6d5e8;background:#eef5ff;color:#1a4782;border-radius:.55rem;padding:.55rem .7rem;font:inherit}
+.profile-fill button{border:1px solid var(--color-border);background:var(--color-surface-secondary);color:var(--color-text-primary);border-radius:var(--radius-sm);padding:.55rem .7rem;font:inherit}
 .profile-fill button:disabled{opacity:.55}
 </style>
