@@ -92,8 +92,10 @@ describe('public benchmark screens',()=>{
       expect(html).toMatch(/<h1[^>]*>知识库<\/h1>/);
       expect(html).toContain('管理和检索校园规则、课程知识资料。');
     }
-    expect(signed).toContain('导入到知识库');
-    expect(signed).toContain('检索校园规则和课程资料');
+    expect(signed).toContain('导入资料');
+    expect(signed).toContain('检索规则与知识原文');
+    expect(signed.indexOf('知识检索')).toBeLessThan(signed.indexOf('已导入资料'));
+    expect(signed).toContain('课程范围检索与具体课程筛选尚未接通');
   });
 
   it('allows privacy access from the guest hub and preserves signed-in security routes',async()=>{
