@@ -53,8 +53,7 @@ async function run(){
       const current=await workspace.loadWorkspace('offline');
       await workspace.saveWorkspace({...current,supplement:'另一页面的合成修改'});
     });
-    await button('保留修改').click();
-    await page.getByRole('alert').waitFor();
+    assert.equal(await button('保留修改').isDisabled(),true); // Observed external change blocks stale submission before the IndexedDB CAS.
     assert.equal(await page.getByLabel('要求内容',{exact:true}).inputValue(),'用户记录：每周提交练习');
     await button('读取最新记录，保留草稿').click();
     await page.getByText('已读取最新记录，本次输入仍保留；请核对后再保存。',{exact:true}).waitFor();
