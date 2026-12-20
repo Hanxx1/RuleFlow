@@ -2,7 +2,8 @@ import {api} from '../../core/http';
 
 export type DecisionAction='create_case'|'link_case'|'ignore';
 export interface CandidateDecision {action:DecisionAction;title:string;source_refs:string[];target_case_id:string|null}
-export function sameCandidateDecision(a:CandidateDecision|undefined,b:CandidateDecision|null|undefined){
+export type CandidateDraft=Omit<CandidateDecision,'action'>&{action:DecisionAction|''};
+export function sameCandidateDecision(a:CandidateDraft|undefined,b:CandidateDraft|null|undefined){
  return !!a&&!!b&&a.action===b.action&&a.title===b.title&&a.target_case_id===b.target_case_id&&
   a.source_refs.length===b.source_refs.length&&a.source_refs.every(ref=>b.source_refs.includes(ref));
 }
