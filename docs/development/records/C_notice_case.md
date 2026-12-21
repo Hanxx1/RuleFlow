@@ -1507,6 +1507,16 @@ W07 课程上下文接收及逐项归属/服务端授权契约待 A 协调 C/B/D
 6. 运行证据：本分支上述测试和本次 Codex 会话输出，远端 CI 以新 Head 的 Actions 记录为准。
 7. 未完成与限制：仅验证本次评审场景，未做 Android 真机验收，未合入主线。
 
+### 2026-12-19 续记｜C07 课程列表与要求页优化
+
+1. 任务信息：C，CM-002 课程前端，在 #116 的 `d312605` 上建立 `feat/CM-002-course-page-polish`，本地已验证。
+2. 技术实现：修改 `CoursePreview.vue`，新增 `CourseIcon.vue`、`coursePresentation.ts` 及对应测试。按学期列出教师、地点和要求统计，课程标题匹配本地图标，颜色按课程 ID 固定。要求页提供四态标记、编辑、自定义要求和分层历史。
+3. 设计与关键决策：未记录与待核对分计，明确无要求保留独立语义。保留身份、备份、读取恢复和草稿冲突保护，不更改 Workspace 或本机课表。
+4. 问题及解决：历史记录全部展开挤压其他要求，改为先显示上次内容与依据，再展开更早记录。详情保留可访问的编辑按钮。
+5. 测试与验证：Windows / Node 24.20，`npm.cmd --prefix mobile test -- --minWorkers=1 --maxWorkers=2 features/courses` 12 文件 111 条通过，`npm.cmd --prefix mobile run build` 通过（既有 CJS 与大包提示）。在 main 248cfbf 与两条页面分支组合的隔离副本上运行 `test-c07-courses-browser.cjs` 21 组及 `test-c07-p2-browser.cjs` 19 项通过。Edge 320/390/430px 实测筛选、历史展开和自定义要求，无横向溢出。
+6. 运行证据：仓库外工作区 `课程与知识库_前端实测/` 的 a、b 截图，`.figure11-run/check-courses/browser-results.json` 和 `.figure11-run/check-p2/results.json`，本次 Codex 会话输出。
+7. 未完成与限制：依赖 #116 的页面版本，仅本地 Web 和合成课程。未执行 Android 真机、远端 CI 或主线合入，本次未扩大跨模块范围。
+
 ## 当前进度与下一工作入口（2026-11-10 历史快照）
 
 本节只索引下方原任务记录，不新建平行验收结论。当时安排为：**暂停 CM 开发，先完成 C 的近期 RF 工作**；后续已恢复 CM 页面开发，最新进展见上方 CM-002 的 11-12 补记。团队任务编号、分工、检查点及验收标准保持原约定。
