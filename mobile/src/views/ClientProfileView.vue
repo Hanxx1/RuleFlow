@@ -102,10 +102,16 @@ async function persist(next:typeof data.value,current:()=>boolean){
 }
 async function saveForm(){return runSave(async current=>{
   const normalized=profilePayload(draft.value).facts;
-  const fresh=formAssertions(normalized,draftScope.value,draftUntil.value||null);
+  const before=profilePayload(baseline.form).facts;
+  const changed=new Set([...Object.keys(before),...Object.keys(normalized)].filter(field=>
+    JSON.stringify(before[field])!==JSON.stringify(normalized[field])
+  ));
+  const replaced=(a:Assertion)=>a.source==='form'&&a.scope===draftScope.value&&changed.has(a.field);
+  const edits=Object.fromEntries(Object.entries(normalized).filter(([field])=>changed.has(field)));
+  const fresh=formAssertions(edits,draftScope.value,draftUntil.value||null);
   const next=copy(baseline);
-  next.history=[...next.history,{at:new Date().toISOString(),assertions:next.assertions.filter(a=>a.source==='form'&&a.scope===draftScope.value)}].slice(-500);
-  next.assertions=[...next.assertions.filter(a=>a.source!=='form'||a.scope!==draftScope.value),...fresh];
+  next.history=[...next.history,{at:new Date().toISOString(),assertions:next.assertions.filter(replaced)}].slice(-500);
+  next.assertions=[...next.assertions.filter(a=>!replaced(a)),...fresh];
   next.form=normalized;
   if(!await persist(next,current)||!current())return;
   scope.value=draftScope.value;
@@ -155,7 +161,7 @@ function backup(){const blob=new Blob([exportWorkspace(data.value)],{type:'appli
 async function restore(event:Event){const file=(event.target as HTMLInputElement).files?.[0];if(!file)return;const identity=owner.value;(event.target as HTMLInputElement).value='';return runSave(async current=>{
   const raw=await file.text();
   if(!current())return;
-  const restored=await importWorkspace(raw,identity);
+  const restored=await importWorkspace(raw,identity,indexedWorkspace,current);
   if(current()){data.value=restored;
   message.value='本机资料已恢复。'}
 })}

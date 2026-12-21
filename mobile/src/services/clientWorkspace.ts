@@ -42,4 +42,4 @@ export function resolvedFacts(workspace:Workspace,scope='',today=new Date(Date.n
  return {facts,evidence,conflicts};
 }
 export function exportWorkspace(value:Workspace){return JSON.stringify(validateWorkspace(value,value.owner),null,2)}
-export async function importWorkspace(raw:string,owner:string,storage=indexedWorkspace){if(raw.length>2_000_000)throw Error('备份过大');const data=upgradeWorkspace(JSON.parse(raw),owner),current=await loadWorkspace(owner,storage);if(current.courseProfiles.length||data.courseProfiles.length)throw Error('课程恢复预览尚未开放，不能直接恢复或覆盖课程档案');return saveWorkspace({...data,revision:current.revision},storage)}
+export async function importWorkspace(raw:string,owner:string,storage=indexedWorkspace,canWrite?:()=>boolean){if(raw.length>2_000_000)throw Error('备份过大');const data=upgradeWorkspace(JSON.parse(raw),owner),current=await loadWorkspace(owner,storage);if(current.courseProfiles.length||data.courseProfiles.length)throw Error('课程恢复预览尚未开放，不能直接恢复或覆盖课程档案');return saveWorkspace({...data,revision:current.revision},storage,canWrite)}

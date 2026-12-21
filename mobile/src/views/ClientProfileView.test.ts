@@ -1,7 +1,7 @@
 import {beforeEach,expect,it,vi} from 'vitest';
 import {createRenderer,defineComponent,h,reactive,nextTick} from 'vue';
 import ClientProfileView from './ClientProfileView.vue';
-import {loadWorkspace,saveWorkspace,emptyWorkspace,resolvedFacts,formAssertions} from '../services/clientWorkspace';
+import {indexedWorkspace,loadWorkspace,saveWorkspace,emptyWorkspace,resolvedFacts,formAssertions} from '../services/clientWorkspace';
 
 const account=reactive({user:{id:'a'}});
 vi.mock('../stores/account',()=>({useAccountStore:()=>account}));
@@ -101,4 +101,39 @@ it('blocks editing on failure until retry succeeds',async()=>{
   await view.reload();
   view.startEdit();
   expect(view.panel.value).toBe('edit');
+});
+
+it('preserves a separately confirmed school card when editing only major',async()=>{
+  const saved={...emptyWorkspace('a'),form:{school:'Old',major:'Math'}};
+  saved.assertions=formAssertions(saved.form);
+  vi.mocked(loadWorkspace).mockResolvedValueOnce(saved);
+  const view=mount();
+  await nextTick();
+  view.startCard(saved.assertions[0]);
+  view.cardValue('New');
+  view.cardDraft.value.validUntil='2099-12-31';
+  await view.saveCard(true);
+  const school={...view.data.value.assertions[0]};
+  expect(school).toMatchObject({value:'New',confirmed:true,validUntil:'2099-12-31'});
+  view.startEdit();
+  view.draft.value.major='Physics';
+  await view.saveForm();
+  const next=vi.mocked(saveWorkspace).mock.calls[1][0];
+  expect(next.assertions.filter(a=>a.field==='school')).toEqual([school]);
+  expect(resolvedFacts(next).facts).toMatchObject({school:'New',major:'Physics'});
+});
+
+it('blocks a restore invalidated while reading the workspace',async()=>{
+  const read=vi.spyOn(indexedWorkspace,'read').mockResolvedValue(null);
+  const commit=vi.spyOn(indexedWorkspace,'commit').mockResolvedValue(undefined);
+  try{
+    const view=mount();
+    await nextTick();
+    const pending=view.restore({target:{files:[{text:async()=>JSON.stringify(emptyWorkspace('a'))}]}});
+    await Promise.resolve();
+    expect(read).toHaveBeenCalledWith('a');
+    view.startEdit();
+    await pending;
+    expect(commit).not.toHaveBeenCalled();
+  }finally{vi.restoreAllMocks()}
 });
