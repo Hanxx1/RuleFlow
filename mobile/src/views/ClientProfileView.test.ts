@@ -125,7 +125,7 @@ it('preserves a separately confirmed school card when editing only major',async(
 
 it('blocks a restore invalidated while reading the workspace',async()=>{
   const read=vi.spyOn(indexedWorkspace,'read').mockResolvedValue(null);
-  const commit=vi.spyOn(indexedWorkspace,'commit').mockResolvedValue(undefined);
+  const commit=vi.spyOn(indexedWorkspace as Required<typeof indexedWorkspace>,'commit').mockResolvedValue(undefined);
   try{
     const view=mount();
     await nextTick();
