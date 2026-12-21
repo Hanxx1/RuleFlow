@@ -30,7 +30,8 @@ function timetableReturnTo({from, case: caseId}: LocationQuery): RouteLocationRa
 }
 
 const account=useAccountStore(),owner=computed(()=>account.user?.id||'offline'),data=ref(emptyWorkspace(owner.value)),error=ref(''),message=ref('');
-const semesterStart=ref('2026-09-07'),semesterEnd=ref('2027-01-10'),text=ref(''),rows=ref<ImportRow[]>([]),unparsed=ref<string[]>([]),consent=ref(false),file=ref<File|null>(null);
+type PreviewRow=ImportRow & {edited?:{weekday:boolean; parity:boolean; time:boolean; weeks:boolean}};
+const semesterStart=ref('2026-09-07'),semesterEnd=ref('2027-01-10'),text=ref(''),rows=ref<PreviewRow[]>([]),unparsed=ref<string[]>([]),consent=ref(false),file=ref<File|null>(null);
 const form=ref({title:'',weekday:1,startTime:'08:00',endTime:'10:00',startWeek:1,endWeek:18,parity:'all' as Course['parity']});
 const previewRevision=ref(-1),saving=ref(false),ready=ref(false);
 const selected=ref<string[]>([]);
@@ -137,13 +138,26 @@ async function confirmImport(){
     await persist(applyImport(data.value.courses,selectedRows.value),'');
   }catch(e:any){error.value=e.message}
 }
-function resolveMeeting(row:ImportRow,choice:string){
+function resolveMeeting(row:PreviewRow,choice:string){
   const next=chooseMeeting(row,choice);
-  rows.value=rows.value.map(item=>item===row?next:item);
+  // Always read the current inputs for edited fields, even when they match a target's saved corrections.
+  const baseline=row.before ? chooseMeeting(row,row.before.id).draft : row.source;
+  const {weekday,startTime,endTime,startWeek,endWeek,parity}=row.draft;
+  const edited={
+    weekday:row.edited?.weekday || weekday!==baseline.weekday,
+    parity:row.edited?.parity || parity!==baseline.parity,
+    time:row.edited?.time || startTime!==baseline.startTime || endTime!==baseline.endTime,
+    weeks:row.edited?.weeks || startWeek!==baseline.startWeek || endWeek!==baseline.endWeek,
+  };
+  if(edited.weekday)next.draft.weekday=weekday;
+  if(edited.parity)next.draft.parity=parity;
+  if(edited.time)Object.assign(next.draft,{startTime,endTime});
+  if(edited.weeks)Object.assign(next.draft,{startWeek,endWeek});
+  rows.value=rows.value.map(item=>item===row?{...next,edited}:item);
   selected.value=selected.value.filter(id=>id!==row.source.id);
   if(choice)selected.value.push(row.source.id);
 }
-function toggleImportRow(row:ImportRow, checked:boolean){
+function toggleImportRow(row:PreviewRow, checked:boolean){
   if(row.kind==='ambiguous' && row.options){
     resolveMeeting(row, checked ? 'new' : '');
     return;
@@ -151,8 +165,8 @@ function toggleImportRow(row:ImportRow, checked:boolean){
   const id=row.source.id;
   selected.value=checked ? [...new Set([...selected.value,id])] : selected.value.filter(item=>item!==id);
 }
-function ruleText(c:Course){
-  return '周'+'一二三四五六日'[c.weekday-1]+' '+c.startTime+'–'+c.endTime+' · 第'+c.startWeek+'–'+c.endWeek+'周 · '+({all:'每周',odd:'单周',even:'双周'}[c.parity]);
+function ruleText(c:Course,separator=' · '){
+  return [timeSlotText(c),`第${c.startWeek}–${c.endWeek}周`,parities[c.parity]].join(separator);
 }
 function timeSlotText(c:Course){
   return '周'+'一二三四五六日'[c.weekday-1]+' '+c.startTime+'–'+c.endTime;
@@ -320,6 +334,12 @@ function cancelDate(course:Course,event:Event){
                 <span class="slot-text">{{ timeSlotText(row.draft) }}</span>
                 <span class="week-pill">{{ weekMetaText(row.draft) }}</span>
               </div>
+              <label v-if="row.options?.length" class="meeting-choice">同名课次
+                <select :value="row.before?.id || 'new'" @change="resolveMeeting(row,($event.target as HTMLSelectElement).value)">
+                  <option value="new">新增课次</option>
+                  <option v-for="option in row.options" :key="option.course.id" :value="option.course.id">替换 {{ ruleText(option.course,' ') }}</option>
+                </select>
+              </label>
               <div class="import-card__foot">
                 <label class="import-check">
                   <input type="checkbox" :checked="selected.includes(row.source.id)"
@@ -418,6 +438,7 @@ function cancelDate(course:Course,event:Event){
 .import-card__meta { display:flex; flex-wrap:wrap; align-items:center; gap:6px; font-variant-numeric:tabular-nums; }
 .slot-text { font-size:13px; font-weight:700; color:var(--color-text-primary); }
 .week-pill { padding:2px 8px; border-radius:var(--radius-pill); background:#edf4f2; color:var(--color-text-secondary); font-size:11.5px; font-weight:600; }
+.meeting-choice select { font-size:13px; padding:9px 8px; }
 .import-card__foot { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; padding-top:8px; border-top:1px solid #edf3f1; }
 .import-check { display:inline-flex !important; align-items:center; gap:7px; font-size:12.5px !important; font-weight:700 !important; cursor:pointer; }
 .adjust-fold { flex:none; max-width:100%; }

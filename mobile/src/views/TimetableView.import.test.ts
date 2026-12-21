@@ -1,4 +1,6 @@
-import {createApp,effectScope,ssrContextKey} from 'vue';
+import {createApp,createSSRApp,effectScope,ssrContextKey,type SetupContext} from 'vue';
+import {renderToString} from 'vue/server-renderer';
+import {createMemoryHistory,createRouter} from 'vue-router';
 import {expect,it,vi} from 'vitest';
 import TimetableView from './TimetableView.vue';
 import {emptyWorkspace,loadWorkspace,saveWorkspace} from '../services/clientWorkspace';
@@ -7,6 +9,7 @@ import {requirePrivacyReview} from '../services/privacyGuard';
 import {courseConflicts,parseTimetableText} from '../services/timetable';
 import {applyImport,chooseMeeting,hasImportChange,previewImport} from '../services/timetableImport';
 
+vi.mock('../components/AppBottomSheet.vue',()=>({default:(_:unknown,{slots}:SetupContext)=>slots.default?.()}));
 vi.mock('../core/http',()=>({api:vi.fn()}));
 vi.mock('../services/privacyGuard',()=>({requirePrivacyReview:vi.fn()}));
 vi.mock('../stores/account',()=>({useAccountStore:()=>({user:{id:'owner'},signedIn:true})}));
@@ -137,6 +140,63 @@ async function withPage(run:(page:any)=>Promise<void>){
   const page=app.runWithContext(()=>scope.run(()=>(TimetableView as any).setup({}, {expose:()=>{}})));
   try{await page.reload();await run(page)}finally{scope.stop()}
 }
+
+it('offers the saved same-name meetings and replaces only the selected one',()=>withPage(async page=>{
+  const target=page.data.value.courses[0];
+  target.cancelledDates=['2026-10-05'];
+  const [other]=parse(first.replace('周一','周二'));
+  page.data.value.courses.push(other);
+  page.openPanel('import',{currentTarget:null});
+  page.text.value=moved;page.parse();
+  const router=createRouter({history:createMemoryHistory(),routes:[
+    {path:'/:pathMatch(.*)*',component:{render:()=>null}},
+  ]});
+  const html=await renderToString(createSSRApp({...TimetableView,setup:()=>page}).use(router));
+  expect(html).toContain('新增课次');
+  expect(html).toContain(`value="${target.id}"`);
+  expect(html).toContain('替换 周一 08:00–10:00');
+  expect(html).toContain('替换 周二 08:00–10:00');
+  expect(page.selectedRows.value).toHaveLength(0);
+  page.resolveMeeting(page.displayRows.value[0],target.id);
+  expect(saveWorkspace).not.toHaveBeenCalled();
+  await page.confirmImport();
+  expect(vi.mocked(saveWorkspace).mock.calls[0][0].courses).toEqual([
+    expect.objectContaining({id:target.id,weekday:3,startTime:'10:00',endTime:'12:00',
+      cancelledDates:['2026-10-05'],evidence:{id:target.evidence.id,text:moved}}),
+    other,
+  ]);
+}));
+
+it('saves the edited preview when a same-name meeting is checked after adjusting its slot',()=>withPage(async page=>{
+  const original=page.data.value.courses[0];
+  page.text.value=moved;page.parse();
+  const row=page.displayRows.value[0];
+  const edits={weekday:4,startTime:'10:15',endTime:'11:45',startWeek:2,endWeek:16,parity:'even'};
+  Object.assign(row.draft,edits);
+  page.toggleImportRow(row,true);
+  expect(page.selectedRows.value[0].draft).toMatchObject(edits);
+  await page.confirmImport();
+  expect(vi.mocked(saveWorkspace).mock.calls[0][0].courses).toEqual([
+    original,expect.objectContaining({...edits,id:row.source.id,evidence:row.source.evidence}),
+  ]);
+}));
+
+it('keeps preview edits but leaves saved corrections and cancellations with their meeting when switching back to new',()=>withPage(async page=>{
+  const target=page.data.value.courses[0];
+  const times={startTime:'10:15',endTime:'11:45'};
+  Object.assign(target,times,{startWeek:3,cancelledDates:['2026-10-05']});
+  page.text.value=moved;page.parse();
+  const current=()=>page.displayRows.value[0];
+  Object.assign(current().draft,times,{parity:'even'});
+  page.resolveMeeting(current(),target.id);
+  expect(current().draft).toMatchObject({...times,id:target.id,startWeek:3,cancelledDates:target.cancelledDates});
+  current().draft.parity='odd';
+  page.resolveMeeting(current(),'new');
+  await page.confirmImport();
+  expect(vi.mocked(saveWorkspace).mock.calls[0][0].courses).toEqual([
+    target,expect.objectContaining({...times,parity:'odd',startWeek:1,cancelledDates:[]}),
+  ]);
+}));
 
 it('captures confirmed values before delayed storage and isolates failed manual edits',()=>withPage(async page=>{
   page.text.value=second;page.parse();
