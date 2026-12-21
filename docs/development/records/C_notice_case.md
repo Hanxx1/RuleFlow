@@ -239,6 +239,16 @@ Windows、实际 `node --version` 为 v24.20.0、Python 3.12.14，复用本机�
 6. 运行证据：本分支上述测试和本次 Codex 会话输出，远端 CI 以新 Head 的 Actions 记录为准。
 7. 未完成与限制：仅验证本次评审场景，未做 Android 真机验收，未合入主线。
 
+### 2026-12-19 续记｜C05 个人知识库检索页优化
+
+1. 任务信息：C，RF-050 知识检索前端，在 #114 的 `92329f9` 上建立 `feat/RF-050-knowledge-page-polish`，本地已验证。
+2. 技术实现：修改 `KnowledgeLibraryView.vue`、`KnowledgeSource.vue`、`knowledgeUi.test.ts`，新增 `knowledgePresentation.ts` 及对应测试。检索与导入资料列表可切换，结果显示原文片段、字面命中和引用位置。
+3. 设计与关键决策：仅对已提交的查询词在原文中按字面高亮，保留文本转义、后端顺序及真实定位字段。文档图标按资料 ID 配色，避免从标题猜测文件格式。保留隐私确认、未知删除防重及事项证据页的原有展示。
+4. 问题及解决：长标识占据来源详情，单独折叠原文行和资料标识，定位及检索方式优先展示。
+5. 测试与验证：Windows / Node 24.20，`npm.cmd --prefix mobile test -- --minWorkers=1 --maxWorkers=2 features/knowledge views/publicBenchmark.test.ts` 3 文件 45 条通过。沿用测试直接调用 setup 的生命周期提示。`npm.cmd --prefix mobile run build` 通过（既有 CJS 与大包提示）。在 main 248cfbf 与两条页面分支组合的隔离副本上，通过本地 FastAPI 测试账户导入两份合成文本，Edge 320/390/430px 检查搜索、来源与标识展开、资料切换、清空搜索和取消删除，无页面错误及横向溢出。
+6. 运行证据：仓库外工作区 `课程与知识库_前端实测/` 的 d 截图，`.figure11-run/polish.cjs` 和本次 Codex 会话输出。
+7. 未完成与限制：依赖 #114 的页面版本，未改变检索范围或后端接口，未执行 Android 真机、远端 CI 或主线合入。
+
 ## RF-023｜资格提示与本机资料读取修复（2026-11-30）
 
 ### 1. 任务信息
