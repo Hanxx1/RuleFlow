@@ -45,7 +45,7 @@ if(!sample){
     localEvidence:{id:block.evidence_ids[0],text:block.quote},
    }));
   }catch{
-   if(active)localError.value='本机课表读取失败，请重试';
+   if(active)localError.value='课程表读取失败，请重试';
   }finally{
    if(active)localLoading.value=false;
   }
@@ -147,16 +147,16 @@ const incomplete=computed(()=>!!(error.value || localError.value || loading.valu
     <button class="jump" :aria-label="sample?'回到样例周':'今天'" @click="selected=homeDay()">{{sample?'样例周':'今天'}}</button>
    </div>
   </div>
-  <p v-if="error" class="read-error" role="alert">账户日程读取失败。{{localItems.length && !localError && !localLoading ? '仍可查看本机课表。' : ''}}<button @click="retry++">重试</button></p>
+  <p v-if="error" class="read-error" role="alert">账户日程读取失败。{{localItems.length && !localError && !localLoading ? '仍可查看课程表。' : ''}}<button @click="retry++">重试</button></p>
   <p v-if="localError" class="read-error" role="alert">{{localError}} <button @click="localRevision++">重试</button></p>
-  <p v-if="loading || localLoading" role="status">正在读取日程与课表</p>
+  <p v-if="loading || localLoading" class="loading-status" role="status">正在读取日程与课程表</p>
   <ScheduleTimeGrid v-if="items.length || !incomplete" :incomplete="incomplete" :sample="sample" :items="items" :days="days" :selected="selected" :evidence="evidence" @select="show" @overlap="openGroup" @day="changeDay"/>
   <label v-if="sample" class="exception-toggle"><input v-model="exceptional" type="checkbox">查看异常样例</label>
   <dialog ref="dialog" class="grid-detail" aria-labelledby="grid-dialog-title" @cancel.prevent="close" @click="$event.target===dialog && close()">
    <header><h2 id="grid-dialog-title" tabindex="-1">{{detail?'时段详情':'重叠安排'}}</h2><button :aria-label="detail?(sample?'关闭样例详情':'关闭日程详情'):'关闭重叠安排'" @click="close">×</button></header>
    <div class="detail-body">
     <template v-if="detail">
-     <h3>{{detail.title}}</h3><p>{{gridKind(detail)}} · {{sample?'离线样例':detail.localEvidence?'本机保存':'账户日程'}}</p>
+     <h3>{{detail.title}}</h3><p class="detail-meta">{{gridKind(detail)}} · {{sample?'离线样例':detail.localEvidence?'课程表保存':'账户日程'}}</p>
      <p class="when">{{displayInstant(detail.starts_at)}} — {{displayInstant(detail.ends_at)}}</p>
      <p v-if="dayKey(detail.starts_at)!==dayKey(detail.ends_at)">跨日，按午夜分段显示。</p>
      <p v-if="sample && detail.courseId">{{fixtureCourses[detail.courseId]||'课程详情待核对'}}</p>
@@ -165,10 +165,10 @@ const incomplete=computed(()=>!!(error.value || localError.value || loading.valu
      <button v-if="group.length" class="aux" @click="backToGroup">返回重叠安排</button>
     </template>
     <template v-else-if="group.length">
-     <p>{{group[0].day}} · {{group.length}} 项</p>
+     <p class="detail-meta">{{group[0].day}} · {{group.length}} 项</p>
      <button v-for="s in group" :key="s.item.id" class="option" :data-overlap-item="s.item.id" @click="selectMember(s.item)">
       <span>{{minuteLabel(s.start)}}–{{minuteLabel(s.end)}} · {{gridKind(s.item)}}</span><b>{{s.item.title}}</b>
-      <span v-if="!s.item.evidence_ids.length || s.item.evidence_ids.some(id=>!gridEvidence(s.item,id,evidence))">待核对</span>
+      <span v-if="!s.item.evidence_ids.length || s.item.evidence_ids.some(id=>!gridEvidence(s.item,id,evidence))" class="option-badge">待核对</span>
      </button>
     </template>
    </div>
@@ -176,40 +176,44 @@ const incomplete=computed(()=>!!(error.value || localError.value || loading.valu
  </section>
 </template>
 <style scoped>
-.grid-demo { min-width:0; margin-top:8px; }
+.grid-demo { min-width:0; margin-top:10px; padding-bottom:14px; }
 .grid-demo button { border:0; background:transparent; color:inherit; font:inherit; cursor:pointer; }
 .grid-demo button:focus-visible,.range:focus-within { outline:3px solid var(--color-primary); outline-offset:-3px; }
-.toolbar { padding:12px 14px 5px; border:1px solid var(--color-border); border-radius:var(--radius-card); background:var(--color-surface); box-shadow:var(--shadow-card); }
+.toolbar { padding:12px 14px 6px; border:1px solid var(--color-border); border-radius:var(--radius-card); background:var(--color-surface); box-shadow:var(--shadow-card); }
 .sectionhead,.range-row,.legend,.grid-detail header { display:flex; align-items:center; justify-content:space-between; }
-.sectionhead h2,.grid-detail h2 { margin:0; font-size:19px; }
-.seg { display:flex; padding:3px; gap:2px; background:var(--color-surface-secondary); border-radius:12px; }
-.seg button { min-width:40px; min-height:34px; padding:3px 10px; font-weight:650; border-radius:9px; }
-.seg button[aria-pressed=true] { background:var(--color-surface); color:var(--color-primary-strong); box-shadow:var(--shadow-card); }
-.range-row { margin:8px 0 2px; gap:4px; }
-.range { position:relative; min-width:0; min-height:44px; display:flex; align-items:center; gap:7px; justify-content:center; }
-.range b { font-size:16px; font-variant-numeric:tabular-nums; }
-.range img { width:19px; }
+.sectionhead h2,.grid-detail h2 { margin:0; font-size:18px; font-weight:800; }
+.seg { display:flex; padding:3px; gap:2px; background:var(--color-surface-secondary); border-radius:11px; }
+.seg button { min-width:38px; min-height:32px; padding:3px 10px; font-size:13px; font-weight:650; border-radius:8px; color:var(--color-text-secondary); }
+.seg button[aria-pressed=true] { background:var(--color-surface); color:var(--color-primary-strong); box-shadow:0 2px 8px rgba(20,75,65,.09); }
+.range-row { margin:6px 0 2px; gap:4px; }
+.range { position:relative; min-width:0; min-height:42px; display:flex; align-items:center; gap:7px; justify-content:center; }
+.range b { font-size:15.5px; font-variant-numeric:tabular-nums; }
+.range img { width:18px; }
 .range input { position:absolute; inset:0; opacity:0; width:100%; height:100%; cursor:pointer; }
 .range input::-webkit-calendar-picker-indicator { position:absolute; inset:0; width:auto; height:auto; cursor:pointer; }
-button.step { font-size:26px; line-height:1; min-height:44px; min-width:44px; color:var(--color-primary-strong); }
-.legend { justify-content:flex-start; gap:13px; border-top:1px solid var(--color-border); padding-top:3px; }
-.legend span { display:flex; align-items:center; gap:5px; color:var(--color-text-secondary); font-size:13px; }
+button.step { font-size:24px; line-height:1; min-height:42px; min-width:42px; color:var(--color-primary-strong); }
+.legend { justify-content:flex-start; gap:13px; border-top:1px solid #edf3f1; padding-top:4px; }
+.legend span { display:flex; align-items:center; gap:5px; color:var(--color-text-secondary); font-size:12.5px; }
 .legend i { width:8px; height:8px; border-radius:3px; }
-.course { background:#537fa4; }.task { background:#17836e; }.busy { background:#76848b; }
-button.jump,button.aux { min-height:38px; color:var(--color-primary-strong); font-weight:650; }
+.course { background:#4b92e3; }.task { background:#1ea88d; }.busy { background:#8674db; }
+button.jump,button.aux { min-height:36px; color:var(--color-primary-strong); font-size:13px; font-weight:700; }
 .jump { margin-left:auto; }
-.exception-toggle { min-height:38px; display:flex; align-items:center; gap:8px; margin-top:6px; }
+.loading-status { margin:10px 2px 0; font-size:12.5px; color:var(--color-text-secondary); }
+.exception-toggle { min-height:38px; display:flex; align-items:center; gap:8px; margin-top:8px; font-size:13px; }
 .exception-toggle input { accent-color:var(--color-primary); }
-.read-error,.warning { padding:10px 12px; border-radius:var(--radius-md); background:var(--color-warning-soft); overflow-wrap:anywhere; }
-.read-error { margin-top:10px; }.read-error button { text-decoration:underline; min-height:40px; }
-.grid-detail { position:fixed; inset:auto 0 0; margin:0 auto; width:min(390px,100%); max-width:100%; max-height:78dvh; padding:0; overflow:auto; border:0; border-radius:18px 18px 0 0; color:var(--color-text-primary); background:var(--color-surface); box-shadow:var(--shadow-floating); }
+.read-error,.warning { padding:10px 12px; border-radius:var(--radius-md); background:var(--color-warning-soft); color:#845312; font-size:12.5px; overflow-wrap:anywhere; }
+.read-error { margin-top:10px; }.read-error button { text-decoration:underline; min-height:36px; font-weight:700; }
+.grid-detail { position:fixed; inset:auto 0 0; margin:0 auto; width:min(420px,100%); max-width:100%; max-height:78dvh; padding:0; overflow:auto; border:0; border-radius:20px 20px 0 0; color:var(--color-text-primary); background:var(--color-surface); box-shadow:var(--shadow-floating); }
 .grid-detail::backdrop { background:#102d365e; }
 .grid-detail header { padding:8px 14px; border-bottom:1px solid var(--color-border); }
-.grid-detail header button { height:44px; width:44px; font-size:24px; }
+.grid-detail header button { height:42px; width:42px; font-size:24px; color:var(--color-text-secondary); }
 .detail-body { display:grid; gap:10px; padding:14px 16px calc(16px + env(safe-area-inset-bottom)); }
 .detail-body h3,.detail-body h4,.detail-body p,.detail-body blockquote { margin:0; overflow-wrap:anywhere; }
-.detail-body h3 { font-size:17px; }.detail-body h4 { font-size:14px; }
-.when,.detail-body blockquote { padding:10px 12px; border-radius:10px; background:var(--color-surface-secondary); }
-.detail-body .option { display:grid; gap:2px; text-align:left; width:100%; min-height:48px; padding:9px 0; border-top:1px solid var(--color-border); overflow-wrap:anywhere; }
-.option span { font-size:13px; color:var(--color-text-secondary); }
+.detail-body h3 { font-size:17px; }.detail-body h4 { font-size:13.5px; }
+.detail-meta { font-size:12.5px; color:var(--color-text-secondary); }
+.when { padding:10px 12px; border-radius:10px; background:var(--color-surface-secondary); font-weight:650; font-variant-numeric:tabular-nums; }
+.detail-body blockquote { padding:10px 12px; border-left:3px solid var(--color-primary); border-radius:0 10px 10px 0; background:#f2f9f7; color:#355057; font-size:12.5px; line-height:1.55; }
+.detail-body .option { display:grid; gap:3px; text-align:left; width:100%; min-height:48px; padding:10px 0; border-top:1px solid var(--color-border); overflow-wrap:anywhere; }
+.option span { font-size:12.5px; color:var(--color-text-secondary); }
+.option-badge { width:fit-content; padding:2px 7px; border-radius:999px; background:var(--color-warning-soft); color:#8c550c !important; font-size:11px !important; font-weight:700; }
 </style>

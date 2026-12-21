@@ -53,7 +53,7 @@ it('displays the same occurrences as scheduling across moves, even weeks and can
     expect(local()).toMatchObject({starts_at:block.starts_at, ends_at:block.ends_at, evidence_ids:block.evidence_ids});
   };
   assertParity();
-  expect(gridKind(local())).toBe('本机课表');
+  expect(gridKind(local())).toBe('课程表');
   expect(gridEvidence(local(), refId, {})).toBe(sourceLine);
   expect(gridEvidence(page.items.value[0], refId, {})).toBeUndefined();
   page.mode.value = 'week';
@@ -117,7 +117,7 @@ it('keeps server events available when the device workspace cannot be read', asy
   vi.mocked(loadWorkspace).mockRejectedValue(Error('storage unavailable'));
   vi.mocked(api).mockResolvedValue([{id:'server-event', title:'线上日程', evidence_ids:[]}]);
   const {page} = openGrid();
-  await vi.waitFor(() => expect(page.localError.value).toContain('本机课表读取失败'));
+  await vi.waitFor(() => expect(page.localError.value).toContain('课程表读取失败'));
   expect(page.items.value.map((item: GridItem) => item.id)).toEqual(['server-event']);
   expect(page.incomplete.value).toBe(true);
 });
@@ -134,12 +134,12 @@ it('shows concise failure copy without technical details and only mentions local
   };
 
   const withLocal = await renderAfterLoad(workspace());
-  expect(withLocal).toContain('账户日程读取失败。仍可查看本机课表。');
+  expect(withLocal).toContain('账户日程读取失败。仍可查看课程表。');
   expect(withLocal).toContain('>重试</button>');
   expect(withLocal).not.toContain('CORS');
   expect(withLocal).not.toContain('127.0.0.1');
 
   const withoutLocal = await renderAfterLoad(emptyWorkspace('alice'));
   expect(withoutLocal).toContain('账户日程读取失败。');
-  expect(withoutLocal).not.toContain('仍可查看本机课表');
+  expect(withoutLocal).not.toContain('仍可查看课程表');
 });

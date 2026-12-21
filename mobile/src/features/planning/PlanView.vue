@@ -4,7 +4,6 @@ import {useRoute,useRouter} from 'vue-router';
 import {useAccountStore} from '../../stores/account';
 import {useCasesStore} from '../cases/store';
 import AppHeader from '../../components/AppHeader.vue';
-import GuideLink from '../../components/GuideLink.vue';
 import AppState from '../../components/AppState.vue';
 import StatusBadge from '../../components/StatusBadge.vue';
 import TaskTimeline from '../../components/TaskTimeline.vue';
@@ -159,10 +158,9 @@ async function changeStatus(id:string,status:string){try{await cases.setTask(id,
         <PlanSchedule v-else :case-id="selectedId" :tasks="cases.plan?.ordered_tasks || []"/>
       </template>
     </template>
-    <div class="plan-help">
-      <button v-if="!gridSource && account.user?.id" ref="sampleTrigger" type="button" class="text-link plan-link"
+    <div v-if="!gridSource && account.user?.id" class="plan-help">
+      <button ref="sampleTrigger" type="button" class="text-link plan-link"
         @click="openGrid('sample')">查看时间网格样例</button>
-      <GuideLink topic="plan" label="任务状态、课表避让和排程确认怎么用？"/>
     </div>
     <AppBottomSheet :open="pickerOpen" title="选择查看事项" @close="pickerOpen=false"><div class="case-sheet__list"><button v-for="item in cases.items" :key="item.id" :class="['case-sheet__item',{active:item.id===selectedId}]" type="button" @click="chooseCase(item.id)"><span><strong>{{item.title}}</strong><small>{{item.deadline?'截止 '+item.deadline:'截止时间待核对'}}</small></span><span class="case-sheet__check">{{item.id===selectedId?'✓':'›'}}</span></button></div></AppBottomSheet>
   </div>
