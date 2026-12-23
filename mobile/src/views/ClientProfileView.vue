@@ -106,6 +106,10 @@ async function saveForm(){return runSave(async current=>{
   const changed=new Set([...Object.keys(before),...Object.keys(normalized)].filter(field=>
     JSON.stringify(before[field])!==JSON.stringify(normalized[field])
   ));
+  if(!changed.size){
+    error.value='资料字段未修改，设置未保存。请到「资料核对」修改已有资料卡。';
+    return;
+  }
   const replaced=(a:Assertion)=>a.source==='form'&&a.scope===draftScope.value&&changed.has(a.field);
   const edits=Object.fromEntries(Object.entries(normalized).filter(([field])=>changed.has(field)));
   const fresh=formAssertions(edits,draftScope.value,draftUntil.value||null);
@@ -228,7 +232,7 @@ async function erase(){if(!window.confirm('删除当前身份在本机的画像�
         <input v-else v-model="draft[key]" :aria-label="labels[key]" :maxlength="properties[key].maxLength||3000">
       </label>
     </section>
-    <section class="surface-card form-card"><h2>资料使用设置</h2><label>资料适用范围<select v-model="draftScope" aria-label="资料适用范围"><option value="">通用资料</option><option v-for="item in choices" :key="item.id" :value="item.id">{{item.title}}</option><option v-if="draftScope&&!choices.some(item=>item.id===draftScope)" :value="draftScope">当前指定事项</option></select></label><label>资料有效至（选填）<input v-model="draftUntil" type="date"></label></section>
+    <section class="surface-card form-card"><h2>资料使用设置</h2><p class="profile-intro">适用范围和有效期仅用于本次新增或修改的资料卡。要单独调整已有资料卡，请到「资料核对」。</p><label>资料适用范围<select v-model="draftScope" aria-label="资料适用范围"><option value="">通用资料</option><option v-for="item in choices" :key="item.id" :value="item.id">{{item.title}}</option><option v-if="draftScope&&!choices.some(item=>item.id===draftScope)" :value="draftScope">当前指定事项</option></select></label><label>资料有效至（选填）<input v-model="draftUntil" type="date"></label></section>
     <div class="profile-actions"><button type="submit" class="button button--primary button--block" :disabled="busy">{{busy?'保存中…':'保存画像'}}</button><button type="button" class="button button--secondary button--block" :disabled="busy" @click="cancelEdit">取消</button></div>
   </form>
 

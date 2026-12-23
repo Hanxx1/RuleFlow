@@ -57,6 +57,7 @@ it.each(['reopen','switch','failure'])('ignores stale save on %s',async mode=>{
   const view=mount();
   await nextTick();
   view.startEdit();
+  view.draft.value.school='旧学校';
   let finish!:()=>void;
   vi.mocked(saveWorkspace).mockImplementationOnce(value=>new Promise((resolve,reject)=>{
     finish=()=>mode==='failure'?reject(Error('old')):resolve(value);
@@ -136,4 +137,21 @@ it('blocks a restore invalidated while reading the workspace',async()=>{
     await pending;
     expect(commit).not.toHaveBeenCalled();
   }finally{vi.restoreAllMocks()}
+});
+
+it.each([['draftScope','case-a'],['draftUntil','2099-12-31']])('skips settings-only saves for %s',async(key,value)=>{
+  const saved={...emptyWorkspace('a'),form:{school:'示例大学'}};
+  saved.assertions=formAssertions(saved.form);
+  vi.mocked(loadWorkspace).mockResolvedValueOnce(saved);
+  const view=mount();
+  await nextTick();
+  view.startEdit();
+  view[key].value=value;
+  await view.saveForm();
+  expect(saveWorkspace).not.toHaveBeenCalled();
+  expect(view.panel.value).toBe('edit');
+  expect(view[key].value).toBe(value);
+  expect(view.message.value).toBe('');
+  expect(view.error.value).toContain('设置未保存');
+  expect(view.error.value).toContain('资料核对');
 });
