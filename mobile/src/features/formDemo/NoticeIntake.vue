@@ -4,6 +4,8 @@ import {useImportDraftStore} from '../imports/draftStore'
 import {analyzeNotice,applyNotice,isExtendedOriginal,isLegacyXls,isPdfAttachment,legacyXlsHint,matchAttachment,noticeTargetMatches,pdfAttachmentHint,preserveAttachmentKeys,readNotice,
   suggestedTarget,type AttachmentMatch,type NoticeEvidence,type NoticeRequirements,type NoticeSelection} from './noticeIntake'
 import GenericMappingReview from './GenericMappingReview.vue'
+import FormFileRow from './FormFileRow.vue'
+import FormNoticeRequirements from './FormNoticeRequirements.vue'
 import {canWriteMapping,genericScenario,mappedFields,type GenericForm,type GenericMapping,type GenericMappingSelection} from './genericForm'
 
 type FileRole = 'form' | 'proof' | 'instructions' | 'school' | 'unknown'
@@ -33,8 +35,6 @@ const accepted = ref(false)
 const loading = ref(false)
 const error = ref('')
 const pendingMapping = shallowRef<GenericForm>()
-const showInputs = ref(true)
-const reviewExpanded = ref(false)
 const disabled = computed(()=>loading.value || props.busy)
 const noticeFiles = computed(()=>files.value.flatMap((file,index)=>
   /\.(txt|docx)$/i.test(file.name) && !matches.value[index]?.scenario ? [{index,name:file.name}] : []))
@@ -44,7 +44,6 @@ const targets = computed(()=>attachments.value.flatMap(({match,index,role})=>
   role==='form' || (role==='unknown' && !!match.sha256)
     ? [{id:index,name:match.name,title:match.scenario?.title}] : []))
 const formIndexes = computed(()=>attachments.value.flatMap(({match,index,role})=>role==='form' && match.sha256 ? [index] : []))
-const labels = {length:'字数校验',filename:'文件名',photo:'打印后贴照',review:'待人工核对'}
 const roleLabels: Record<FileRole,string> = {
   form:'申请人填写',proof:'另附证明',instructions:'须知',school:'校方填写',unknown:'待确认用途',
 }
@@ -78,7 +77,6 @@ function pauseForm() {
   acknowledged.value = false
   accepted.value = false
   pendingMapping.value = undefined
-  reviewExpanded.value = false
   emit('invalidate')
 }
 
@@ -173,7 +171,6 @@ function inspect() {
     return
   }
   inspected.value = analyzeNotice(text.value)
-  showInputs.value = false
   if (formIndexes.value.length===1) selected.value = formIndexes.value[0]
 }
 
@@ -243,103 +240,106 @@ async function accept(mappingSelection?:GenericMappingSelection) {
 </script>
 
 <template>
-  <section class="intake" aria-label="通知与附件">
-    <h2>{{ pendingMapping ? '核对字段位置' : inspected ? '核对通知与附件' : '准备通知和申请表' }}</h2>
-    <button v-if="inspected && (!pendingMapping || reviewExpanded)" type="button" @click="showInputs=!showInputs">{{ showInputs?'收起通知与原件输入':'查看或修改通知与原件' }}</button>
-    <div v-show="showInputs">
-    <p v-if="hasImportedDraft">已带入当前导入草稿中的文字或文件，请先核对。</p>
-    <label v-if="noticeFiles.length">从已选文件指定通知正文
-      <select :value="noticeIndex ?? ''" :disabled="disabled" @change="chooseImportedNotice">
-        <option value="" disabled>选择已导入的通知文件</option>
-        <option v-for="file in noticeFiles" :key="file.index" :value="file.index">{{ file.name }}</option>
-      </select>
-    </label>
-    <label>通知正文（与通知文件二选一）<textarea v-model="text" :disabled="disabled" rows="4" maxlength="30000" @input="source='手动编辑的通知正文'; invalidate()"></textarea></label>
-    <label class="file-picker intake-picker"><input type="file" accept=".txt,.docx" :disabled="disabled" @change="chooseNotice"><span><b>选择通知文件</b><small>TXT 或 DOCX；也可直接填写上方正文</small></span></label>
-    <label class="file-picker intake-picker"><input type="file" multiple accept=".docx,.xlsx,.xls,.pdf,.png,.jpg,.jpeg" :disabled="disabled" @change="chooseAttachments"><span><b>选择申请表原件</b><small>填写申请表需提供原件，可选 Word、Excel、PDF 或图片</small></span></label>
-    <p v-if="inspected && !formIndexes.length && !inspected.competition" class="intake-hint">要在此填写，请提供可核验的申请表原件。</p>
-    <ul v-if="files.length && !inspected" class="intake-files">
-      <li v-for="(file,index) in files" :key="index">
-        {{ file.name }}<p v-if="isLegacyXls(file.name)">{{ legacyXlsHint }}</p>
-        <p v-else-if="isPdfAttachment(file.name)">{{ pdfAttachmentHint }}</p>
-      </li>
-    </ul>
-    <button type="button" class="button button--primary intake-submit" :disabled="disabled" @click="inspect">{{ loading?'正在本机核对…':'核对通知与申请表' }}</button>
-    </div>
-    <p v-if="error" role="alert">{{ error }}</p>
-    <template v-if="inspected && !loading">
-      <button v-if="pendingMapping" type="button" class="button button--secondary review-summary" :aria-expanded="reviewExpanded" @click="reviewExpanded=!reviewExpanded">
-        通知、附件及规则已核对 · {{ reviewExpanded?'收起摘要':'展开查看或修改' }}
-      </button>
-      <div v-show="!pendingMapping || reviewExpanded">
-      <div v-if="inspected.competitionEvidence">
-        <p>该通知可能涉及赛事报名或材料提交，可在日程中跟进。<RouterLink to="/plan/schedule">转到日程安排</RouterLink></p>
-        <p>{{ source }} · 第 {{ inspected.competitionEvidence.line }} 行 · {{ inspected.competitionEvidence.text }}</p>
-      </div>
-      <h3>附件清单</h3>
-      <ul v-if="attachments.length">
-        <li v-for="{match,index,role} in attachments" :key="index">
-          <label v-if="match.sha256 && role==='form'"><input type="radio" name="original" :checked="selected===index" :disabled="disabled" @change="pick(index)"> {{ match.name }} · {{ match.scenario?.title || '写入位置待核对' }}</label>
-          <p v-else>{{ match.name }} <template v-if="role==='unknown' || role==='form'">· {{ match.error || '待核对' }}</template></p>
-          <small v-if="match.sha256 && role==='form'">{{ progress[attachmentKeys[index]]==='exported'?'已导出':progress[attachmentKeys[index]]==='editing'?'填写中':match.scenario?'原表已核验，可填写':'需对照原表确认位置' }}</small>
-          <label>附件用途
-            <select :aria-label="'附件用途 · '+match.name" :value="role" :disabled="disabled" @change="changeRole(index,$event)">
-              <option v-for="(label,key) in roleLabels" :key="key" :value="key" :disabled="key==='form' && !match.sha256">{{ label }}</option>
-            </select>
+  <section class="b02-local-intake" aria-label="通知与附件">
+    <details class="b02-disclosure b02-intake-context" :open="!pendingMapping">
+      <summary v-show="pendingMapping">查看或修改通知、附件及要求</summary>
+      <section class="b02-card b02-attachments" :class="{'b02-attachments--review':inspected && !loading}">
+        <h2 v-if="inspected && !loading">附件清单</h2>
+        <details class="b02-disclosure b02-source" :open="!inspected">
+        <summary>{{ inspected ? '修改原件' : '添加通知与附件' }}</summary>
+        <p v-if="hasImportedDraft" class="b02-meta">已带入当前导入草稿中的文字或文件，请先核对。</p>
+        <p v-else class="b02-meta">粘贴通知正文或选择通知文件，再选取申请表原件。</p>
+        <label v-if="noticeFiles.length" class="b02-control">从已选文件指定通知正文
+          <select :value="noticeIndex ?? ''" :disabled="disabled" @change="chooseImportedNotice">
+            <option value="" disabled>选择已导入的通知文件</option>
+            <option v-for="file in noticeFiles" :key="file.index" :value="file.index">{{ file.name }}</option>
+          </select>
+        </label>
+        <label class="b02-control">通知正文
+          <textarea v-model="text" :disabled="disabled" rows="4" maxlength="30000" @input="source='手动编辑的通知正文'; invalidate()"></textarea>
+        </label>
+        <label class="file-picker intake-picker">
+          <input type="file" accept=".txt,.docx" :disabled="disabled" @change="chooseNotice">
+          <span><b>选择通知文件</b><small>TXT 或 DOCX</small></span>
+        </label>
+        <label class="file-picker intake-picker">
+          <input type="file" multiple accept=".docx,.xlsx,.xls,.pdf,.png,.jpg,.jpeg" :disabled="disabled" @change="chooseAttachments">
+          <span><b>选择申请表原件</b><small>Word、Excel、PDF 或图片</small></span>
+        </label>
+        <ul v-if="files.length && !inspected" class="b02-plain-list">
+          <li v-for="(file,index) in files" :key="index" class="b02-list-row">
+            <FormFileRow :name="file.name" :description="isLegacyXls(file.name) ? legacyXlsHint : isPdfAttachment(file.name) ? pdfAttachmentHint : undefined"/>
+          </li>
+        </ul>
+        <button type="button" class="button button--primary button--block" :disabled="disabled" @click="inspect">{{ loading?'正在本机核对…':'核对通知与申请表' }}</button>
+        </details>
+        <template v-if="inspected && !loading">
+          <ul v-if="attachments.length" class="b02-plain-list">
+            <li v-for="{match,index,role} in attachments" :key="index" class="b02-list-row">
+              <FormFileRow :name="match.name" :description="match.sha256 && role==='form'
+                ? match.scenario?.title
+                : role==='unknown' || role==='form' ? match.error : undefined">
+                <span v-if="match.sha256 && role==='form'" class="b02-tag"
+                  :class="progress[attachmentKeys[index]] || match.scenario ? 'b02-tag--green' : 'b02-tag--warning'">
+                  {{ progress[attachmentKeys[index]]==='exported' ? '已导出' : progress[attachmentKeys[index]]==='editing' ? '填写中' : match.scenario ? '原表已核验' : '位置待核对' }}
+                </span>
+                <span v-else-if="role==='unknown' || role==='form'" class="b02-tag b02-tag--warning">待核对</span>
+              </FormFileRow>
+              <label class="b02-control b02-control--inline">附件用途
+                <select :aria-label="'附件用途 · '+match.name" :value="role" :disabled="disabled" @change="changeRole(index,$event)">
+                  <option v-for="(label,key) in roleLabels" :key="key" :value="key" :disabled="key==='form' && !match.sha256">{{ label }}</option>
+                </select>
+              </label>
+              <label v-if="match.sha256 && role==='form'" class="b02-choice">
+                <input type="radio" name="original" :aria-label="'选为填写原件 · '+match.name" :checked="selected===index" :disabled="disabled" @change="pick(index)">
+                <span>{{ selected===index ? '已选为填写原件' : '选为填写原件' }}</span>
+              </label>
+            </li>
+          </ul>
+          <p v-if="!formIndexes.length && !inspected.competition" class="b02-meta">要在此填写，请提供可核验的申请表原件。</p>
+        </template>
+      </section>
+
+      <template v-if="inspected && !loading">
+        <FormNoticeRequirements :items="inspected.evidence">
+          <template #reference="{item}">{{ source }} · 第 {{ item.line }} 行</template>
+          <template #scope="{item}">
+            <label v-if="targets.length" class="b02-control b02-control--inline">适用附件
+              <select :aria-label="'适用附件 · 第 '+item.line+' 行 · '+item.text" :value="scopeById.get(item.id)" :disabled="disabled" @change="setScope(item,$event)">
+                <option value="">待确认适用附件</option>
+                <option v-for="target in targets" :key="target.id" :value="String(target.id)">{{ target.name }}</option>
+                <option v-if="targets.length>1" value="all">全部填写表</option>
+                <option value="manual">待人工核对，暂不应用</option>
+              </select>
+            </label>
+          </template>
+          <details v-if="inspected.competitionEvidence" class="b02-disclosure b02-divided">
+            <summary>查看赛事报名或材料提交依据</summary>
+            <p>{{ source }} · 第 {{ inspected.competitionEvidence.line }} 行 · {{ inspected.competitionEvidence.text }}</p>
+            <RouterLink to="/plan/schedule">转到日程安排</RouterLink>
+          </details>
+        </FormNoticeRequirements>
+
+        <section class="b02-intake-confirm" aria-label="确认通知与附件">
+          <p v-if="unassigned && targets.length && !inspected.competition" class="b02-warning b02-inline-notice" role="alert">请确认上方未分配的要求适用哪份附件，或标记待人工核对。</p>
+          <p v-if="candidate?.conflict && !inspected.competition" role="alert">{{ candidate.attachment }} · {{ candidate.conflict }}</p>
+          <label v-if="inspected.competition && formIndexes.length" class="b02-choice">
+            <input v-model="competitionFill" type="checkbox" :disabled="disabled" @change="pauseForm">
+            <span>本次仍需填写所选报名附件</span>
           </label>
-        </li>
-      </ul>
-      <h3>通知依据</h3>
-      <p v-if="!inspected.evidence.length">待核对：未识别到可引用的具体要求，继续前请检查原通知。</p>
-      <ol v-else>
-        <li v-for="item in inspected.evidence" :key="item.id">
-          <small>{{ source }} · 第 {{ item.line }} 行 · {{ labels[item.kind] }}</small><div>{{ item.text }}</div>
-          <label v-if="item.kind!=='review' && targets.length">适用附件
-            <select :aria-label="'适用附件 · 第 '+item.line+' 行 · '+item.text" :value="scopeById.get(item.id)" :disabled="disabled" @change="setScope(item,$event)">
-              <option value="">待确认适用附件</option>
-              <option v-for="target in targets" :key="target.id" :value="String(target.id)">{{ target.name }}</option>
-              <option v-if="targets.length>1" value="all">全部填写表</option>
-              <option value="manual">待人工核对，暂不应用</option>
-            </select>
-          </label>
-        </li>
-      </ol>
-      <p v-if="unassigned && targets.length && !inspected.competition" role="alert">请确认上方未分配的要求适用哪份附件，或标记待人工核对。</p>
-      <p v-if="candidate?.conflict && !inspected.competition" role="alert">{{ candidate.attachment }} · {{ candidate.conflict }}</p>
-      <p v-if="!candidate && !inspected.competition" class="intake-hint">请在附件清单中将可填写的原件用途设为“申请人填写”，并选择要填的原件。</p>
-      <label v-if="inspected.competition && formIndexes.length">
-        <input v-model="competitionFill" type="checkbox" :disabled="disabled" @change="pauseForm">
-        本次仍需填写所选报名附件
-      </label>
-      <template v-if="!inspected.competition || competitionFill">
-        <label><input v-model="acknowledged" type="checkbox" :disabled="disabled" @change="accepted=false; extended=undefined; pendingMapping=undefined; emit('invalidate')"> 我已核对通知原文和需人工办理的要求</label>
-        <p v-if="!acknowledged" class="intake-hint">继续前请核对通知原文和人工办理要求，并勾选确认。</p>
-        <button type="button" class="button button--primary" :disabled="disabled || accepted || !candidate || Boolean(candidate.conflict) || unassigned || !acknowledged" @click="accept()">{{ accepted?'已启用该申请表':'按此通知填写选中原表' }}</button>
+          <template v-if="!inspected.competition || competitionFill">
+            <p v-if="!candidate && !inspected.competition" class="b02-meta">请将可填写的原件用途设为“申请人填写”，并选择要填的原件。</p>
+            <label class="b02-choice">
+              <input v-model="acknowledged" type="checkbox" :disabled="disabled" @change="accepted=false; extended=undefined; pendingMapping=undefined; emit('invalidate')">
+              <span>我已核对通知原文和需人工办理的要求</span>
+            </label>
+            <button type="button" class="button button--primary button--block" :disabled="disabled || accepted || !candidate || Boolean(candidate.conflict) || unassigned || !acknowledged" @click="accept()">{{ accepted?'已启用该申请表':'按此通知填写选中原表' }}</button>
+          </template>
+        </section>
       </template>
-      </div>
-      <GenericMappingReview v-if="pendingMapping && (!inspected.competition || competitionFill)" :key="attachmentKeys[selected]" :form="pendingMapping" :disabled="disabled" @accept="accept"/>
-    </template>
+    </details>
+    <p v-if="error" role="alert" class="b02-message">{{ error }}</p>
+    <GenericMappingReview v-if="pendingMapping && inspected && !loading && (!inspected.competition || competitionFill)" :key="attachmentKeys[selected]" :form="pendingMapping" :disabled="disabled" @accept="accept"/>
     <OriginalCopyEditor v-if="extended" :file="extended" />
   </section>
 </template>
-
-<style scoped>
-.intake{background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-card);padding:var(--space-4);margin-bottom:1rem}
-.intake h2,.intake h3{margin:.25rem 0 .5rem}
-.intake label{display:block;margin:.7rem 0;overflow-wrap:anywhere}
-.intake textarea{display:block;width:100%;min-height:6rem;margin-top:.3rem;border:1px solid var(--color-border);border-radius:var(--radius-sm);padding:.6rem;font-size:16px}
-.intake input[type=file],.intake select{display:block;max-width:100%;margin-top:.3rem}
-.intake .intake-picker{display:flex;align-items:center;justify-content:flex-start;min-height:64px;margin:var(--space-2) 0;padding:10px 12px;text-align:left}
-.intake-picker b{font-size:13px}
-.intake-picker small{font-size:11px}
-.intake-files{margin:var(--space-2) 0;padding:0;list-style:none}
-.intake-files li{padding:7px 0;border-bottom:1px solid var(--color-border);font-size:12px}
-.intake li{margin:.35rem 0;overflow-wrap:anywhere}
-.intake small{color:var(--color-text-secondary)}
-.intake button:not(.button){background:var(--color-surface-secondary);border:1px solid var(--color-border);border-radius:var(--radius-sm);color:var(--color-text-primary);padding:.55rem .7rem}
-.intake .intake-submit{display:block;width:100%;margin-top:var(--space-3);text-align:center}
-.review-summary{width:100%;margin-bottom:var(--space-3);text-align:left}
-.intake-hint{margin:.4rem 0;color:var(--color-warning);font-size:13px}
-.intake [role=alert]{color:var(--color-danger)}
-.intake button:disabled{opacity:.55}
-</style>

@@ -75,26 +75,30 @@ async function apply() {
 </script>
 
 <template>
-  <details v-if="field" class="reason-draft">
+  <details v-if="field" class="b02-support b02-section b02-disclosure">
     <summary>起草{{ field.label }}</summary>
     <fieldset :disabled="disabled || busy">
       <p v-if="field.min || field.max">{{ field.label }}字数要求
         {{ field.min ? '至少 '+field.min+' 字' : '' }}{{ field.min && field.max ? '，' : '' }}{{ field.max ? '最多 '+field.max+' 字' : '' }}。
       </p>
       <template v-if="scenario.id==='scholarship'">
-        <p v-if="awards.length">可选择本表已带入的奖项作为理由依据。留空可起草通用稿。</p>
-        <label v-for="award in awards" :key="award.entry.id" class="award-option">
-          <input v-model="selected" type="checkbox" :value="award.entry.id">
-          引用奖项 {{ award.entry.title }}
-        </label>
+        <details v-if="awards.length" class="b02-disclosure b02-source-group">
+          <summary>申请理由依据 <span class="b02-tag">已选 {{ awards.filter(award=>selected.includes(award.entry.id)).length }} 项</span></summary>
+          <small>仅可引用本表已带入的奖项，留空可起草通用稿。</small>
+          <label v-for="award in awards" :key="award.entry.id" class="b02-choice b02-source-choice">
+            <input v-model="selected" type="checkbox" :value="award.entry.id">
+            <strong>{{ award.entry.title }}</strong>
+          </label>
+        </details>
       </template>
-      <label v-else class="details-input">本次真实事由
+      <label v-else class="b02-control">本次真实事由
         <textarea v-model="details" rows="3" maxlength="500" autocomplete="off"></textarea>
       </label>
-      <button type="button" @click="draft">在本机起草</button>
+      <button type="button" @click="draft" class="button button--secondary">在本机起草</button>
       <p v-if="error" role="alert">{{ error }}</p>
-      <section v-if="candidate" aria-label="理由草稿预览">
-        <p class="draft-text">{{ candidate.version.text }}</p>
+      <section v-if="candidate" class="b02-candidate" aria-label="理由草稿预览">
+        <strong>本机候选稿</strong>
+        <p>{{ candidate.version.text }}</p>
         <p>{{ count }} 字</p>
         <ul v-if="candidate.version.awards.length">
           <li v-for="award in candidate.version.awards" :key="award.source.id">
@@ -102,23 +106,13 @@ async function apply() {
           </li>
         </ul>
         <p v-if="reasonChanged || awardsChanged" role="status">原填写值或所选奖项已变化，请重新起草。</p>
-        <div class="actions">
-          <button type="button" :disabled="reasonChanged || awardsChanged" @click="apply">
+        <div class="b02-actions">
+          <button type="button" class="button button--primary" :disabled="reasonChanged || awardsChanged" @click="apply">
             {{ value.trim() ? '用此稿替换当前理由' : '将此稿填入理由栏' }}
           </button>
-          <button type="button" @click="discard">舍弃生成稿</button>
+          <button type="button" @click="discard" class="button button--secondary">舍弃生成稿</button>
         </div>
       </section>
     </fieldset>
   </details>
 </template>
-
-<style scoped>
-.reason-draft{border:1px solid var(--color-border);border-radius:var(--radius-sm);margin-bottom:1rem;padding:.7rem;overflow-wrap:anywhere}
-.reason-draft summary{cursor:pointer;font-weight:600}
-.reason-draft fieldset{border:0;padding:0;margin:0;min-width:0}
-.reason-draft .award-option,.reason-draft .details-input{display:block;margin:.65rem 0}
-.reason-draft textarea{display:block;width:100%;box-sizing:border-box;margin-top:.3rem}
-.reason-draft .draft-text{white-space:pre-wrap}
-.reason-draft .actions{display:flex;flex-wrap:wrap;gap:.5rem}
-</style>

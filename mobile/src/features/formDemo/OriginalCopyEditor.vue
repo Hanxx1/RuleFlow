@@ -98,43 +98,46 @@ async function download(){
 }
 </script>
 <template>
-  <fieldset :disabled="busy" aria-label="填写原件副本">
-    <legend>{{ file.name }}</legend>
+  <fieldset class="b02-card" :disabled="busy" aria-label="填写原件副本">
+    <legend class="b02-sr-only">原件副本</legend>
+    <h2>{{ file.name }}</h2>
     <p v-if="busy" role="status">正在核对原件…</p>
     <p v-if="error" role="alert">{{ error }}</p>
     <template v-if="sheet">
       <p v-if="!sheet.fields.length">没有可核对的申请人空格，请在 Excel 或 WPS 中处理。</p>
-      <label v-for="field in sheet.fields" :key="field.id">{{ field.label }} · {{ field.sheet }} {{ field.cell }}
+      <label class="b02-control" v-for="field in sheet.fields" :key="field.id">{{ field.label }} · {{ field.sheet }} {{ field.cell }}
         <input v-model="values[field.id]" maxlength="1000">
       </label>
     </template>
     <template v-if="pdf && viewer">
-      <label>原件页码 <select v-model="page"><option v-for="n in viewer.numPages" :value="n" :key="n">{{ n }}</option></select></label>
+      <label class="b02-control">原件页码 <select v-model="page"><option v-for="n in viewer.numPages" :value="n" :key="n">{{ n }}</option></select></label>
       <div v-if="!pdf.interactive">
-        <button type="button" :disabled="!viewport" @click="recognizePage">本机识别本页文字</button>
-        <details v-if="ocrText" open><summary>第 {{ page }} 页识别结果 · 待核对</summary><pre>{{ ocrText }}</pre></details>
-        <label>申请人填写内容 <input v-model="input" maxlength="250"></label>
-        <label>字号 <select v-model="size"><option v-for="n in [8,10,12,14,16,18]" :key="n" :value="n">{{ n }}</option></select></label>
+        <button type="button" :disabled="!viewport" @click="recognizePage" class="button button--secondary">本机识别本页文字</button>
+        <details v-if="ocrText" open class="b02-disclosure"><summary>第 {{ page }} 页识别结果 · 待核对</summary><pre class="b02-original-text">{{ ocrText }}</pre></details>
+        <label class="b02-control">申请人填写内容 <input v-model="input" maxlength="250"></label>
+        <label class="b02-control">字号 <select v-model="size"><option v-for="n in [8,10,12,14,16,18]" :key="n" :value="n">{{ n }}</option></select></label>
         <p>输入一行文字，再点选原页上的申请人空白位置。签名、盖章和审核区请留给对应人员。</p>
       </div>
       <div class="sheet-preview" @click="place"><canvas ref="canvas" aria-label="原件页面预览"></canvas>
         <span v-for="(m,i) in marks" v-show="m.page===page-1" :key="i"
           :style="{left:m.left*100+'%',top:m.top*100+'%',fontSize:viewport ? (m.size*viewport.scale/viewport.width*100)+'cqw':undefined}">{{ m.text }}</span>
       </div>
-      <button v-if="marks.length" type="button" @click="marks.pop()">撤回最后一处文字</button>
-      <label v-for="field in pdf.editable.filter(f=>f.page===page-1)" :key="field.name">
+      <button v-if="marks.length" type="button" @click="marks.pop()" class="button button--secondary">撤回最后一处文字</button>
+      <label class="b02-control" v-for="field in pdf.editable.filter(f=>f.page===page-1)" :key="field.name">
         第 {{ page }} 页 · {{ field.name }} <input :aria-label="field.name" v-model="values[field.name]" :maxlength="Math.min(field.max,500)">
       </label>
       <p v-if="pdf.interactive && !pdf.editable.some(f=>f.page===page-1)">此页无可填写的空白申请人文本框。</p>
     </template>
     <template v-if="edited">
-      <label>副本文件名 <input v-model="stem" maxlength="120"></label>
-      <label><input v-model="confirmed" type="checkbox">我已核对通知、申请人位置、填写内容和文件名</label>
-      <button type="button" :disabled="!confirmed" @click="download">下载填写副本</button>
+      <label class="b02-control">副本文件名 <input v-model="stem" maxlength="120"></label>
+      <label class="b02-choice"><input v-model="confirmed" type="checkbox"><span>我已核对通知、申请人位置、填写内容和文件名</span></label>
+      <button type="button" class="button button--primary button--block" :disabled="!confirmed" @click="download">下载填写副本</button>
     </template>
   </fieldset>
 </template>
+
 <style scoped>
-label{display:block;margin:.6rem 0}.sheet-preview{position:relative;container-type:inline-size;max-width:800px}
+
+.sheet-preview{position:relative;container-type:inline-size;max-width:800px}
 canvas{width:100%;height:auto;display:block}.sheet-preview span{position:absolute;transform:translateY(-100%);pointer-events:none;white-space:pre}
 </style>

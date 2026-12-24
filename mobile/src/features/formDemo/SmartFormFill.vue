@@ -3,8 +3,8 @@ import {computed,onBeforeUnmount,ref,watch} from 'vue'
 import {requirePrivacyReview} from '../../services/privacyGuard'
 import {readNotice,type NoticeSelection} from './noticeIntake'
 import {mappedFields} from './genericForm'
-import {accountFacts,assistantError,checkAssistantValue,proposedValue,requestFormAssistant,
-  type Approved,type AssistField,type Plan,type Question,type Source} from './formAssistant'
+import {accountFactOptions,assistantError,checkAssistantValue,proposedValue,requestFormAssistant,
+  type AccountFactOption,type Approved,type AssistField,type Plan,type Question,type Source} from './formAssistant'
 import {scenarioFields,type FormValues} from './scenarios'
 
 const props = defineProps<{intake:NoticeSelection;owner:string;values:FormValues;disabled:boolean}>()
@@ -20,7 +20,22 @@ const answers = ref<Record<string,string>>({})
 const notes = ref('')
 const includeFilled = ref(false)
 const questionIds = new Map<string,string>()
-const available = ref<Source[]>([])
+const available = ref<AccountFactOption[]>([])
+const profileOptions = computed(()=>available.value.filter(item=>item.kind==='profile'))
+const experienceOptions = computed(()=>available.value.filter(item=>item.kind==='experience'))
+const reasonOptions = computed(()=>experienceOptions.value.filter(item=>item.basis.length))
+const experienceSelected = computed(()=>experienceOptions.value.filter(item=>selected.value.includes(item.source.id)).length)
+const reasonSelected = computed(()=>reasonOptions.value.filter(item=>selected.value.includes(item.source.id)).length)
+const factsLoaded = ref(false)
+const profileSelected = computed(()=>profileOptions.value.filter(item=>selected.value.includes(item.source.id)).length)
+const selectedCount = computed(()=>available.value.map(item=>item.source).concat(materials.value)
+  .filter(item=>selected.value.includes(item.id)).length)
+const profileEnums: Record<string,Record<string,string>> = {
+  student_type:{undergraduate:'本科生',graduate:'研究生',teacher:'教师',other:'其他'},
+  disciplinary_status:{clear:'无处分记录',recorded:'有处分记录'},
+  coursework_status:{passed:'合格',failed:'不合格'},
+  fitness_status:{passed:'合格',failed:'不合格'},
+}
 const selected = ref<string[]>([])
 const materials = ref<Source[]>([])
 const picked = ref<string[]>([])
@@ -73,7 +88,7 @@ function fieldFor(plan:Plan) {return fields.value.find(field=>field.id===plan.id
 const questionKey = (question:Question) => question.text.normalize('NFKC').replace(/\s/g,'')
 const sources = computed<Source[]>(()=>[
   ...notice.value,...original.value,
-  ...available.value.filter(source=>selected.value.includes(source.id)),
+  ...available.value.map(item=>item.source).filter(source=>selected.value.includes(source.id)),
   ...materials.value.filter(source=>selected.value.includes(source.id)),
   ...(includeFilled.value ? fields.value.flatMap((row):Source[]=>{
     const value=props.values[row.field.id]?.trim()
@@ -94,11 +109,12 @@ async function readFacts() {
   failure.value=''
   busy.value=true
   try {
-    const next = await accountFacts(props.owner,props.intake.caseId || '')
+    const next = await accountFactOptions(props.owner,props.intake.caseId || '')
     if (!active) return
-    available.value = next.filter(item=>item.text.trim()).slice(0,40)
+    factsLoaded.value=true
+    available.value = next.filter(item=>item.source.text.trim()).slice(0,40)
     selected.value = selected.value.filter(id=>materials.value.some(item=>item.id===id))
-    message.value=available.value.length ? '可勾选与本次表单相关的资料。' : '暂无可用的已确认画像或经历。'
+    message.value=available.value.length ? '' : '暂无可用的已确认画像或经历。'
   } catch {
     if (active) failure.value='暂时无法读取本机资料。'
   } finally {busy.value=false}
@@ -222,35 +238,77 @@ function apply() {
 </script>
 
 <template>
-  <section class="assistant-panel" aria-label="智能填写整份表单">
-    <h3>智能填写整份表单</h3>
-    <p v-if="!owner">登录后可使用模型分析。你也可以在下方手工填写。</p>
-    <button v-else-if="!open" type="button" :disabled="disabled" @click="open=true">打开智能填写</button>
-    <fieldset v-else :disabled="busy || disabled">
-      <legend>选择资料并核对发送范围</legend>
-      <button type="button" @click="readFacts">查看本机已确认画像和经历</button>
-      <label v-for="item in available" :key="item.id">
-        <input v-model="selected" type="checkbox" :value="item.id"> {{ item.locator }} · {{ item.text }}
-      </label>
-      <label>添加相关材料摘录（TXT 或 DOCX）<input type="file" accept=".txt,.docx" @change="addMaterial"></label>
-      <label v-for="item in materials" :key="item.id">
+  <section class="b02-card b02-assist" :class="{'b02-assist-picker':owner}" aria-label="智能填写">
+    <div class="b02-heading">
+      <h2>智能填写</h2>
+      <span v-if="owner" class="b02-tag b02-tag--green" aria-live="polite">已选 {{ selectedCount }} 项</span>
+    </div>
+    <p v-if="!owner">登录后可使用 AI 辅助填写</p>
+    <div v-if="owner" class="b02-picker-meta">
+      <small>画像与经历保存在本机。发送前请核对范围并授权。</small>
+      <button class="text-button" type="button" :disabled="!open && disabled"
+        :aria-expanded="open" @click="open=!open">{{ open ? '收起智能填写' : '打开智能填写' }}</button>
+    </div>
+    <div v-if="owner" v-show="open">
+    <fieldset :disabled="busy || disabled">
+      <legend class="b02-sr-only">选择资料并核对发送范围</legend>
+      <button type="button" @click="readFacts" class="text-button b02-load-facts">{{ factsLoaded ? '重新读取本机资料' : '读取本机已确认资料' }}</button>
+      <details class="b02-disclosure b02-source-group">
+        <summary><strong>个人画像</strong><span class="b02-tag">已选 {{ profileSelected }} 项</span></summary>
+        <p v-if="!profileOptions.length" class="b02-meta">{{ factsLoaded ? '暂无可用的已确认画像。' : '读取本机资料后可选择画像。' }}</p>
+        <label v-for="item in profileOptions" :key="item.source.id" class="b02-choice b02-source-choice">
+          <input v-model="selected" type="checkbox" :value="item.source.id">
+          <span class="b02-profile-value"><strong>{{ item.label }}</strong>
+            <span>{{ profileEnums[item.field]?.[item.source.text] ?? item.source.text }}</span>
+          </span>
+        </label>
+      </details>
+      <details class="b02-disclosure b02-source-group">
+        <summary><strong>经历档案</strong><span class="b02-tag">已选 {{ experienceSelected }} 项</span></summary>
+        <p v-if="!experienceOptions.length" class="b02-meta">{{ factsLoaded ? '暂无可用的已确认经历。' : '读取本机资料后可选择经历。' }}</p>
+        <article v-for="item in experienceOptions" :key="item.source.id" class="b02-experience-option"
+          :class="{'b02-source-selected':selected.includes(item.source.id)}">
+          <label class="b02-choice">
+            <input v-model="selected" type="checkbox" :value="item.source.id">
+            <span><strong>{{ item.title }}</strong><small>{{ item.category }} · {{ item.period }}</small></span>
+          </label>
+          <details class="b02-disclosure">
+            <summary>查看经历详情</summary>
+            <p>{{ item.source.text }}</p>
+          </details>
+        </article>
+      </details>
+      <details class="b02-disclosure b02-source-group">
+        <summary><strong>申请理由依据</strong><span class="b02-tag">已选 {{ reasonSelected }} 项</span></summary>
+        <p v-if="!reasonOptions.length" class="b02-meta">{{ factsLoaded ? '暂无包含角色、贡献或成果的已确认经历。' : '读取本机资料后可查看理由依据。' }}</p>
+        <small v-else>按经历勾选，与经历档案同步。实际发送内容以发送预览为准。</small>
+        <label v-for="item in reasonOptions" :key="item.source.id" class="b02-choice b02-source-choice">
+          <input v-model="selected" type="checkbox" :value="item.source.id">
+          <span>
+            <strong>{{ item.title }}</strong>
+            <small v-for="fact in item.basis" :key="fact.label">{{ fact.label }} · {{ fact.value }}</small>
+          </span>
+        </label>
+      </details>
+      <label class="b02-control">添加相关材料摘录（TXT 或 DOCX）<input type="file" accept=".txt,.docx" @change="addMaterial"></label>
+      <label class="b02-choice" v-for="item in materials" :key="item.id">
         <input v-model="selected" type="checkbox" :value="item.id"> {{ item.locator }}
       </label>
-      <label v-for="question in questions" :key="questionKey(question)">{{ question.text }}
+      <label class="b02-control" v-for="question in questions" :key="questionKey(question)">{{ question.text }}
         <small>用于 {{ question.fields.map(id=>fields.find(field=>field.id===id)?.field.label).filter(Boolean).join('、') }}</small>
         <textarea v-model="answers[questionKey(question)]" maxlength="800" rows="2"></textarea>
       </label>
-      <label><input v-model="includeFilled" type="checkbox"> 允许引用当前已填写的普通字段</label>
-      <label>本次补充说明（选填）<textarea v-model="notes" maxlength="1800" rows="3"></textarea></label>
-      <details>
+      <label class="b02-choice"><input v-model="includeFilled" type="checkbox"> 允许引用当前已填写的普通字段</label>
+      <label class="b02-control">本次补充说明（选填）<textarea v-model="notes" maxlength="1800" rows="3"></textarea></label>
+      <details class="b02-disclosure">
         <summary>查看将发送的通知、原表片段和选中资料</summary>
         <p>通知长行和材料只发送所显示的摘录。请移除与本次无关的资料。</p>
         <ul><li v-for="item in sources" :key="item.id"><strong>{{ item.locator }}</strong><p>{{ item.text }}</p></li></ul>
       </details>
-      <label><input v-model="consent" type="checkbox"> 我已核对上述文本，同意本次发送到已配置的模型服务。</label>
-      <div class="assistant-actions">
-        <button type="button" :disabled="!consent" @click="run('analyze')">分析整份表单</button>
-        <button type="button" :disabled="!consent" @click="run('generate')">
+      <label class="b02-choice"><input v-model="consent" type="checkbox"> 我已核对上述文本，同意本次发送到已配置的模型服务。</label>
+      <div class="b02-actions">
+        <button type="button" :disabled="!consent" @click="run('analyze')" class="button button--secondary">分析整份表单</button>
+        <button type="button" class="button button--primary" :disabled="!consent" @click="run('generate')">
           {{ replacement ? '重新生成所选字段' : '生成整表候选' }}
         </button>
       </div>
@@ -260,8 +318,11 @@ function apply() {
     <p v-if="message" role="status">{{ message }}</p>
     <fieldset v-if="plans.length" :disabled="busy || disabled">
       <legend>字段要求与候选</legend>
-      <article v-for="plan in plans" :key="plan.id">
-        <h4>{{ fieldFor(plan)?.field.label }}</h4>
+      <article class="b02-list-row" v-for="plan in plans" :key="plan.id">
+        <div class="b02-heading">
+          <h4>{{ fieldFor(plan)?.field.label }}</h4>
+          <span v-if="reviewed.includes(plan.id)" class="b02-tag b02-tag--green">已采用要求</span>
+        </div>
         <p>{{ plan.meaning }} · {{ strategy[plan.strategy] }}</p>
         <small>{{ {required:'必填',optional:'选填',conditional:'按条件填写',unknown:'必填性待核对'}[plan.required] }}</small>
         <p>{{ plan.expected }}</p>
@@ -278,10 +339,16 @@ function apply() {
         </small>
         <small v-if="plan.bounds.format_note">{{ plan.bounds.format_note }} · 请对照原文确认</small>
         <p v-if="!fieldFor(plan)?.writable || plan.role!=='applicant' || plan.ambiguous">此项需人工核对填写主体或位置。</p>
-        <p v-else-if="problem(plan)" class="warning">{{ problem(plan) }}</p>
-        <label v-if="candidate(plan)"><input v-model="picked" type="checkbox" :value="plan.id" :disabled="Boolean(problem(plan))"> 选择带入以下内容</label>
-        <p v-if="candidate(plan)" class="candidate">{{ candidate(plan) }}</p>
-        <details>
+        <p v-else-if="problem(plan)" class="b02-warning">{{ problem(plan) }}</p>
+        <div v-if="candidate(plan)" class="b02-candidate">
+          <strong>{{ plan.strategy==='derive' ? '程序计算候选' : 'AI 候选值' }}</strong>
+          <p>{{ candidate(plan) }}</p>
+          <label class="b02-choice">
+            <input v-model="picked" type="checkbox" :value="plan.id" :disabled="Boolean(problem(plan))">
+            <span>选择带入此候选</span>
+          </label>
+        </div>
+        <details class="b02-disclosure">
           <summary>核对原文及使用的事实</summary>
           <ul>
             <li v-for="(cite,index) in [...plan.requirements,...plan.facts,...(plan.calculation?.operands || [])]" :key="index">
@@ -289,21 +356,14 @@ function apply() {
             </li>
           </ul>
         </details>
+        <div class="b02-actions">
         <button v-if="fieldFor(plan)?.writable && plan.role==='applicant' && !plan.ambiguous && plan.applicability!=='unknown'"
-          type="button" :disabled="reviewed.includes(plan.id)" @click="approveRequirement(plan)">采用已核对的字段要求</button>
-        <button v-if="fieldFor(plan)?.writable" type="button" @click="prepareReplacement(plan)">选择重做此字段</button>
+          type="button" :disabled="reviewed.includes(plan.id)" @click="approveRequirement(plan)" class="button button--secondary">采用已核对的字段要求</button>
+        <button v-if="fieldFor(plan)?.writable" type="button" @click="prepareReplacement(plan)" class="button button--secondary">选择重做此字段</button>
+        </div>
       </article>
-      <button type="button" :disabled="!picked.length" @click="apply">确认带入所选候选</button>
+      <button type="button" class="button button--primary button--block" :disabled="!picked.length" @click="apply">确认带入所选候选</button>
     </fieldset>
+    </div>
   </section>
 </template>
-
-<style scoped>
-.assistant-panel{border:1px solid var(--color-border);border-radius:var(--radius-sm);padding:.8rem;margin:1rem 0}
-.assistant-panel fieldset{min-width:0;margin:.75rem 0;padding:.65rem}
-.assistant-panel label,.assistant-panel small{display:block;margin:.35rem 0;overflow-wrap:anywhere}
-.assistant-panel textarea{display:block;width:100%;box-sizing:border-box;margin:.25rem 0}
-.assistant-panel article{border-top:1px solid var(--color-border);padding:.7rem 0;overflow-wrap:anywhere}
-.assistant-actions{display:flex;gap:.5rem;flex-wrap:wrap}
-.candidate{white-space:pre-wrap}
-</style>
