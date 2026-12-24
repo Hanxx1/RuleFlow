@@ -3,6 +3,8 @@ import {computed,onBeforeUnmount,onMounted,ref,shallowRef,watch} from 'vue'
 import {useRoute} from 'vue-router'
 import {useAccountStore} from '../../stores/account'
 import AppHeader from '../../components/AppHeader.vue'
+import FormFileRow from './FormFileRow.vue'
+import './formDemo.css'
 import {loadWorkspace} from '../../services/clientWorkspace'
 import NoticeIntake from './NoticeIntake.vue'
 import SavedNoticeIntake from './SavedNoticeIntake.vue'
@@ -15,7 +17,7 @@ import {experienceSource,loadExperiences} from '../experience/archive'
 import {reviewAccountProfile,staleProfileLabels,type ProfileCandidate} from './accountFormProfile'
 import {awardCandidates,currentAward,retainAwardUses,type AwardUse} from './accountAwardFill'
 import {reasonAwards,type ReasonVersion} from './reasonDraft'
-import {exportGenericForm,mappedFields} from './genericForm'
+import {canWriteMapping,exportGenericForm,mappedFields} from './genericForm'
 import {createOfficeDelivery,officeFilename} from './officeDelivery'
 import {prepareVaultFormArchive,VaultArchiveUncertain,type VaultArchiveReceipt} from './vaultFormArchive'
 import {noticeFilename,type NoticeSelection} from './noticeIntake'
@@ -61,6 +63,18 @@ watch(preview,shown=>{
   if (shown) workspaceView.value='preview'
   else if(workspaceView.value==='preview') workspaceView.value=props.fromNotice&&!intake.value?'prepare':'fill'
 })
+const pageStart = ref<HTMLElement>()
+const steps = [
+  {id:'prepare',label:'准备与核对'},
+  {id:'fill',label:'填写表单'},
+  {id:'preview',label:'预览与导出'},
+] as const
+const stage = computed(()=>steps.findIndex(step=>step.id===workspaceView.value))
+const pageTitle = computed(()=>!props.fromNotice ? '智能填表' : ['智能填表','填写申请表','预览与导出'][stage.value])
+const mappingChecklist = computed(()=>intake.value?.genericMapping ? mappedFields(intake.value.genericMapping) : [])
+const mappingNeedsReview = computed(()=>Boolean(intake.value?.genericMapping && !canWriteMapping(intake.value.genericMapping)))
+watch(workspaceView,()=>pageStart.value?.scrollIntoView({block:'start'}),{flush:'post'})
+
 const confirmation = shallowRef<ReturnType<typeof createOfficeDelivery>>()
 const verifiedFile = shallowRef<{filename:string;bytes:number}>()
 const vaultConsent = ref(false)
@@ -159,6 +173,9 @@ const review = computed(()=>{
   return result
 })
 const count = computed(()=>Object.keys(review.value.errors).length)
+const editedFields = ref<Record<string,boolean>>({})
+watch(reasonEditorKey,()=>{editedFields.value={}})
+const visibleFieldError = (id:string) => (editedFields.value[id] || values.value[id]?.trim()) ? review.value.errors[id] : undefined
 // Seed each new group once. Native details then owns the user's choice.
 const vInitialOpen = { mounted(el:HTMLDetailsElement, binding:{value:boolean}) { el.open=binding.value } }
 const groups = computed(()=>scenario.value.groups.map(group=>({
@@ -172,6 +189,14 @@ const suggestedStem = computed(()=>{
   if (props.fromNotice) return requiredStem.value || intake.value?.attachment.replace(/\.(docx|xlsx)$/i,'') || ''
   return proposedFilename(scenario.value,values.value)
 })
+function updateFilename(event:Event) {
+  const input = event.target as HTMLInputElement
+  const suffix = new RegExp('(?:[.]'+scenario.value.format+')+$','i')
+  const stem = input.value.replace(suffix,'')
+  if (input.value!==stem) input.value=stem
+  nameOverride.value=stem
+  changed()
+}
 const filename = computed(()=>nameOverride.value || suggestedStem.value)
 const filenameError = computed(()=>{
   if (intake.value?.requirements.naming && !requiredStem.value) return '请先补齐通知规定的命名字段。'
@@ -793,72 +818,267 @@ function displayed(value: string, sensitive?: boolean) {
 </script>
 
 <template>
-  <main class="form-demo">
-    <AppHeader :title="fromNotice ? workspaceView==='prepare' ? '智能填表' : workspaceView==='fill' ? '填写申请表' : '预览与导出' : '智能填表'"
-      :subtitle="fromNotice ? '本机处理' : '离线演示 · 合成资料'" :back-to="returnLink.to" :back-label="returnLink.label">
-      <template v-if="!fromNotice" #action><RouterLink class="button button--secondary button--small" to="/imports/new">导入通知</RouterLink></template>
+  <div ref="pageStart" class="page b02">
+    <AppHeader :title="pageTitle" :subtitle="savedBatchId ? '已保存的通知' : fromNotice ? '本机处理' : '离线演示'"
+      :back-to="returnLink.to" :back-label="returnLink.label">
+      <template v-if="!fromNotice" #action>
+        <RouterLink class="button button--secondary button--small" to="/imports/new">导入通知</RouterLink>
+      </template>
     </AppHeader>
+    <nav v-if="!(savedBatchId && !account.signedIn) && !(account.signedIn && !fromNotice)" aria-label="填表阶段">
+      <ol class="b02-steps" :class="{'b02-steps--demo':!fromNotice}">
+        <li v-for="(step,index) in steps" v-show="step.id!=='prepare' || fromNotice" :key="step.id">
+          <button type="button" :class="{'b02-step--past':index<stage}" :aria-current="index===stage ? 'step' : undefined"
+            :disabled="step.id==='fill' && fromNotice && !intake || step.id==='preview' && !preview" @click="workspaceView=step.id">
+            <span aria-hidden="true">{{ index+1 }}</span>{{ step.label }}
+          </button>
+        </li>
+      </ol>
+    </nav>
 
-    <section v-if="savedBatchId && !account.signedIn" class="panel">
+    <section v-if="savedBatchId && !account.signedIn" class="b02-card">
       <p>登录后可读取当前账户的已保存通知。</p>
       <RouterLink :to="{path:'/auth/login',query:{formBatch:savedBatchId}}">登录后继续填表</RouterLink>
     </section>
-    <section v-else-if="account.signedIn && !fromNotice" class="panel">
+    <section v-else-if="account.signedIn && !fromNotice" class="b02-card">
       <p>这组样本仅在离线演示身份下开放。可从「我的」返回演示模式。</p>
     </section>
 
     <template v-else>
-      <nav class="workspace-steps" aria-label="填表阶段">
-        <button v-if="fromNotice" type="button" :aria-current="workspaceView==='prepare'?'step':undefined" @click="workspaceView='prepare'">准备与核对</button>
-        <button type="button" :disabled="fromNotice && !intake" :aria-current="workspaceView==='fill'?'step':undefined" @click="workspaceView='fill'">填写表单</button>
-        <button type="button" :disabled="!preview" :aria-current="workspaceView==='preview'?'step':undefined" @click="workspaceView='preview'">预览与导出</button>
-      </nav>
-      <section v-if="fromNotice && intake && workspaceView!=='prepare'" class="stage-summary" aria-label="已核对原件摘要">
-        <strong>{{ intake.attachment }}</strong><span>通知及原件已选择。</span>
-        <button type="button" class="button button--secondary button--small" @click="workspaceView='prepare'">查看通知、位置与原件</button>
-      </section>
-      <div v-show="workspaceView==='prepare'">
-      <SavedNoticeIntake v-if="savedBatchId" :key="'saved:'+intakeKey" :batch-id="savedBatchId"
-        :busy="!ready || saving || exporting || draftBusy" :progress="attachmentProgress" @invalidate="invalidateIntake" @accept="acceptIntake"/>
-      <NoticeIntake v-else-if="fromNotice" :key="intakeKey" :busy="!ready || saving" :progress="attachmentProgress" @invalidate="invalidateIntake" @accept="acceptIntake"/>
-      <details v-if="fromNotice && persistAllowed" class="panel">
-        <summary>此浏览器的本机资料</summary>
-        <p>只在选择保存补录时保存可复用字段，供此浏览器下次填写。</p>
-        <button type="button" :disabled="saving || !ready" @click="clearRemembered">清除此浏览器保存的填表资料</button>
-      </details>
+      <div v-show="workspaceView==='prepare'" v-if="fromNotice">
+        <SavedNoticeIntake v-if="savedBatchId" :key="'saved:'+intakeKey" :batch-id="savedBatchId"
+          :busy="!ready || saving || exporting || draftBusy" :progress="attachmentProgress" @invalidate="invalidateIntake" @accept="acceptIntake"/>
+        <NoticeIntake v-else :key="intakeKey" :busy="!ready || saving" :progress="attachmentProgress" @invalidate="invalidateIntake" @accept="acceptIntake"/>
+
+        <details v-if="persistAllowed" class="b02-card b02-disclosure">
+          <summary>本机资料</summary>
+          <p>只在选择保存补录时保存可复用字段，供此浏览器下次填写。</p>
+          <button type="button" class="button button--secondary" :disabled="saving || !ready" @click="clearRemembered">清除此浏览器保存的填表资料</button>
+        </details>
       </div>
       <p v-if="savedBatchId && !intake?.draftKey && draftError" role="alert">{{ draftError }}</p>
       <template v-if="!fromNotice || intake">
       <div v-show="workspaceView==='fill'">
-      <section class="panel scenario-overview" aria-label="模板来源">
-        <h2>{{ scenario.title }}</h2>
-        <p>{{ scenario.provenance }}<template v-if="scenario.source"> ·
+      <section class="b02-card b02-form-original" aria-label="模板来源">
+        <h2 :class="{'b02-sr-only':intake}">{{ scenario.title }}</h2>
+        <FormFileRow v-if="intake" :name="intake.attachment">
+          <span class="b02-tag b02-tag--green">已选择</span>
+        </FormFileRow>
+        <p v-else class="b02-meta">{{ scenario.provenance }}<template v-if="scenario.source"> ·
           <a :href="scenario.source" target="_blank" rel="noopener noreferrer">{{ scenario.school }}</a>
         </template></p>
-        <details v-if="!fromNotice" class="scenario-picker">
-          <summary>切换演示场景 <span>共 {{ scenarios.length }} 个</span></summary>
-          <nav class="scenarios" aria-label="演示场景">
-            <button v-for="item in scenarios" :key="item.id" type="button" :aria-pressed="scenario.id===item.id" :disabled="!ready || saving" @click="select(item)">
-              <strong>{{ item.title }}</strong><small>{{ item.format.toUpperCase() }}</small>
-            </button>
-          </nav>
-        </details>
-        <label v-if="!fromNotice" class="field demo-identity">演示资料身份
-          <select :value="owner" :disabled="saving || !ready" @change="switchOwner(($event.target as HTMLSelectElement).value as DemoOwner)">
-            <option value="demo:forms">本机演示身份</option>
-            <option value="demo:empty">独立空资料测试身份</option>
-          </select>
-        </label>
-        <p v-if="!fromNotice" class="demo-identity-note">两种身份分别保存资料，示例资料需主动填入。</p>
-        <p v-if="fromNotice && !persistAllowed">本次补录按当前文件管理。</p>
-        <div v-if="!fromNotice" class="actions">
-          <button type="button" :disabled="!ready || saving" @click="fillExamples">用示例资料补齐空项</button>
+        <div v-if="intake" class="b02-actions">
+          <button type="button" class="text-button" @click="workspaceView='prepare'">查看通知、位置与原件</button>
+          <a v-if="scenario.source" class="text-link" :href="scenario.source" target="_blank" rel="noopener noreferrer">{{ scenario.school }}</a>
         </div>
-        <details v-if="!fromNotice" class="demo-maintenance"><summary>演示资料管理</summary><button type="button" :disabled="!ready || saving" @click="clearRemembered">清除本机演示资料</button></details>
+        <details v-if="intake?.genericMapping?.form.manual.length" class="b02-disclosure b02-divided">
+          <summary>查看原表保留区域</summary>
+          <ul><li v-for="(item,index) in intake.genericMapping.form.manual" :key="index">{{ item.where }} · {{ item.text }}</li></ul>
+        </details>
+        <template v-if="!fromNotice">
+          <details class="b02-disclosure b02-divided scenario-picker">
+            <summary>切换演示场景 <small>共 {{ scenarios.length }} 个</small></summary>
+            <nav class="b02-scenarios" aria-label="演示场景">
+              <button v-for="item in scenarios" :key="item.id" type="button" class="button button--secondary"
+                :aria-pressed="scenario.id===item.id" :disabled="!ready || saving" @click="select(item)">
+                <strong>{{ item.title }}</strong><small>{{ item.format.toUpperCase() }}</small>
+              </button>
+            </nav>
+          </details>
+          <label class="b02-control">演示资料身份
+            <select :value="owner" :disabled="saving || !ready" @change="switchOwner(($event.target as HTMLSelectElement).value as DemoOwner)">
+              <option value="demo:forms">本机演示身份</option>
+              <option value="demo:empty">独立空资料测试身份</option>
+            </select>
+          </label>
+          <p class="b02-meta">两种身份分别保存资料，示例资料需主动填入。</p>
+          <div class="b02-actions">
+            <button type="button" class="button button--secondary" :disabled="!ready || saving" @click="fillExamples">用示例资料补齐空项</button>
+          </div>
+          <details class="b02-disclosure">
+            <summary>演示资料管理</summary>
+            <button type="button" class="text-button" :disabled="!ready || saving" @click="clearRemembered">清除本机演示资料</button>
+          </details>
+        </template>
       </section>
 
-      <details v-if="savedBatchId && intake?.draftKey" class="panel" aria-label="原件草稿">
-        <summary>原件草稿与恢复 <span v-if="draftExpiryLabel">· 保存至 {{ draftExpiryLabel }}</span></summary>
+      <SmartFormFill v-if="intake?.genericMapping" :key="String(intake.id)+':'+(account.user?.id || '')"
+        :owner="account.user?.id || ''" :intake="intake" :values="values" :disabled="saving || exporting"
+        @apply="applyAssistant" @requirement="useAssistantRequirement"/>
+
+      <details v-if="!fromNotice" class="b02-card b02-disclosure">
+        <summary>手上只有赛事通知？</summary>
+        <label class="b02-control">粘贴公开通知片段
+          <textarea v-model="notice" rows="3" maxlength="3000" placeholder="例如：校园竞赛材料提交截止时间为……"></textarea>
+        </label>
+        <p v-if="competition" role="status">这段通知可能涉及赛事报名或材料提交，可到日程安排跟进截止时间。</p>
+        <RouterLink v-if="competition" to="/plan/schedule">转到日程安排</RouterLink>
+      </details>
+
+      <section class="b02-card" aria-label="填写表单">
+        <div class="b02-heading">
+          <h2>表单信息</h2>
+          <span v-if="count" class="b02-tag b02-tag--warning" aria-live="polite">{{ count }} 项待补充或修正</span>
+          <span v-else class="b02-tag b02-tag--green" aria-live="polite">{{ intake?.genericMapping ? '已识别字段已填写' : '申请人字段已齐全' }}</span>
+        </div>
+        <div class="b02-segments" role="group" aria-label="显示字段">
+          <button type="button" :aria-pressed="!showAll" @click="showAll=false">待补字段</button>
+          <button type="button" :aria-pressed="showAll" @click="showAll=true">整张表单</button>
+        </div>
+        <AccountProfileFill v-if="intake && (savedBatchId || intake.genericMapping) && account.signedIn" :key="intake.id"
+          :scenario="scenario" :case-id="intake.caseId" :values="values" :disabled="saving || exporting"
+          @apply="fillFromAccountProfile"/>
+        <button v-if="Object.keys(profileFields).length" type="button" :disabled="exporting" @click="clearProfileFields" class="button button--secondary">
+          清除画像带入值
+        </button>
+        <AccountAwardFill v-if="savedBatchId && intake && account.signedIn && scenario.id==='scholarship'"
+          :key="intake.id" :values="values" :disabled="saving || exporting" @apply="fillFromAccountAward"/>
+        <button v-if="awardUses.length" type="button" :disabled="exporting" @click="clearAwardFields" class="button button--secondary">清除奖项带入值</button>
+        <p v-if="!groups.length">本次没有资料缺项。可预览，或打开整表修改。</p>
+        <details v-for="group in groups" :key="reasonEditorKey+':'+group.title"
+          class="b02-disclosure b02-field-group" v-initial-open="scenario.groups.length===1 || group.fields.some(field=>Boolean(review.errors[field.id]))">
+          <summary v-show="scenario.groups.length>1">
+            <strong>{{ group.title }}</strong>
+            <small>{{ group.fields.length }} 项 · {{ group.fields.filter(field=>Boolean(review.errors[field.id])).length }} 项待补或修正</small>
+          </summary>
+          <fieldset :disabled="saving || !ready || exporting">
+            <legend class="b02-sr-only">{{ group.title }}</legend>
+          <div class="b02-fields">
+            <div v-for="field in group.fields" :key="field.id" class="b02-field" :class="{wide:field.type==='long'}">
+              <div class="b02-field-head">
+                <label :for="field.id">{{ field.label }} <small v-if="field.optional">选填</small></label>
+                <span v-if="assisted[field.id]" class="b02-tag b02-tag--green">已采用候选</span>
+                <span v-else-if="field.id==='reason' && acceptedReason && values.reason===acceptedReason.text" class="b02-tag b02-tag--green">已采用本机稿</span>
+                <span v-else-if="profileFields[field.id]" class="b02-tag b02-tag--green">画像带入</span>
+                <span v-else-if="awardSources[field.id]" class="b02-tag b02-tag--green">经历带入</span>
+                <span v-else-if="values[field.id]?.trim()" class="b02-tag">已填写</span>
+              </div>
+              <select v-if="field.choices" :id="field.id" v-model="values[field.id]" :aria-invalid="Boolean(visibleFieldError(field.id))" :aria-describedby="visibleFieldError(field.id) ? field.id+'-error' : undefined" @blur="editedFields[field.id]=true" @change="changed">
+                <option value="">请选择</option>
+                <option v-for="choice in field.choices" :key="choice">{{ choice }}</option>
+              </select>
+              <textarea v-else-if="field.type==='long'" :id="field.id" v-model="values[field.id]" rows="4" :aria-invalid="Boolean(visibleFieldError(field.id))" :aria-describedby="visibleFieldError(field.id) ? field.id+'-error' : undefined" @blur="editedFields[field.id]=true" @input="changed"></textarea>
+              <input v-else :id="field.id" v-model="values[field.id]" :type="field.type==='date'?'date':field.sensitive&&!reveal?'password':'text'"
+                :inputmode="field.type==='number'?'numeric':undefined" :aria-invalid="Boolean(visibleFieldError(field.id))" :aria-describedby="visibleFieldError(field.id) ? field.id+'-error' : undefined" @blur="editedFields[field.id]=true" autocomplete="off" @input="changed">
+              <small v-if="field.type==='long' && (field.min!==undefined || field.max!==undefined)">
+                已填 {{ formTextLength(values[field.id] || '') }} 字（不计空格和换行）
+                <template v-if="field.min!==undefined"> · 至少 {{ field.min }} 字</template>
+                <template v-if="field.max!==undefined"> · 最多 {{ field.max }} 字</template>
+              </small>
+              <details v-if="field.hint && intake?.genericMapping" class="b02-disclosure">
+                <summary>查看位置</summary>
+                <small>{{ field.hint }}</small>
+              </details>
+              <small v-else-if="field.hint">{{ field.hint }}</small>
+              <small v-if="visibleFieldError(field.id)" :id="field.id+'-error'" class="b02-error">{{ visibleFieldError(field.id) }}</small>
+              <details v-if="assistantRules[field.id]" class="b02-disclosure">
+                <summary>查看已采用的字段要求</summary>
+                <ul>
+                  <li v-for="(cite,index) in assistantRules[field.id].plan.requirements" :key="index">
+                    {{ assistantRules[field.id].refs.find(source=>source.id===cite.source_id)?.locator }} · {{ cite.quote }}
+                  </li>
+                </ul>
+                <button type="button" @click="delete assistantRules[field.id]; changed()" class="button button--secondary">撤销采用的要求</button>
+              </details>
+              <details v-if="assisted[field.id]" class="b02-disclosure">
+                <summary>{{ assisted[field.id].plan.strategy==='derive' ? '程序计算' : '智能填写' }} · 查看采用依据</summary>
+                <ul>
+                  <li v-for="(cite,index) in [...assisted[field.id].plan.facts,...(assisted[field.id].plan.calculation?.operands || [])]" :key="index">
+                    {{ assisted[field.id].references.find(source=>source.id===cite.source_id)?.locator }} · {{ cite.quote }}
+                  </li>
+                </ul>
+              </details>
+              <details v-if="profileFields[field.id]" class="b02-disclosure">
+                <summary>已从个人画像带入</summary>
+                <small v-for="source in profileFields[field.id].refs" :key="source.id">{{ source.quote }} · {{ source.id }}<br></small>
+              </details>
+              <details v-if="awardSources[field.id]" class="b02-disclosure">
+                <summary>已从本机经历带入</summary>
+                <small>{{ awardSources[field.id].quote }} · 版本 {{ awardSources[field.id].revision }} · {{ awardSources[field.id].id }}</small>
+              </details>
+              <template v-if="field.id==='reason' && acceptedReason">
+                <details class="b02-disclosure">
+                  <summary>{{ values.reason===acceptedReason.text?'查看已采用的本机稿':'查看修改前的本机稿' }}</summary>
+                  <p class="b02-preserve-text">{{ acceptedReason.text }}</p>
+                  <small v-for="item in acceptedReason.awards" :key="item.source.id">
+                    {{ item.source.quote }} · 版本 {{ item.source.revision }} · {{ item.source.id }}<br>
+                  </small>
+                </details>
+                <button v-if="acceptedReason.awards.length && values.reason!==acceptedReason.text" type="button"
+                  :disabled="exporting" @click="confirmManualReason" class="button button--secondary">确认手写理由的事实并解除档案引用</button>
+              </template>
+              <small v-if="intake?.draftKey && draftFields.includes(field)">可随原件草稿保存</small>
+              <small v-else-if="persistAllowed && profileKey(scenario,field)">保存补录后可在适用场景复用</small>
+            </div>
+          </div>
+          </fieldset>
+        </details>
+        <p v-if="groups.some(group=>group.fields.some(field=>!(intake?.draftKey && draftFields.includes(field)) && !(persistAllowed && profileKey(scenario,field))))" class="b02-meta">
+          无保存或复用标记的字段仅用于本次表单。
+        </p>
+        <ApplicationReasonDraft v-if="fromNotice && intake" :key="reasonEditorKey"
+          :scenario="scenario" :awards="reasonSources" :value="values.reason || ''"
+          :disabled="saving || !ready || exporting" @apply="acceptReason"/>
+        <section v-if="scenario.id==='scholarship' && (!fromNotice || persistAllowed)" class="b02-section" aria-label="演示经历档案">
+          <h3>演示经历档案</h3>
+          <p>保存已填的获奖组，下次可以填入空白奖项。填表时仍需核对年月、顺序和申报范围。</p>
+          <div class="b02-actions">
+            <button v-for="slot in awardSlots" :key="slot" type="button" :disabled="!readAward(values,slot)" @click="storeAward(slot)" class="button button--secondary">保存获奖组 {{ slot }}</button>
+          </div>
+          <ul v-if="archive.length">
+            <li v-for="(award,index) in archive" :key="index">{{ award.date }} · {{ award.name }}
+              <button type="button" class="text-button" :disabled="!nextAwardSlot(values)" @click="applyAward(award)">填入空白奖项</button>
+            </li>
+          </ul>
+          <button v-if="!fromNotice" type="button" @click="suggestReason" class="button button--secondary">起草申请理由</button>
+          <div v-if="!fromNotice && reasonSuggestion">
+            <p>{{ reasonSuggestion }}</p>
+            <button type="button" @click="useReason" class="button button--secondary">使用这份理由</button>
+          </div>
+        </section>
+        <p v-if="scenario.id==='leave' && days>0">请假 {{ days }} 天，含起止当日。</p>
+        <ul v-if="review.reminders.length"><li v-for="reminder in review.reminders" :key="reminder">{{ reminder }} <a :href="scenario.source" target="_blank" rel="noopener noreferrer">校方依据</a></li></ul>
+
+        <p v-if="scenario.photo==='physical'" class="b02-warning">
+          {{ scenario.photoNote || '照片需打印后粘贴。导出保留照片框。' }}
+          <a v-if="scenario.source" :href="scenario.source" target="_blank" rel="noopener noreferrer">校方依据</a>
+        </p>
+        <fieldset v-if="scenario.photo==='embedded'" :disabled="saving">
+          <legend>演示照片</legend>
+          <div class="b02-photo">
+            <img v-if="photo" :src="photo" alt="将嵌入表格的演示照片">
+            <div>
+              <p v-if="review.errors.photo" class="b02-warning">{{ review.errors.photo }}</p>
+              <button type="button" @click="useAvatar" class="button button--secondary">使用合成照片</button>
+              <label class="b02-control">选择合成 PNG / JPEG<input type="file" accept="image/png,image/jpeg" @change="choosePhoto"></label>
+              <template v-if="photoInput">
+                <label class="b02-control">缩放<input v-model.number="zoom" type="range" min="1" max="2" step=".1" @input="cropPhoto"></label>
+                <label class="b02-control">上下位置<input v-model.number="vertical" type="range" min="0" max="100" @input="cropPhoto"></label>
+              </template>
+            </div>
+          </div>
+        </fieldset>
+
+        <label class="b02-choice"><input v-model="reveal" type="checkbox"> <span>显示敏感字段原值</span></label>
+      </section>
+
+      <section class="b02-card" aria-label="文件名与预览">
+        <h2>文件名与预览</h2>
+        <label class="b02-control">文件名
+          <span class="b02-filename-input">
+            <input :placeholder="suggestedStem" :value="nameOverride" :disabled="exporting" @input="updateFilename">
+            <span aria-hidden="true">.{{ scenario.format }}</span>
+          </span>
+        </label>
+        <p class="b02-file-name">{{ filenamePreview }}</p>
+        <p v-if="filenameError" class="b02-error">{{ filenameError }}</p>
+        <div class="b02-actions b02-actions--stack">
+          <button type="button" class="button button--primary button--block" :disabled="Boolean(count) || saving || !ready" @click="saveCompletion">{{ persistAllowed?'保存补录并预览':'确认补录并预览' }}</button>
+          <button type="button" class="button button--secondary button--block" :disabled="!ready || saving" @click="togglePreview">{{ preview ? '收起字段预览' : '预览填写内容' }}</button>
+        </div>
+      </section>
+      <details v-if="savedBatchId && intake?.draftKey" class="b02-card b02-disclosure">
+        <summary>原件草稿与恢复 <small v-if="draftExpiryLabel">保存至 {{ draftExpiryLabel }}</small></summary>
         <p>主动保存后保留 {{ draftRetentionDays }} 天。同一账号可在此设备重新登录续填。主动退出会清除此账号在此设备的全部草稿。</p>
         <p v-if="draftFields.length">可保存的手填字段 · {{ draftFields.map(field=>field.label).join('、') }}。续填时可重新带入画像。证件号、联系方式、理由、照片和导出确认仅用于当前填写。</p>
         <p v-else-if="intake.genericMapping">可保存已核对的填写分区和位置。</p>
@@ -866,15 +1086,15 @@ function displayed(value: string, sensitive?: boolean) {
         <p v-if="intake.genericMapping">模型候选、问答和资料引用在本次页面内使用。续填时可重新选择资料分析。</p>
         <p v-if="draftExpiryLabel">当前草稿保存至 {{ draftExpiryLabel }}。</p>
         <div class="actions">
-          <button type="button" :disabled="exporting || draftBusy || account.formDraftEpoch===null || (!draftFields.length && !intake.genericMapping)" @click="saveDraftProgress">保存当前草稿</button>
-          <button v-if="draftConflict" type="button" :disabled="exporting || draftBusy" @click="reopenSavedProgress">读取已保存的版本</button>
-          <button v-if="savedDrafts.length" type="button" :disabled="exporting || draftBusy" @click="clearDraftProgress">清除本批次保存的草稿</button>
+          <button type="button" :disabled="exporting || draftBusy || account.formDraftEpoch===null || (!draftFields.length && !intake.genericMapping)" @click="saveDraftProgress" class="button button--secondary">保存当前草稿</button>
+          <button v-if="draftConflict" type="button" :disabled="exporting || draftBusy" @click="reopenSavedProgress" class="button button--secondary">读取已保存的版本</button>
+          <button v-if="savedDrafts.length" type="button" :disabled="exporting || draftBusy" @click="clearDraftProgress" class="button button--secondary">清除本批次保存的草稿</button>
         </div>
         <p v-if="draftMessage" role="status">{{ draftMessage }}</p>
         <p v-if="draftError" role="alert">{{ draftError }}</p>
       </details>
 
-      <details v-if="priorDrafts.length" class="panel">
+      <details v-if="priorDrafts.length" class="b02-card b02-disclosure">
         <summary>对照已移除或改版的草稿</summary>
         <label class="field">旧草稿
           <select v-model="priorDraftKey" :disabled="exporting" @change="carriedFields=[]">
@@ -892,213 +1112,110 @@ function displayed(value: string, sensitive?: boolean) {
             {{ field.label }} · {{ displayed(priorValues[field.id],field.sensitive) }}
           </label>
         </div>
-        <details v-if="priorReason">
+        <details v-if="priorReason" class="b02-disclosure">
           <summary>查看旧理由（仅供对照）</summary>
           <p class="reason-snapshot">{{ priorReason }}</p>
         </details>
-        <button type="button" :disabled="!carriedFields.length || exporting" @click="carryPreviousFields">带入选中的旧值</button>
+        <button type="button" :disabled="!carriedFields.length || exporting" @click="carryPreviousFields" class="button button--secondary">带入选中的旧值</button>
       </details>
 
-      <details v-if="!fromNotice" class="panel">
-        <summary>只有赛事通知，想记录截止时间？</summary>
-        <label class="field">粘贴公开通知片段
-          <textarea v-model="notice" rows="3" maxlength="3000" placeholder="例如：校园竞赛材料提交截止时间为……"></textarea>
-        </label>
-        <p v-if="competition" role="status">这段通知可能涉及赛事报名或材料提交，可到日程安排跟进截止时间。</p>
-        <RouterLink v-if="competition" to="/plan/schedule">转到日程安排</RouterLink>
-      </details>
-
-      <section class="panel" aria-label="填写表单">
-        <div class="section-head">
-          <h2>原表字段</h2>
-          <p aria-live="polite">{{ count ? count+' 项待补充或修正' : intake?.genericMapping ? '已识别字段已填写，请核对原件其余区域' : '申请人字段已齐全' }}</p>
-        </div>
-        <div class="field-toggle" role="group" aria-label="字段显示范围">
-          <button type="button" :aria-pressed="!showAll" @click="showAll=false">只显示待补字段</button>
-          <button type="button" :aria-pressed="showAll" @click="showAll=true">查看并填写整张表单</button>
-        </div>
-        <SmartFormFill v-if="intake?.genericMapping" :key="String(intake.id)+':'+(account.user?.id || '')"
-          :owner="account.user?.id || ''" :intake="intake" :values="values" :disabled="saving || exporting"
-          @apply="applyAssistant" @requirement="useAssistantRequirement"/>
-        <AccountProfileFill v-if="intake && (savedBatchId || intake.genericMapping) && account.signedIn" :key="intake.id"
-          :scenario="scenario" :case-id="intake.caseId" :values="values" :disabled="saving || exporting"
-          @apply="fillFromAccountProfile"/>
-        <button v-if="Object.keys(profileFields).length" type="button" :disabled="exporting" @click="clearProfileFields">
-          清除画像带入值
-        </button>
-        <AccountAwardFill v-if="savedBatchId && intake && account.signedIn && scenario.id==='scholarship'"
-          :key="intake.id" :values="values" :disabled="saving || exporting" @apply="fillFromAccountAward"/>
-        <button v-if="awardUses.length" type="button" :disabled="exporting" @click="clearAwardFields">清除奖项带入值</button>
-        <p v-if="!groups.length">本次没有资料缺项。可预览，或打开整表修改。</p>
-        <details v-for="group in groups" :key="reasonEditorKey + ':' + group.title" class="field-group" v-initial-open="scenario.groups.length===1 || group.fields.some(field=>Boolean(review.errors[field.id]))">
-          <summary v-if="scenario.groups.length>1">{{ group.title }} <span>{{ group.fields.length }} 项 · {{ group.fields.filter(field=>Boolean(review.errors[field.id])).length }} 项待补或修正</span></summary>
-        <fieldset :disabled="saving || !ready || exporting">
-          <legend v-if="scenario.groups.length===1">{{ group.title }}</legend>
-          <div class="fields">
-            <div v-for="field in group.fields" :key="field.id" class="field" :class="{wide:field.type==='long'}">
-              <label :for="field.id">{{ field.label }} <small v-if="field.optional">选填</small></label>
-              <select v-if="field.choices" :id="field.id" v-model="values[field.id]" :aria-invalid="Boolean(review.errors[field.id])" @change="changed">
-                <option value="">请选择</option>
-                <option v-for="choice in field.choices" :key="choice">{{ choice }}</option>
-              </select>
-              <textarea v-else-if="field.type==='long'" :id="field.id" v-model="values[field.id]" rows="4" :aria-invalid="Boolean(review.errors[field.id])" @input="changed"></textarea>
-              <input v-else :id="field.id" v-model="values[field.id]" :type="field.type==='date'?'date':field.sensitive&&!reveal?'password':'text'"
-                :inputmode="field.type==='number'?'numeric':undefined" :aria-invalid="Boolean(review.errors[field.id])" autocomplete="off" @input="changed">
-              <small v-if="field.type==='long' && (field.min!==undefined || field.max!==undefined)">
-                已填 {{ formTextLength(values[field.id] || '') }} 字（不计空格和换行）
-                <template v-if="field.min!==undefined"> · 至少 {{ field.min }} 字</template>
-                <template v-if="field.max!==undefined"> · 最多 {{ field.max }} 字</template>
-              </small>
-              <small v-if="field.hint">{{ field.hint }}</small>
-              <small v-if="review.errors[field.id]" class="warning">{{ review.errors[field.id] }}</small>
-              <details v-if="assistantRules[field.id]">
-                <summary>查看已采用的字段要求</summary>
-                <ul>
-                  <li v-for="(cite,index) in assistantRules[field.id].plan.requirements" :key="index">
-                    {{ assistantRules[field.id].refs.find(source=>source.id===cite.source_id)?.locator }} · {{ cite.quote }}
-                  </li>
-                </ul>
-                <button type="button" @click="delete assistantRules[field.id]; changed()">撤销采用的要求</button>
-              </details>
-              <details v-if="assisted[field.id]">
-                <summary>{{ assisted[field.id].plan.strategy==='derive' ? '程序计算' : '智能填写' }} · 查看候选依据</summary>
-                <ul>
-                  <li v-for="(cite,index) in [...assisted[field.id].plan.facts,...(assisted[field.id].plan.calculation?.operands || [])]" :key="index">
-                    {{ assisted[field.id].references.find(source=>source.id===cite.source_id)?.locator }} · {{ cite.quote }}
-                  </li>
-                </ul>
-              </details>
-              <details v-if="profileFields[field.id]">
-                <summary>已从个人画像带入</summary>
-                <small v-for="source in profileFields[field.id].refs" :key="source.id">{{ source.quote }} · {{ source.id }}<br></small>
-              </details>
-              <details v-if="awardSources[field.id]">
-                <summary>已从本机经历带入</summary>
-                <small>{{ awardSources[field.id].quote }} · 版本 {{ awardSources[field.id].revision }} · {{ awardSources[field.id].id }}</small>
-              </details>
-              <template v-if="field.id==='reason' && acceptedReason">
-                <details>
-                  <summary>{{ values.reason===acceptedReason.text?'查看已采用的本机稿':'查看修改前的本机稿' }}</summary>
-                  <p class="reason-snapshot">{{ acceptedReason.text }}</p>
-                  <small v-for="item in acceptedReason.awards" :key="item.source.id">
-                    {{ item.source.quote }} · 版本 {{ item.source.revision }} · {{ item.source.id }}<br>
-                  </small>
-                </details>
-                <button v-if="acceptedReason.awards.length && values.reason!==acceptedReason.text" type="button"
-                  :disabled="exporting" @click="confirmManualReason">确认手写理由的事实并解除档案引用</button>
-              </template>
-              <small>{{ intake?.draftKey && draftFields.includes(field) ? '可随原件草稿保存' : persistAllowed && profileKey(scenario,field) ? '保存补录后可在适用场景复用' : '仅用于本次表单' }}</small>
-            </div>
-          </div>
-        </fieldset>
-        </details>
-        <ApplicationReasonDraft v-if="fromNotice && intake" :key="reasonEditorKey"
-          :scenario="scenario" :awards="reasonSources" :value="values.reason || ''"
-          :disabled="saving || !ready || exporting" @apply="acceptReason"/>
-        <section v-if="scenario.id==='scholarship' && (!fromNotice || persistAllowed)" class="award-archive" aria-label="演示经历档案">
-          <h3>演示经历档案</h3>
-          <p>保存已填的获奖组，下次可以填入空白奖项。填表时仍需核对年月、顺序和申报范围。</p>
-          <div class="actions">
-            <button v-for="slot in awardSlots" :key="slot" type="button" :disabled="!readAward(values,slot)" @click="storeAward(slot)">保存获奖组 {{ slot }}</button>
-          </div>
-          <ul v-if="archive.length">
-            <li v-for="(award,index) in archive" :key="index">{{ award.date }} · {{ award.name }}
-              <button type="button" class="text-button" :disabled="!nextAwardSlot(values)" @click="applyAward(award)">填入空白奖项</button>
-            </li>
-          </ul>
-          <button v-if="!fromNotice" type="button" @click="suggestReason">起草申请理由</button>
-          <div v-if="!fromNotice && reasonSuggestion">
-            <p>{{ reasonSuggestion }}</p>
-            <button type="button" @click="useReason">使用这份理由</button>
-          </div>
-        </section>
-        <p v-if="scenario.id==='leave' && days>0">请假 {{ days }} 天，含起止当日。</p>
-        <ul v-if="review.reminders.length"><li v-for="reminder in review.reminders" :key="reminder">{{ reminder }} <a :href="scenario.source" target="_blank" rel="noopener noreferrer">校方依据</a></li></ul>
-
-        <p v-if="scenario.photo==='physical'" class="warning">
-          {{ scenario.photoNote || '照片需打印后粘贴。导出保留照片框。' }}
-          <a v-if="scenario.source" :href="scenario.source" target="_blank" rel="noopener noreferrer">校方依据</a>
-        </p>
-        <fieldset v-if="scenario.photo==='embedded'" :disabled="saving">
-          <legend>演示照片</legend>
-          <div class="photo-panel">
-            <img v-if="photo" :src="photo" alt="将嵌入表格的演示照片">
-            <div>
-              <p v-if="review.errors.photo" class="warning">{{ review.errors.photo }}</p>
-              <button type="button" @click="useAvatar">使用合成照片</button>
-              <label class="field">选择合成 PNG / JPEG<input type="file" accept="image/png,image/jpeg" @change="choosePhoto"></label>
-              <template v-if="photoInput">
-                <label class="field">缩放<input v-model.number="zoom" type="range" min="1" max="2" step=".1" @input="cropPhoto"></label>
-                <label class="field">上下位置<input v-model.number="vertical" type="range" min="0" max="100" @input="cropPhoto"></label>
-              </template>
-            </div>
-          </div>
-        </fieldset>
-
-        <label class="toggle"><input v-model="reveal" type="checkbox"> 显示敏感字段原值</label>
-        <label class="field">文件名（不含扩展名）
-          <input :placeholder="suggestedStem" :value="nameOverride" :disabled="exporting" @input="nameOverride=($event.target as HTMLInputElement).value; changed()">
-        </label>
-        <p class="file-name">{{ filenamePreview }}</p>
-        <p v-if="filenameError" class="warning">{{ filenameError }}</p>
-        <div class="actions">
-          <button type="button" class="primary" :disabled="Boolean(count) || saving || !ready" @click="saveCompletion">{{ persistAllowed?'保存补录并预览':'确认补录并预览' }}</button>
-          <button type="button" :disabled="!ready || saving" @click="togglePreview">{{ preview?'收起字段预览':'预览填写内容' }}</button>
-        </div>
-      </section>
       </div>
 
-      <section v-if="preview" v-show="workspaceView==='preview'" class="panel" aria-label="导出预览">
-        <h2>导出内容预览</h2>
-        <div v-if="count || filenameError || intake?.exportBlocked" class="notice notice--warning" role="alert">
-          <p v-if="count">还有 {{ count }} 项待补充或修正。</p>
-          <ul v-if="count" class="preview-problems"><li v-for="(issue,id) in review.errors" :key="id">{{ scenarioFields(scenario).find(field=>field.id===id)?.label || id }} · {{ issue }}</li></ul>
-          <p v-if="filenameError">{{ filenameError }}</p>
-          <p v-if="intake?.exportBlocked">{{ intake.exportBlocked }}</p>
-        </div>
-        <div class="actions preview-review-actions">
-          <button type="button" class="button button--secondary" @click="workspaceView='fill'">返回填写与文件名</button>
-          <button v-if="intake?.exportBlocked" type="button" class="button button--secondary" @click="workspaceView='prepare'">返回核对通知与位置</button>
-        </div>
-        <details v-if="intake?.genericMapping" class="preview-checklist">
-          <summary>查看填写清单</summary>
-          <ul><li v-for="item in mappedFields(intake.genericMapping)" :key="item.field.id">{{ item.field.label }} · {{ displayed(values[item.field.id],item.field.sensitive) }}</li></ul>
+      <div v-if="preview" v-show="workspaceView==='preview'" aria-label="导出预览">
+        <details v-if="count || filenameError || intake?.exportBlocked" class="b02-disclosure b02-warning-disclosure b02-export-warning">
+          <summary>
+            <img src="/assets/icons/status/icon_warning.svg" width="18" height="18" alt="">
+            <strong>{{ mappingNeedsReview || count ? '部分字段需人工核对' : '导出条件待核对' }}</strong>
+            <span>{{ mappingChecklist.length || count ? '查看清单' : '查看原因' }}</span>
+          </summary>
+          <div class="b02-warning-body">
+            <p v-if="count">还有 {{ count }} 项待补充或修正。</p>
+            <ul v-if="count" class="b02-checklist">
+              <li v-for="(issue,id) in review.errors" :key="id">{{ scenarioFields(scenario).find(field=>field.id===id)?.label || id }} · {{ issue }}</li>
+            </ul>
+            <p v-if="filenameError">{{ filenameError }}</p>
+            <p v-if="intake?.exportBlocked">{{ intake.exportBlocked }}</p>
+            <ul v-if="mappingChecklist.length && intake?.exportBlocked" class="b02-checklist">
+              <li v-for="item in mappingChecklist" :key="item.field.id">
+                <strong>{{ item.field.label }}</strong> · {{ displayed(values[item.field.id],item.field.sensitive) }}
+              </li>
+            </ul>
+          </div>
         </details>
-        <label class="field">文件名（不含扩展名）
-          <input :placeholder="suggestedStem" :value="nameOverride" :disabled="exporting" @input="nameOverride=($event.target as HTMLInputElement).value; changed()">
-        </label>
-        <dl v-for="group in scenario.groups" :key="group.title" class="preview-values">
-          <template v-for="field in group.fields" :key="field.id">
-            <dt>{{ field.label }}</dt><dd>{{ displayed(values[field.id],field.sensitive) }}</dd>
-          </template>
-        </dl>
-        <img v-if="scenario.photo==='embedded' && photo" class="preview-photo" :src="photo" alt="导出照片预览">
-        <section class="delivery-review" aria-label="版式与交付检查">
-          <h3>导出文件</h3>
-          <p class="file-name">{{ filenamePreview }}</p>
-          <p v-if="fromNotice">下载后请按通知自行提交文件。</p>
-          <p>请在 {{ scenario.format==='xlsx' ? 'Excel 或 WPS 表格' : 'Word 或 WPS 文字' }} 中核对版式。需要纸质件时，请先检查打印预览。</p>
-          <p v-if="scenario.printNote" class="warning">{{ scenario.printNote }}</p>
-          <p>人工办理 · {{ scenario.manual }}</p>
-          <p v-if="scenario.photo==='physical'">照片框留空。打印后请按原件及适用通知粘贴照片。</p>
-          <details v-if="handoffRequests.length">
+
+        <div class="b02-actions b02-preview-actions">
+          <button type="button" class="button button--secondary" @click="workspaceView='fill'">返回填写表单</button>
+          <button v-if="intake" type="button" class="button button--secondary" @click="workspaceView='prepare'">返回核对通知与位置</button>
+        </div>
+        <section class="b02-card" aria-label="填写内容">
+          <h2>填写内容</h2>
+          <dl v-for="group in scenario.groups" :key="group.title" class="b02-preview-values">
+            <div v-for="field in group.fields" :key="field.id" :class="{'b02-preview-long':field.type==='long'}">
+              <dt :class="{'b02-sr-only':field.type==='long'}">{{ field.label }}</dt>
+              <dd v-if="field.type==='long'">
+                <details class="b02-disclosure">
+                  <summary>{{ field.label }}</summary>
+                  <p>{{ displayed(values[field.id],field.sensitive) }}</p>
+                </details>
+              </dd>
+              <dd v-else>{{ displayed(values[field.id],field.sensitive) }}</dd>
+            </div>
+          </dl>
+          <img v-if="scenario.photo==='embedded' && photo" class="b02-preview-photo" :src="photo" alt="导出照片预览">
+        </section>
+        <section class="b02-card" aria-label="版式与交付检查">
+          <h2>导出文件</h2>
+          <FormFileRow :name="filenamePreview" :description="intake?.attachment ? '原件 · '+intake.attachment : undefined"/>
+          <label class="b02-control">文件名
+            <span class="b02-filename-input">
+              <input :placeholder="suggestedStem" :value="nameOverride" :disabled="exporting" @input="updateFilename">
+              <span aria-hidden="true">.{{ scenario.format }}</span>
+            </span>
+          </label>
+          <details class="b02-disclosure b02-divided b02-delivery-notes">
+            <summary>查看版式与提交说明</summary>
+            <ul class="b02-delivery-list">
+              <li>
+                <span class="b02-delivery-icon b02-delivery-icon--layout" aria-hidden="true"></span>
+                <div>
+                  <strong>版式核对</strong>
+                  <p>使用 {{ scenario.format==='xlsx' ? 'Excel 或 WPS' : 'Word 或 WPS 文字' }} 核对版式，纸质件需检查打印预览。</p>
+                  <p v-if="scenario.printNote" class="b02-warning">{{ scenario.printNote }}</p>
+                </div>
+              </li>
+              <li>
+                <span class="b02-delivery-icon b02-delivery-icon--review" aria-hidden="true"></span>
+                <div>
+                  <strong>人工核对</strong>
+                  <p>{{ intake?.genericMapping ? '检查未识别区域、签字及审核要求。' : scenario.manual }}</p>
+                  <p v-if="scenario.photo==='physical'">照片框留空。打印后请按原件及适用通知粘贴照片。</p>
+                </div>
+              </li>
+              <li v-if="fromNotice">
+                <span class="b02-delivery-icon b02-delivery-icon--submit" aria-hidden="true"></span>
+                <div><strong>文件提交</strong><p>下载后按通知要求自行提交。</p></div>
+              </li>
+            </ul>
+          </details>
+          <details v-if="handoffRequests.length" class="b02-disclosure">
             <summary>核对通知中的办理要求</summary>
             <ul>
               <li v-for="item in handoffRequests" :key="item.id">正文第 {{ item.line }} 行 · {{ item.text }}</li>
             </ul>
           </details>
           <p v-if="(intake?.manualReviews || 0)>handoffRequests.filter(item=>item.kind==='review').length">其他要求请查看上方通知依据。</p>
-          <details v-if="intake?.genericMapping?.form.manual.length">
+          <details v-if="intake?.genericMapping?.form.manual.length" class="b02-disclosure">
             <summary>核对原表说明和保留区域</summary>
             <ul>
               <li v-for="(item,index) in intake.genericMapping.form.manual" :key="index">{{ item.where }} · {{ item.text }}</li>
             </ul>
           </details>
         </section>
-        <label class="toggle"><input type="checkbox" :checked="Boolean(confirmation)" :disabled="Boolean(count || filenameError || intake?.exportBlocked) || !ready || saving || exporting" @change="confirmOutput"> 我确认这份文件的填写值和文件名<span v-if="scenario.id==='leave'">，并已核对起止节次及总节数</span></label>
-        <button type="button" class="primary" :disabled="!confirmation || Boolean(count || filenameError || intake?.exportBlocked) || !ready || saving || exporting" @click="deliver('download')">确认并下载 {{ scenario.format.toUpperCase() }}</button>
+        <section class="b02-export-confirm" aria-label="确认导出">
+        <label class="b02-choice"><input type="checkbox" :checked="Boolean(confirmation)" :disabled="Boolean(count || filenameError || intake?.exportBlocked) || !ready || saving || exporting" @change="confirmOutput"> <span>我确认这份文件的填写值和文件名<template v-if="scenario.id==='leave'">，并已核对起止节次及总节数</template></span></label>
+        <button type="button" class="button button--primary button--block" :disabled="!confirmation || Boolean(count || filenameError || intake?.exportBlocked) || !ready || saving || exporting" @click="deliver('download')">确认并下载 {{ scenario.format==='xlsx' ? 'Excel' : 'Word' }}</button>
         <p v-if="verifiedFile" role="status">文件校验通过 · {{ verifiedFile.filename }} · {{ verifiedFile.bytes }} 字节</p>
-        <details v-if="savedBatchId && account.signedIn && confirmation && !intake?.exportBlocked" class="vault-archive">
+        <details v-if="savedBatchId && account.signedIn && confirmation && !intake?.exportBlocked" class="b02-disclosure b02-divided">
           <summary>保存到材料库</summary>
           <template v-if="archivedFile || archiveUncertain">
             <p v-if="archivedFile">此确认版本已保存{{ archivedFile.linkedCase ? '并关联当前事项' : '' }}。</p>
@@ -1107,87 +1224,30 @@ function displayed(value: string, sensitive?: boolean) {
           </template>
           <template v-else>
             <p>将当前确认的 {{ filenamePreview }} 上传并保存在你的账号中。</p>
-            <label v-if="intake?.caseId" class="toggle">
+            <label v-if="intake?.caseId" class="b02-choice">
               <input v-model="vaultLinkCase" type="checkbox" :disabled="exporting"> 关联此通知的事项
             </label>
-            <label class="toggle">
+            <label class="b02-choice">
               <input v-model="vaultConsent" type="checkbox" :disabled="exporting">
               我已核对文件隐私并同意上传到当前账号的材料库
             </label>
-            <button type="button" :disabled="!vaultConsent || saving || exporting" @click="deliver('vault')">上传并存入材料库</button>
+            <button type="button" :disabled="!vaultConsent || saving || exporting" @click="deliver('vault')" class="button button--secondary">上传并存入材料库</button>
           </template>
         </details>
+        <details v-if="mappingChecklist.length && !intake?.exportBlocked" class="b02-disclosure b02-divided">
+          <summary>查看填写清单</summary>
+          <ul>
+            <li v-for="item in mappingChecklist" :key="item.field.id">
+              {{ item.field.label }} · {{ displayed(values[item.field.id],item.field.sensitive) }}
+            </li>
+          </ul>
+        </details>
         <p v-if="exporting && savedBatchId" role="status">正在复核来源、通知要求及原件…</p>
-      </section>
+        </section>
+      </div>
       </template>
-      <p v-if="message" role="status" class="feedback">{{ message }}</p>
-      <p v-if="problem" role="alert" class="feedback warning">{{ problem }}</p>
+      <p v-if="message" role="status" class="b02-message">{{ message }}</p>
+      <p v-if="problem" role="alert" class="b02-message b02-error">{{ problem }}</p>
     </template>
-  </main>
+  </div>
 </template>
-
-<style scoped>
-.form-demo{max-width:880px;margin:0 auto;padding:1rem 1rem 6rem;color:var(--color-text-primary)}
-.workspace-steps{display:flex;gap:.3rem;margin:.6rem 0 1rem}
-.workspace-steps button{flex:1;min-width:0;text-align:center;font-size:.8rem;padding:.5rem .2rem;border:0;border-top:4px solid var(--color-border);border-radius:0;background:transparent}
-.workspace-steps button[aria-current=step]{border-top-color:var(--color-primary-strong);color:var(--color-primary-strong);font-weight:700}
-.stage-summary{display:grid;gap:.3rem;margin-bottom:1rem;padding:var(--space-4);background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-card)}
-.stage-summary span{color:var(--color-text-secondary);font-size:.85rem}
-.stage-summary button{justify-self:start}
-.field-toggle{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin:.4rem 0 1rem;padding:4px;border-radius:var(--radius-sm);background:var(--color-primary-soft)}
-.field-toggle button{min-width:0;border:0;background:transparent;text-align:center;font-size:.82rem}
-.field-toggle button[aria-pressed="true"]{background:var(--color-surface);color:var(--color-primary-strong);box-shadow:var(--shadow-card)}
-.field-group{margin-bottom:.7rem;border:1px solid var(--color-border);border-radius:var(--radius-sm);background:var(--color-surface)}
-.field-group>summary{padding:.8rem;font-weight:700;cursor:pointer}
-.field-group>summary span{display:block;margin-top:.15rem;color:var(--color-text-secondary);font-size:.78rem;font-weight:400}
-.field-group fieldset{margin:0;border:0;border-top:1px solid var(--color-border)}
-.field-group:not(:has(>summary)) fieldset{border-top:0}
-.preview-problems{padding-left:1.3rem;color:var(--color-danger)}
-.preview-review-actions{margin-bottom:var(--space-3)}
-.preview-checklist{margin-bottom:var(--space-3)}
-.panel{margin-bottom:1rem}
-.panel{background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-card);padding:var(--space-4)}
-.panel h2{margin:.1rem 0 .5rem;font-size:1.22rem}
-.panel p{line-height:1.55}
-.scenarios,.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.7rem}
-.scenario-picker summary{cursor:pointer;font-weight:700}
-.scenario-picker{margin-top:var(--space-3);padding-top:var(--space-3);border-top:1px solid var(--color-border)}
-.scenario-picker summary span{margin-left:8px;color:var(--color-text-secondary);font-size:12px;font-weight:400}
-.scenarios{margin-top:var(--space-3)}
-.demo-identity{margin-top:var(--space-3)!important}
-.demo-identity-note{margin-top:4px;font-size:12px}
-.demo-maintenance{margin-top:var(--space-3);font-size:12px}
-.demo-maintenance summary{cursor:pointer;color:var(--color-text-secondary)}
-.demo-maintenance button{margin-top:var(--space-2)}
-button:not(.button){border:1px solid var(--color-border);background:var(--color-surface-secondary);color:var(--color-text-primary);border-radius:var(--radius-sm);padding:.55rem .7rem;font:inherit;text-align:left;cursor:pointer}
-button[aria-pressed="true"],button.primary{background:var(--color-primary-strong);color:white;border-color:var(--color-primary-strong)}
-.workspace-steps button{flex:1;min-width:0;text-align:center;font-size:.8rem;padding:.5rem .2rem;border:0;border-top:4px solid var(--color-border);border-radius:0;background:transparent}
-.workspace-steps button[aria-current=step]{border-top-color:var(--color-primary-strong);background:transparent;color:var(--color-primary-strong);font-weight:700}
-.field-toggle button{border:0;background:transparent;text-align:center}
-.field-toggle button[aria-pressed="true"]{background:var(--color-surface);color:var(--color-primary-strong);border:0}
-button:disabled{opacity:.55;cursor:default}
-.scenarios small{display:block;margin-top:.2rem}
-.actions,.section-head,.photo-panel{display:flex;gap:.65rem;align-items:flex-start;flex-wrap:wrap}
-.section-head{justify-content:space-between}
-fieldset{min-width:0;border:1px solid var(--color-border);border-radius:var(--radius-sm);padding:.65rem;margin:0 0 .7rem}
-.delivery-review{margin:1rem 0;padding:.7rem;border:1px solid var(--color-border);border-radius:var(--radius-sm)}
-.delivery-review h3{margin:0 0 .6rem}
-.vault-archive{margin:1rem 0}
-legend{font-weight:700;padding:0 .2rem}
-.field{display:grid;gap:.2rem;margin:.2rem 0;font-size:.92rem;min-width:0}
-.field input,.field select,.field textarea{box-sizing:border-box;width:100%;min-height:2.4rem;border:1px solid var(--color-border);border-radius:var(--radius-sm);padding:.45rem;background:white;color:var(--color-text-primary);font:inherit}
-.wide{grid-column:1/-1}
-.warning{color:#9b351f}
-.text-button{border:0;background:transparent;padding:.2rem 0;font-size:.85rem;justify-self:start}
-.toggle{display:flex;gap:.5rem;align-items:center;margin:.75rem 0}
-.preview-values{display:grid;grid-template-columns:minmax(6rem,1fr) 2fr;border-bottom:1px solid var(--color-border);gap:.35rem}
-.preview-values dt{font-weight:600}
-.preview-values dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
-.photo-panel img,.preview-photo{width:90px;aspect-ratio:5/7;object-fit:cover;border:1px solid var(--color-border)}
-.award-archive{border:1px solid var(--color-border);border-radius:var(--radius-sm);padding:.65rem;margin-bottom:.8rem}
-.award-archive h3{margin:.15rem 0;font-size:1rem}
-.reason-snapshot{white-space:pre-wrap;overflow-wrap:anywhere}
-.file-name{overflow-wrap:anywhere}
-.feedback{position:sticky;bottom:4rem;padding:.65rem;border-radius:var(--radius-sm);background:var(--color-primary-soft)}
-@media(max-width:480px){.fields{grid-template-columns:1fr}.form-demo{padding-inline:.7rem}}
-</style>

@@ -54,21 +54,22 @@ onBeforeUnmount(()=>{request++})
 </script>
 
 <template>
-  <section class="award-fill" aria-label="从本机经历带入奖项">
+  <section class="b02-support b02-section" aria-label="从本机经历带入奖项">
     <h3>从本机经历带入奖项</h3>
     <p>请按通知核对申报范围。系统只列出已确认且符合原表年月、名称和单位格式的奖项。</p>
-    <button type="button" :disabled="disabled || busy" @click="review()">核对可带入的奖项</button>
+    <button type="button" :disabled="disabled || busy" @click="review()" class="button button--secondary">核对可带入的奖项</button>
     <p v-if="error" role="alert">{{ error }}</p>
     <template v-if="options">
       <p v-if="!options.length" role="status">没有可用的已确认奖项。可在个人画像的本机经历档案添加，或直接手填。</p>
-      <ul v-else>
-        <li v-for="{entry,plan} in options" :key="entry.id">
-          <strong>{{ entry.title }}</strong> · {{ entry.month }} · {{ entry.issuer }}
-          <details>
+      <ul v-else class="b02-plain-list">
+        <li class="b02-list-row" v-for="{entry,plan} in options" :key="entry.id">
+          <strong>{{ entry.title }}</strong>
+          <small>{{ entry.month }} · {{ entry.issuer }}</small>
+          <details class="b02-disclosure">
             <summary>查看用户确认的来源</summary>
             <small>{{ experienceSource(entry).quote }} · 版本 {{ entry.revision }} · {{ experienceSource(entry).id }}</small>
           </details>
-          <button type="button" :aria-label="'带入奖项 '+entry.title" :disabled="disabled || busy || !plan"
+          <button type="button" class="button button--small button--secondary" :aria-label="'带入奖项 '+entry.title" :disabled="disabled || busy || !plan"
             @click="review(entry)">带入空白行</button>
           <small v-if="!plan">已填写此奖项，或没有符合年月顺序的空白行。</small>
         </li>
@@ -76,10 +77,3 @@ onBeforeUnmount(()=>{request++})
     </template>
   </section>
 </template>
-
-<style scoped>
-.award-fill{border:1px solid var(--color-border);border-radius:var(--radius-sm);padding:.7rem;margin-bottom:1rem}
-.award-fill h3{margin:0 0 .5rem}
-.award-fill li{overflow-wrap:anywhere;margin:.5rem 0}
-.award-fill li>small{display:block}
-</style>

@@ -69,9 +69,9 @@ onBeforeUnmount(()=>{read++})
 </script>
 
 <template>
-  <section class="profile-fill" aria-label="账户画像补录">
+  <section class="b02-support b02-section" aria-label="账户画像补录">
     <h3>从个人画像补录</h3>
-    <button type="button" :disabled="disabled || busy" @click="load(false)">
+    <button type="button" :disabled="disabled || busy" @click="load(false)" class="button button--secondary">
       {{ busy ? '正在核对本机画像…' : '核对可带入的画像字段' }}
     </button>
     <p v-if="error" role="alert">{{ error }}</p>
@@ -80,12 +80,12 @@ onBeforeUnmount(()=>{read++})
       <template v-else>
         <p v-if="review.skipped.length">需手工核对 · {{ review.skipped.join('、') }}。仅使用已确认、未过期且无冲突的值。</p>
         <p v-if="!available.length" role="status">本表当前没有可从画像补入的空项。</p>
-        <ul v-else>
-          <li v-for="item in available" :key="item.id">
-            <label><input v-model="selected" type="checkbox" :value="item.id" :disabled="disabled || busy">
-              {{ item.label }} · {{ item.value }}
+        <ul v-else class="b02-plain-list">
+          <li class="b02-list-row" v-for="item in available" :key="item.id">
+            <label class="b02-choice"><input v-model="selected" type="checkbox" :value="item.id" :disabled="disabled || busy">
+              <span><strong>{{ item.label }}</strong> · {{ item.value }}</span>
             </label>
-            <details>
+            <details class="b02-disclosure">
               <summary>查看已确认的画像依据</summary>
               <ul>
                 <li v-for="source in item.refs" :key="source.id">
@@ -96,17 +96,9 @@ onBeforeUnmount(()=>{read++})
             </details>
           </li>
         </ul>
-        <button v-if="available.length" type="button" :disabled="disabled || busy || !available.some(item=>selected.includes(item.id))"
+        <button v-if="available.length" class="button button--primary" type="button" :disabled="disabled || busy || !available.some(item=>selected.includes(item.id))"
           @click="load(true)">带入选中的空项</button>
       </template>
     </template>
   </section>
 </template>
-
-<style scoped>
-.profile-fill{border:1px solid var(--color-border);border-radius:var(--radius-sm);padding:.7rem;margin-bottom:1rem}
-.profile-fill h3{margin:0 0 .5rem}
-.profile-fill li{overflow-wrap:anywhere}
-.profile-fill button{border:1px solid var(--color-border);background:var(--color-surface-secondary);color:var(--color-text-primary);border-radius:var(--radius-sm);padding:.55rem .7rem;font:inherit}
-.profile-fill button:disabled{opacity:.55}
-</style>

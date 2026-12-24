@@ -10,6 +10,8 @@ import {useAccountStore} from '../../stores/account'
 import {readFormDrafts,readDraftReference} from './savedFormDrafts'
 import {restorePositions,storePositions} from './genericDraftMapping'
 import GenericMappingReview from './GenericMappingReview.vue'
+import FormFileRow from './FormFileRow.vue'
+import FormNoticeRequirements from './FormNoticeRequirements.vue'
 import {canWriteMapping,genericScenario,mappedFields,type GenericForm,type GenericMapping,type GenericMappingSelection} from './genericForm'
 import {defaultNotice,isFillableSource,isOfficeSource,loadSavedNotice,loadSavedOriginal,originalProblem,recheckSavedForm,
   savedDraftKey,savedNoticeProblem,savedRules,type SavedRuleItem,type ScopeSelection} from './savedNotice'
@@ -328,102 +330,108 @@ onBeforeUnmount(()=>{request++})
 </script>
 
 <template>
-  <section class="panel" aria-label="已保存通知与附件">
-    <h2>核对已保存的通知和申请表</h2>
-    <div class="actions">
-      <button type="button" :disabled="disabled" @click="refresh">刷新已保存内容</button>
-    </div>
-    <p v-if="busy" role="status">正在核对保存的来源和原件…</p>
-    <p v-if="error" role="alert">{{ error }}</p>
-    <template v-if="context">
-      <h3>选择要填写的申请表</h3>
-      <p v-if="!targets.length">没有可核对的申请表原件，请从来源页核对。</p>
-      <ul>
-        <li v-for="item in targets" :key="item.source_id">
-          <label>
-            <input v-model="selectedId" type="radio" name="saved-original" :value="item.source_id"
-              :disabled="disabled || excluded.includes(item.source_id)" @change="pause">
-            {{ item.name }} <small>· 来源 {{ item.source_id.slice(-6) }}</small>
-          </label>
-          <p v-if="originalProblem(item)">{{ originalProblem(item) }}</p>
-          <p v-else-if="item.parent_reference_state==='missing'">父来源待核对</p>
-          <p v-else-if="progress[savedDraftKey(batchId,item)]">{{ progress[savedDraftKey(batchId,item)]==='exported'?'已导出':'填写中' }}</p>
-          <label><input v-model="excluded" type="checkbox" :value="item.source_id" :disabled="disabled"
-            @change="if (excluded.includes(selectedId)) selectedId=''; pause()"> 此附件不用于填写 · {{ item.name }}</label>
-        </li>
-      </ul>
-      <details>
-        <summary>移除或补充本批次原件</summary>
-        <p>请先移除需要替换的附件，再上传正确版本。当前页面会保留旧填写值供对照。</p>
-        <button v-if="target" type="button" :disabled="disabled" @click="removeOriginal">移除所选附件</button>
-        <label class="file-picker saved-intake-picker">
-          <input ref="uploadInput" type="file" accept=".docx,.xlsx,.txt,.xls,.pdf,.png,.jpg,.jpeg" :disabled="disabled" @change="chooseUpload">
-          <span><b>{{ uploadFile?.name || '选择补充原件' }}</b><small>上传前请核对文件内容和隐私</small></span>
-        </label>
-        <label v-if="uploadFile"><input v-model="uploadConsent" type="checkbox" :disabled="disabled">
-          我已核对该文件的隐私并同意上传到当前账户
-        </label>
-        <button type="button" :disabled="disabled || !uploadConsent || !uploadFile" @click="addOriginal">上传补充原件</button>
-      </details>
+  <section aria-label="已保存通知与附件">
+    <details class="b02-disclosure b02-intake-context" :open="!pendingMapping">
+      <summary v-show="pendingMapping">查看或修改通知、附件及要求</summary>
+      <section class="b02-card">
+        <div class="b02-heading">
+          <h2>附件清单</h2>
+          <button type="button" class="text-button" :disabled="disabled" @click="refresh">重新读取来源</button>
+        </div>
+        <p v-if="busy" role="status">正在核对保存的来源和原件…</p>
+        <template v-if="context">
+          <p v-if="!targets.length">没有可核对的申请表原件，请从来源页核对。</p>
+          <ul class="b02-plain-list">
+            <li v-for="item in targets" :key="item.source_id" class="b02-list-row">
+              <FormFileRow :name="item.name" :description="'来源 '+item.source_id.slice(-6)">
+                <span v-if="originalProblem(item) || item.parent_reference_state==='missing'" class="b02-tag b02-tag--warning">待核对</span>
+                <span v-else-if="progress[savedDraftKey(batchId,item)]" class="b02-tag b02-tag--green">{{ progress[savedDraftKey(batchId,item)]==='exported'?'已导出':'填写中' }}</span>
+              </FormFileRow>
+              <p v-if="originalProblem(item)" class="b02-warning">{{ originalProblem(item) }}</p>
+              <p v-else-if="item.parent_reference_state==='missing'" class="b02-warning">父来源待核对</p>
+              <label class="b02-choice">
+                <input v-model="selectedId" type="radio" name="saved-original" :value="item.source_id"
+                  :aria-label="'选为填写原件 · '+item.name" :disabled="disabled || excluded.includes(item.source_id)" @change="pause">
+                <span>{{ selectedId===item.source_id ? '已选为填写原件' : '选为填写原件' }}</span>
+              </label>
+              <label class="b02-choice">
+                <input v-model="excluded" type="checkbox" :value="item.source_id" :aria-label="'此附件不用于填写 · '+item.name" :disabled="disabled"
+                  @change="if (excluded.includes(selectedId)) selectedId=''; pause()">
+                <span>此附件不用于填写</span>
+              </label>
+            </li>
+          </ul>
+          <details class="b02-disclosure b02-divided">
+            <summary>移除或补充本批次原件</summary>
+            <p class="b02-meta">请先移除需要替换的附件，再上传正确版本。当前页面会保留旧填写值供对照。</p>
+            <button v-if="target" type="button" class="button button--danger button--small" :disabled="disabled" @click="removeOriginal">移除所选附件</button>
+            <label class="file-picker intake-picker">
+              <input ref="uploadInput" type="file" accept=".docx,.xlsx,.txt,.xls,.pdf,.png,.jpg,.jpeg" :disabled="disabled" @change="chooseUpload">
+              <span><b>{{ uploadFile?.name || '选择补充原件' }}</b><small>上传前请核对文件内容和隐私</small></span>
+            </label>
+            <label v-if="uploadFile" class="b02-choice">
+              <input v-model="uploadConsent" type="checkbox" :disabled="disabled">
+              <span>我已核对该文件的隐私并同意上传到当前账户</span>
+            </label>
+            <button type="button" class="button button--secondary" :disabled="disabled || !uploadConsent || !uploadFile" @click="addOriginal">上传补充原件</button>
+          </details>
+        </template>
+      </section>
+
       <template v-if="target && rules">
-        <label>适用通知
-          <select :value="noticeId" :disabled="disabled" @change="chooseNotice">
+        <section class="b02-card">
+          <h2>适用通知</h2>
+          <select aria-label="适用通知" :value="noticeId" :disabled="disabled" @change="chooseNotice">
             <option value="">选择已保存通知</option>
             <option v-for="item in notices" :key="item.source_id" :value="item.source_id">{{ item.name }}</option>
           </select>
-        </label>
-        <details v-if="notice">
-          <summary>查看已保存通知原文</summary>
-          <pre>{{ notice.text }}</pre>
-        </details>
-        <p v-if="noticeProblem" class="warning">{{ noticeProblem }}</p>
-        <p v-if="notice?.text_origin==='legacy_text'">历史粘贴正文没有正式原文行，要求待核对。</p>
-        <ol v-if="rules.items.length">
-          <li v-for="item in rules.items" :key="item.id">
-            <small v-if="item.lineId">原文第 {{ item.lineNumber }} 行{{ item.locator ? ' · '+item.locator : '' }}</small>
-            <small v-else>无正式行引用 · 待核对</small>
-            <p>{{ item.text }}</p>
-            <label v-if="item.kind!=='review'">适用附件 · {{ item.text }}
-              <select :value="scopeValue(item)" :disabled="disabled" @change="setScope(item,$event)">
+          <details v-if="notice" class="b02-disclosure">
+            <summary>查看已保存通知原文</summary>
+            <pre class="b02-original-text">{{ notice.text }}</pre>
+          </details>
+          <p v-if="noticeProblem" class="b02-warning">{{ noticeProblem }}</p>
+          <p v-if="notice?.text_origin==='legacy_text'" class="b02-meta">历史粘贴正文没有正式原文行，要求待核对。</p>
+        </section>
+        <FormNoticeRequirements :items="rules.items">
+          <template #reference="{item}">
+            {{ item.lineId ? '原文第 '+item.lineNumber+' 行'+(item.locator ? ' · '+item.locator : '') : '无正式行引用 · 待核对' }}
+          </template>
+          <template #scope="{item}">
+            <label class="b02-control b02-control--inline">适用附件
+              <select :aria-label="'适用附件 · '+item.text" :value="scopeValue(item)" :disabled="disabled" @change="setScope(item,$event)">
                 <option value="">待确认适用附件</option>
                 <option v-for="option in rules.targets" :key="option.id" :value="option.id">{{ option.name }} · {{ option.id.slice(-6) }}</option>
                 <option v-if="rules.targets.length>1" value="all">以上全部申请表</option>
                 <option value="manual">待人工办理，暂不应用到表格</option>
               </select>
             </label>
-          </li>
-        </ol>
-        <p v-if="rules.unresolved" class="warning">还有要求的适用附件待核对，确认前可以填写草稿。</p>
-        <p v-if="rules.analysis.competition">
-          {{ rules.analysis.competitionEvidence?.text }} <RouterLink to="/plan/schedule">转到日程安排</RouterLink>
-        </p>
-        <label v-if="rules.analysis.competition">
-          <input v-model="competitionFill" type="checkbox" :disabled="disabled" @change="pause">
-          本次仍需填写所选报名附件
-        </label>
-        <template v-if="!rules.analysis.competition || competitionFill">
-          <label v-if="canConfirmNotice">
-            <input v-model="acknowledged" type="checkbox" :disabled="disabled" @change="extended=undefined; emit('invalidate')">
-            我已核对这份表的通知原文及提交要求
+          </template>
+          <details v-if="rules.analysis.competition" class="b02-disclosure b02-divided">
+            <summary>查看赛事报名或材料提交依据</summary>
+            <p>{{ rules.analysis.competitionEvidence?.text }} <RouterLink to="/plan/schedule">转到日程安排</RouterLink></p>
+          </details>
+        </FormNoticeRequirements>
+
+        <section class="b02-card" aria-label="确认通知与附件">
+          <h2>确认通知与附件</h2>
+          <p v-if="rules.unresolved" class="b02-warning">还有要求的适用附件待核对，确认前可以填写草稿。</p>
+          <label v-if="rules.analysis.competition" class="b02-choice">
+            <input v-model="competitionFill" type="checkbox" :disabled="disabled" @change="pause">
+            <span>本次仍需填写所选报名附件</span>
           </label>
-          <button type="button" class="button button--primary" :disabled="disabled || Boolean(formProblem)" @click="openForm()">核对并填写这份申请表</button>
-          <GenericMappingReview v-if="pendingMapping" :key="pendingMapping.key" :form="pendingMapping.form" :presets="pendingMapping.presets"
-            :disabled="disabled" @accept="openForm"/>
-        </template>
+          <template v-if="!rules.analysis.competition || competitionFill">
+            <label v-if="canConfirmNotice" class="b02-choice">
+              <input v-model="acknowledged" type="checkbox" :disabled="disabled" @change="extended=undefined; emit('invalidate')">
+              <span>我已核对这份表的通知原文及提交要求</span>
+            </label>
+            <button type="button" class="button button--primary button--block" :disabled="disabled || Boolean(formProblem)" @click="openForm()">核对并填写这份申请表</button>
+          </template>
+        </section>
       </template>
-    </template>
+    </details>
+    <p v-if="error" role="alert" class="b02-message">{{ error }}</p>
+    <GenericMappingReview v-if="pendingMapping && rules && (!rules.analysis.competition || competitionFill)" :key="pendingMapping.key" :form="pendingMapping.form" :presets="pendingMapping.presets"
+      :disabled="disabled" @accept="openForm"/>
     <OriginalCopyEditor v-if="extended" :key="request" :file="extended.file" :verify="extended.verify" />
   </section>
 </template>
-
-<style scoped>
-.panel{background:var(--color-surface);border:1px solid var(--color-border);border-radius:var(--radius-card);padding:var(--space-4);margin-bottom:1rem}
-.actions{display:flex;align-items:center;flex-wrap:wrap;gap:.7rem}
-li{margin-bottom:.65rem;overflow-wrap:anywhere}
-label{display:block;margin:.45rem 0}
-.saved-intake-picker{display:flex!important;align-items:center;justify-content:flex-start;min-height:64px;padding:10px 12px;text-align:left}
-.saved-intake-picker small{font-size:11px}
-select{display:block;max-width:100%;margin-top:.25rem}
-pre{max-height:16rem;overflow:auto;white-space:pre-wrap}
-.warning,[role=alert]{color:#8a4516}
-</style>

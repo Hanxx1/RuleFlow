@@ -28,20 +28,40 @@ export type Plan = {
 export type Question = {text:string;fields:string[]}
 export type Approved = {fieldId:string;plan:Plan;value:string;references:Source[]}
 
-export async function accountFacts(owner:string,caseId:string):Promise<Source[]> {
+export type AccountFactOption =
+  | {kind:'profile';source:Source;field:string;label:string}
+  | {kind:'experience';source:Source;title:string;category:string;period:string;basis:{label:string;value:string}[]}
+
+export async function accountFactOptions(owner:string,caseId:string):Promise<AccountFactOption[]> {
   const [workspace,experiences] = await Promise.all([loadWorkspace(owner),loadExperiences(owner)])
   const {facts,evidence} = resolvedFacts(workspace,caseId)
   return [
-    ...Object.entries(facts).map(([id,value]):Source=>({
-      id:evidence[id][0].id,kind:'profile',locator:'已确认画像 · '+(profileLabels[id] || id),
-      text:typeof value==='string' ? value : JSON.stringify(value),
-    })),
-    ...experiences.filter(entry=>entry.confirmed).map((entry):Source=>({
-      id:'experience:'+entry.id+':'+entry.revision,kind:'experience',locator:'已确认'+experienceKinds[entry.kind]+' · '+entry.title,
-      text:[entry.title,entry.month,entry.endMonth,entry.issuer,entry.level,entry.role,
-        entry.contribution,entry.result,entry.hours && entry.hours+' 小时'].filter(Boolean).join(' · '),
-    })),
+    ...Object.entries(facts).map(([field,value]):AccountFactOption=>{
+      const label = profileLabels[field] || field
+      return {kind:'profile',field,label,source:{
+        id:evidence[field][0].id,kind:'profile',locator:'已确认画像 · '+label,
+        text:typeof value==='string' ? value : JSON.stringify(value),
+      }}
+    }),
+    ...experiences.filter(entry=>entry.confirmed).map((entry):AccountFactOption=>{
+      const category = experienceKinds[entry.kind]
+      const period = entry.endMonth && entry.endMonth!==entry.month ? entry.month+' 至 '+entry.endMonth : entry.month
+      const basis = [
+        {label:'承担角色',value:entry.role},
+        {label:'主要贡献',value:entry.contribution},
+        {label:'成果',value:entry.result},
+      ].filter(item=>item.value.trim())
+      return {kind:'experience',title:entry.title,category,period,basis,source:{
+        id:'experience:'+entry.id+':'+entry.revision,kind:'experience',locator:'已确认'+category+' · '+entry.title,
+        text:[entry.title,entry.month,entry.endMonth,entry.issuer,entry.level,entry.role,
+          entry.contribution,entry.result,entry.hours && entry.hours+' 小时'].filter(Boolean).join(' · '),
+      }}
+    }),
   ]
+}
+
+export async function accountFacts(owner:string,caseId:string):Promise<Source[]> {
+  return (await accountFactOptions(owner,caseId)).map(item=>item.source)
 }
 
 const day = (value:string) => {
