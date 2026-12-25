@@ -5,6 +5,7 @@ import AppHeader from '../../components/AppHeader.vue';
 import GuideLink from '../../components/GuideLink.vue';
 import AppState from '../../components/AppState.vue';
 import StatusBadge from '../../components/StatusBadge.vue';
+import {profileLabels} from '../../services/profileLabels';
 import LocalMatchPanel from '../../components/LocalMatchPanel.vue';
 import AnalysisSection from '../../components/AnalysisSection.vue';
 import EvidenceLink from '../../components/EvidenceLink.vue';
@@ -28,6 +29,16 @@ const reviewState=ref('loading'),refreshError=ref('');
 const ready=ref(false),analysisAnchor=ref<HTMLElement|null>(null);
 let generation=0,entry=0,positioned=-1,interacted=false;
 const resources=computed(()=>cases.resources||{});
+function questionText(text:string){
+ return String(text).replace(/(?:profile\.)?\b[a-z][a-z_]*\b/g,key=>{
+   const field=key.replace(/^profile\./,'');
+   return Object.prototype.hasOwnProperty.call(profileLabels,field)?profileLabels[field]:key;
+ });
+}
+const questions=computed(()=>{
+  const analysis=resources.value.analysis;
+  return [...new Set([...(analysis?.questions||[]),...(analysis?.review_reasons||[])].map(questionText))];
+});
 async function position(){const token=entry;if(positioned===token||interacted||!ready.value)return;await nextTick();if(token!==entry||interacted||!ready.value)return;positioned=token;if(route.path.endsWith('/analysis'))analysisAnchor.value?.scrollIntoView({block:'start'});else window.scrollTo(0,0)}
 async function load(){const request=++generation,target=caseId.value,keep=ready.value&&cases.selected?.id===target&&!target.startsWith('demo-');if(!keep)ready.value=false;pageError.value='';refreshError.value='';await nextTick();if(request!==generation)return;try{if(keep){const [selected,updatedResources]=await Promise.all([accountApi(`/api/v1/cases/${target}`),accountApi(`/api/v1/cases/${target}/resources`)]);if(request!==generation)return;cases.selected={...selected,relevance:'UNKNOWN'};cases.resources=updatedResources;}else{await cases.loadOne(target);if(request!==generation)return;try{await cases.loadResources(target)}catch(error){if(request!==generation)return;if(!cases.resources||cases.selected?.id!==target)throw error;cases.selected.relevance='UNKNOWN';delete cases.resources.local_evaluation}if(request!==generation)return;}ready.value=cases.selected?.id===target&&!!cases.resources;await position()}catch{if(request===generation){if(keep)refreshError.value='操作后的事项或任务刷新失败，保留上次读取结果；请重新读取核实。';else pageError.value='事项详情暂时无法读取，请重试。'}}}
 watch(()=>[caseId.value,account.user?.id],()=>{entry++;interacted=false;ready.value=false;reviewState.value='loading';refreshError.value='';editing.value=false;pageMessage.value='';evidenceOpen.value=false;activeEvidence.value=null;void load()},{immediate:true,flush:'sync'});
@@ -63,10 +74,12 @@ const deadlineSourceLabel=computed(()=>({document:'来自导入文档',knowledge
       <form v-if="editing" class="surface-card form-card case-edit-form" @submit.prevent="saveCase"><label>事项标题<input v-model="draft.title" required maxlength="300"></label><div class="form-grid"><label>分类<select v-model="draft.category"><option value="academic">教务</option><option value="award">奖助评优</option><option value="exam">考试</option><option value="competition">竞赛</option><option value="career">就业实习</option><option value="research">科研申报</option><option value="other">其他</option></select></label><label>状态<select v-model="draft.status"><option value="draft">草稿</option><option value="review">待复核</option><option value="in_progress">进行中</option><option value="completed">已完成</option><option value="archived">已归档</option></select></label></div><label>截止日期<input v-model="draft.deadline" type="date"></label><div class="button-row"><button class="button button--secondary" type="button" @click="editing=false">取消</button><button class="button button--primary" :disabled="saving">{{saving?'保存中…':'保存事项'}}</button></div></form>
       <h2 id="analysis-result" ref="analysisAnchor" class="analysis-anchor" tabindex="-1">解析结果</h2>
       <LocalMatchPanel :resources="cases.resources" :case-id="caseId" compact @evaluated="evaluated"/>
-      <section v-if="resources.analysis" class="review-notes" aria-label="需要核对">
-        <h3>需要核对</h3><ul v-if="resources.analysis.questions?.length"><li v-for="item in [...new Set(resources.analysis.questions)]" :key="String(item)">{{item}}</li></ul>
-        <p v-if="resources.analysis.review_reasons?.length">{{resources.analysis.review_reasons.join('；')}}</p>
-        <details v-if="resources.analysis.summary"><summary>分析说明</summary><p>{{resources.analysis.summary}}</p></details>
+      <section v-if="questions.length||resources.analysis?.summary" class="review-notes" aria-label="需要核对">
+        <h3>通知分析时的提示</h3>
+        <ul v-if="questions.length">
+          <li v-for="item in questions" :key="item">{{item}}</li>
+        </ul>
+        <details v-if="resources.analysis.summary"><summary>分析说明</summary><p>{{questionText(resources.analysis.summary)}}</p></details>
       </section>
       <p v-if="resources.attachments?.missing_count" class="notice notice--warning" role="alert">还缺 {{resources.attachments.missing_count}} 项附件或读取失败，分析暂不完整。<a href="#case-attachments">查看附件完整度</a>。</p>
       <AnalysisReviewPanel v-if="account.signedIn&&!caseId.startsWith('demo-')" :key="'review-'+caseId" :case-id="caseId" :revision-key="cases.selected.updated_at" :refresh-key="reviewRefresh" @state="value=>reviewState=value" @confirmed="load"/>
@@ -111,7 +124,7 @@ const deadlineSourceLabel=computed(()=>({document:'来自导入文档',knowledge
 .notice-deadline{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:12px 0;padding:12px;background:var(--color-bg-soft,#f0f8f5);border-radius:12px}
 .notice-deadline small{width:100%}
 .review-notes{margin:12px 0;padding:12px 16px;border-left:3px solid #d6a545;border-radius:8px;background:#fff9ec;font-size:13px;line-height:1.65}
-.review-notes h3{margin:0;font-size:14px}.review-notes ul{padding-left:18px;margin:6px 0}.review-notes p{margin:6px 0}
+.review-notes li+li{margin-top:6px}.review-notes summary{padding:6px 0}.review-notes h3{margin:0;font-size:14px}.review-notes ul{padding-left:18px;margin:6px 0}.review-notes p{margin:6px 0}
 .result-details{margin:12px 0;padding:16px;min-width:0;overflow-wrap:anywhere}
 .result-details>summary{cursor:pointer;font-weight:650;line-height:1.6;min-height:28px}
 .result-details>summary small{display:block;font-weight:400;color:var(--color-text-secondary);margin-left:16px;font-size:12px}

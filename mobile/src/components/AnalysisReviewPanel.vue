@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {computed,nextTick,onScopeDispose,ref,watch} from 'vue';
+import ReviewSummaryCard from '../features/cases/ReviewSummaryCard.vue';
 import {loadReview,submitReview,prepareLegacyReview,type AnalysisReview,type ReviewSelection} from '../services/review';
 import {useAccountStore} from '../stores/account';
 import {ApiError,getSessionGeneration} from '../core/http';
@@ -17,7 +18,6 @@ watch(error,async value=>{if(!value||!attempted.value)return;const version=reque
 const selectedActions=computed(()=>review.value?.candidate.actions.filter(a=>actionIds.value.includes(a.id))||[]);
 const missingDependencies=computed(()=>review.value?.candidate.dependencies?.filter(e=>actionIds.value.includes(e.after_action_id)&&!actionIds.value.includes(e.before_action_id))||[]);
 const cancelledPrevious=computed(()=>review.value?.candidate.actions.filter(a=>a.origin==='previous'&&!actionIds.value.includes(a.id))||[]);
-const dateSummary=computed(()=>mode.value==='none'?'明确暂不设置':mode.value==='manual'?manualDeadline.value||'人工日期待填写':mode.value==='candidate'?review.value?.candidate.dates.find(d=>d.id===deadlineId.value)?.raw||'候选待选择':'尚未选择截止处理');
 const invalid=computed(()=>!mode.value||mode.value==='manual'&&!manualDeadline.value||mode.value==='candidate'&&!deadlineId.value||missingDependencies.value.length>0||selectedActions.value.some(a=>taskDates.value[a.id]==='manual'&&!taskManual.value[a.id]));
 const key=()=>operationKey(`${getSessionGeneration()}:${account.user?.id||'offline'}`,props.caseId,'confirm');
 function selection(){return {actionIds:[...actionIds.value],deadlineId:mode.value==='candidate'?deadlineId.value:'',manualDeadline:mode.value==='manual'?manualDeadline.value:'',noDeadline:mode.value==='none',consent:consent.value,taskDeadlines:Object.fromEntries(actionIds.value.filter(id=>taskDates.value[id]&&taskDates.value[id]!=='inherit').map(id=>[id,taskDates.value[id]==='none'?{no_deadline:true}:taskDates.value[id]==='manual'?{manual_deadline:taskManual.value[id]}:{deadline_id:taskDates.value[id]}]))}}
@@ -105,7 +105,13 @@ onScopeDispose(()=>{++requestVersion});
     <h2>核对日期与行动</h2>
     <p v-if="message" role="status">{{message}}</p><p v-if="loading" role="status">正在读取待核对信息…</p>
     <div v-if="error" ref="errorAnchor" tabindex="-1" class="notice notice--danger" role="alert">{{error}} <button type="button" class="text-button" :disabled="saving" @click="load">重新读取</button></div>
-    <p v-if="!loading&&!error&&review?.status==='confirmed'" role="status">日期与行动步骤已确认。资格判断仍以画像和原文条件为准。</p>
+    <div v-if="!loading&&!error&&review?.status==='confirmed'">
+      <p role="status">日期与行动步骤已确认。资格判断仍以画像和原文条件为准。</p>
+      <details class="saved-review">
+        <summary>查看确认记录</summary>
+        <ReviewSummaryCard :review="review" :choice="review.decision" confirmed/>
+      </details>
+    </div>
     <div v-else-if="!review&&!loading&&!error"><p>当前事项没有确认记录。可以载入已有步骤和证据进行核对，原任务ID和完成记录会保留。</p><button class="button button--secondary" type="button" :disabled="saving" @click="prepare">载入已有步骤核对</button></div>
     <form v-else-if="review&&review.status!=='confirmed'" @submit.prevent="confirm">
       <p>核对后再生成行动步骤；资格未知时仍需补充资料。</p>
@@ -163,7 +169,19 @@ onScopeDispose(()=>{++requestVersion});
         <p v-if="!review.candidate.actions.length">未识别到有依据的行动步骤，不会自动补造提交任务。</p>
       </fieldset>
       <fieldset v-if="review.candidate.dependencies?.length"><legend>原文前后依赖</legend><article v-for="edge in review.candidate.dependencies" :key="edge.before_action_id+edge.after_action_id"><p>{{review.candidate.actions.find(item=>item.id===edge.before_action_id)?.title}} → {{review.candidate.actions.find(item=>item.id===edge.after_action_id)?.title}}</p><blockquote>{{edge.quote}}</blockquote></article><p>选择后续步骤时须同时选择其前置步骤。</p></fieldset>
-      <section class="review-summary" aria-label="提交前摘要"><h3>本次确认摘要</h3><p>事项截止：{{dateSummary}} · {{mode==='candidate'?'通知依据':mode==='manual'?'人工填写':'用户选择'}}</p><p>选择 {{selectedActions.length}} 项行动候选，不代表实际新增任务数。</p><p>取消 {{cancelledPrevious.length}} 项历史行动：符合条件的未完成旧任务可能被跳过；已完成记录保留，有日程时可能因冲突被拒绝。具体旧状态与日程请在完整执行流程核对。</p><ul><li v-for="action in selectedActions" :key="action.id">{{action.title}}：{{taskDates[action.id]==='inherit'?'继承事项截止':taskDates[action.id]==='none'?'明确无日期':taskDates[action.id]==='manual'?taskManual[action.id]||'人工日期待填':review.candidate.dates.find(d=>d.id===taskDates[action.id])?.raw}}</li></ul><p v-if="missingDependencies.length" role="alert">缺少 {{missingDependencies.length}} 项已返回的前置依赖，请勾选相应前置步骤或取消后续步骤，不会自动替你选择。</p><ul v-if="missingDependencies.length"><li v-for="edge in missingDependencies" :key="edge.before_action_id+edge.after_action_id">{{review.candidate.actions.find(a=>a.id===edge.after_action_id)?.title}} 需要先保留：{{review.candidate.actions.find(a=>a.id===edge.before_action_id)?.title}}</li></ul><p v-else>当前选择未发现缺失的已返回依赖；最终以服务端校验为准。</p><p v-if="!mode" role="alert">请主动选择一种截止日期处理方式。</p></section>
+      <ReviewSummaryCard :review="review" :choice="decision(selection())">
+        <div v-if="cancelledPrevious.length" class="notice notice--warning">
+          将取消 {{cancelledPrevious.length}} 项历史行动。符合条件的未完成任务可能被跳过，已完成记录保留。已有日程冲突可能导致保存失败，请在完整执行流程核对。
+        </div>
+        <div v-if="missingDependencies.length" class="notice notice--warning" role="alert">
+          缺少 {{missingDependencies.length}} 项前置依赖，请补选前置步骤或取消后续步骤。
+          <ul><li v-for="edge in missingDependencies" :key="edge.before_action_id+edge.after_action_id">
+            {{review.candidate.actions.find(a=>a.id===edge.after_action_id)?.title}} 需要先保留：{{review.candidate.actions.find(a=>a.id===edge.before_action_id)?.title}}
+          </li></ul>
+        </div>
+        <p v-else-if="review.candidate.dependencies?.length" class="dependency-note">已选齐列出的前置步骤，保存时会再次校验。</p>
+        <p v-if="!mode" role="alert">请主动选择一种截止日期处理方式。</p>
+      </ReviewSummaryCard>
       <label class="consent-row review-choice"><input v-model="consent" type="checkbox" :disabled="saving||loading||unverified"><span class="review-choice__copy">我已核对所选日期与步骤及原文依赖，同意保存；资格待核对时仍需补充资料。</span></label>
       <button class="button button--primary button--block" type="submit" :disabled="saving||loading||!consent||invalid||unverified">{{saving?'正在保存…':'确认并生成行动步骤'}}</button>
     </form>
@@ -187,4 +205,9 @@ onScopeDispose(()=>{++requestVersion});
 .review-action+.review-action{margin-top:16px;padding-top:12px;border-top:1px solid var(--color-border)}
 .review-panel button{max-width:100%;white-space:normal;overflow-wrap:anywhere}
 @media(max-width:390px){.review-panel{padding:14px}.review-panel fieldset{padding:10px}}
+.saved-review>summary{min-height:44px;padding:12px 0;color:var(--color-primary-strong);font-weight:600;font-size:14px}
+.saved-review[open]>summary{border-bottom:1px solid var(--color-border)}
+.dependency-note{color:var(--color-primary-strong);font-size:13px}
+.review-panel .consent-row{padding-top:12px;border-top:1px solid var(--color-border)}
+.review-panel .consent-row span{font-size:14px}
 </style>
