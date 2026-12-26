@@ -2502,3 +2502,13 @@ T17 仍 BLOCKED：正式候选生产函数当前只有测试调用，生产入�
 5. 测试与验证：Windows、Node 24.20，`npm.cmd --prefix mobile test -- candidateConfirmation.test.ts -t "preserves a late block"`，修复前复现，修复后 1 条通过。重进后收到旧冲突，再确认同批另一候选，原键重试不再发出确认请求。首个 Head 8d364ea 的 CI #539、#541 在 vue-tsc 报 TS2345（测试将 Promise<never> 传给只接受 never 的 resolve）。改为直接 reject 模拟迟到冲突，mobile 下 vue-tsc --noEmit 和上述单条回归均通过，未修改业务实现或断言。
 6. 运行证据：本分支上述测试和本次 Codex 会话输出，远端 CI 以新 Head 的 Actions 记录为准。
 7. 未完成与限制：仅验证本次评审场景，未做 Android 真机验收，未合入主线。
+
+
+## RF-023 ｜ 课程总览、资格与日期行动核对界面优化（2026-12-25）
+1. 任务信息：C，分支 `fix/RF-023-course-review-readability`，基线 `0c4217d6f08f92c1e7be404b42603cf891cd0c93`。已完成前端实现和模拟器验证，提交见本记录对应的 Git 变更，尚未发起 PR。
+2. 技术实现：CoursePreview 拆分已确认、待核对和未记录数量，保留明确无要求提示。LocalMatchPanel 区分整体与单项结论，长引文及本机依据可展开。AnalysisResultView 将已知画像字段转为中文并分列分析时提示。AnalysisReviewPanel 使用 ReviewSummaryCard 与 reviewSummary 展示提交前选择和已保存记录。补充 reviewSummary.test.ts。
+3. 设计与关键决策：复用原始取值和确认版本，不重算规则或重提决定。仅有独立日期的步骤额外标注，取消旧行动与缺失依赖才提示。已确认记录只读，保留当前任务清单。未修改协议、数据库、Android 配置或公共 AI 服务。
+4. 遇到的问题及解决：本机资料依据原样显示作用域标识，改为“仅本事项”或“通用资料”。初次 Vitest 设置的最大线程数与默认最小值冲突，改用明确的并发范围。独立组件测试首次未复用 Pinia 实例，改用 Vite 转换入口后通过。
+5. 测试与验证：Windows 下 `npm.cmd --prefix mobile test -- --minWorkers=1 --maxWorkers=3` 通过 86 文件 803 项，含新增 5 项。旧测试有 Vue 生命周期及路由警告。隔离浏览器在 320、390、412 宽度通过待确认摘要布局、取消旧步骤、缺少前置依赖及撤销同意检查。Integration 构建含 vue-tsc、Vite、Capacitor sync、Gradle assembleDebug，94 项构建任务成功。Pixel 7 API 34 模拟器实测课程统计、排名缺失/30%/10% 和两条已有事项的日期与行动回读。
+6. 运行证据：本地 `deliverables/CampusWeave-debug.apk`，仓库外 `C_UI_20261225/UI_review.md` 及本次会话。未提交 APK、账号或视频。
+7. 未完成与限制：仅回看已确认事项，无新模型分析或真实重新提交。待确认态为隔离 UI 测试，未进行实体手机验收。课程资料和任务入口接入、候选预览与组合规则识别不在本次改动范围。

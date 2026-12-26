@@ -51,6 +51,8 @@ async function toggleCustom(){
   if(customOpen.value){await nextTick();customInput.value?.focus()}
 }
 const pendingCount=computed(()=>summary.value.pending+summary.value.missing);
+const confirmedCount=computed(()=>course.value?.requirements.filter(r=>r.state==='已确认').length??0);
+const waivedCount=computed(()=>course.value?.requirements.filter(r=>r.state==='明确无要求').length??0);
 type RequirementInput={state:RequirementState;value:string;source:string};
 type Conflict={key:keyof CourseProfile|'requirement';label:string;original:string;latest:string;readonly draft:string;latestValue:string|RequirementInput;choice:''|'latest'|'draft'};
 const originalProfile=ref<CourseProfile|null>(null),originalRequirement=ref<RequirementInput|null>(null);
@@ -246,10 +248,35 @@ async function addCustom(){if(saveBlocked.value)return;const label=custom.value.
         <div class="course-identity">{{course.term}}　·　{{course.teacher||'教师待记录'}}　·　{{course.location||'地点待记录'}}</div>
         <nav class="course-tabs" aria-label="课程详情分区"><button v-for="value in ['总览','课程要求','任务','资料']" :key="value" :aria-pressed="tab===value" @click="changeTab(value)">{{value}}</button></nav>
         <template v-if="tab==='总览'">
-          <section class="panel"><SectionHeader title="课程总览" /><p class="notice notice--warning">{{pendingCount}} 项要求待记录或核对。<button class="text-button" @click="changeTab('课程要求')">核对课程要求</button></p><p>已确认 {{course.requirements.filter(r=>r.state==='已确认').length}} 项要求。</p><p class="source">档案依据：{{integrated?'本机用户填写，教师原文尚未核验。':'合成样例／本次用户输入。'}}</p><h3>小组与分工</h3><p>{{course.group||'尚未记录小组信息'}}</p><h3>上课时间</h3><p>课程时间规则待与课表模块接入，当前不生成或修改排程占用。</p>
+          <section class="panel course-overview">
+            <div class="overview-heading">
+              <h2>课程总览</h2>
+              <button class="review-link" type="button" @click="changeTab('课程要求')">
+                {{pendingCount?'核对课程要求':'查看课程要求'}}<CourseIcon name="right"/>
+              </button>
+            </div>
+            <dl class="requirement-counts" aria-label="课程要求进度">
+              <div><dt>已确认</dt><dd>{{confirmedCount}}</dd></div>
+              <div :class="{waiting:summary.pending}"><dt>待核对</dt><dd>{{summary.pending}}</dd></div>
+              <div><dt>未记录</dt><dd>{{summary.missing}}</dd></div>
+            </dl>
+            <p v-if="waivedCount" class="source">另有 {{waivedCount}} 项已明确无要求</p>
+            <div class="course-fact">
+              <CourseIcon name="user"/>
+              <div><h3>小组与分工</h3><p class="preserve-lines">{{course.group||'尚未记录小组信息'}}</p></div>
+            </div>
+            <div class="course-fact">
+              <CourseIcon name="calendar"/>
+              <div><h3>上课时间</h3><p>暂未关联课表，不影响已有日程。</p></div>
+            </div>
+            <p class="source">{{integrated?'档案由本人在本机填写，尚未核验教师原文。':'档案来自合成样例或本次输入。'}}</p>
             <SettingsDisclosure v-if="course.profileHistory.length" :label="'档案修改历史（'+course.profileHistory.length+'）'"><p>按修改顺序保留旧值，{{integrated?'随课程档案保存在本机。':'仅本页内存生效。'}}</p><ol><li v-for="(entry,index) in course.profileHistory" :key="index"><p>{{entry.term}} · {{entry.name}}</p><p>教师：{{entry.teacher||'未记录'}}；地点：{{entry.location||'未记录'}}</p><p>小组与分工：{{entry.group||'未记录'}}</p></li></ol></SettingsDisclosure>
           </section>
-          <section class="panel import-context" aria-label="课程导入上下文"><SectionHeader title="从通知继续办理" /><p>当前课程：{{course.term}} · {{course.name}}</p><p>统一导入需逐项核对课程归属，多门课程与普通事务分别确认，不会自动归入本课程。</p><p class="source">当前统一导入页尚不接收课程上下文；请自行留存上方课程信息。归属执行与服务端权限校验仍待接通。</p><RouterLink v-if="integrated" class="button button--secondary" to="/imports/new">进入统一导入</RouterLink></section>
+          <section class="panel import-context" aria-label="课程导入上下文">
+            <h2>从通知继续办理</h2>
+            <p>导入后请逐项核对课程归属，通知不会自动归入本课程。</p>
+            <RouterLink v-if="integrated" class="button button--secondary" to="/imports/new">进入统一导入<CourseIcon name="right"/></RouterLink>
+          </section>
           <CourseDeletePreview :course="course" :owner="owner" :revision="workspace?.revision??0" :unavailable="loading||saving||changedElsewhere" :sample="!integrated" />
         </template>
         <section v-else-if="tab==='课程要求'" class="requirements">
@@ -426,4 +453,19 @@ async function addCustom(){if(saveBlocked.value)return;const label=custom.value.
   .course-card{padding:12px}.course-row{gap:8px}.course-icon{width:38px;height:40px}
   .metadata{font-size:12px;gap:4px 8px}
 }
+.overview-heading,.review-link,.course-fact{display:flex;align-items:center;gap:6px}
+.overview-heading{justify-content:space-between;flex-wrap:wrap;margin-top:-6px}
+.overview-heading h2,.import-context h2,.course-fact h3{margin:0}
+.review-link{min-height:44px;background:none;border:0;padding:0;color:var(--color-primary-strong);font-size:14px;font-weight:600;cursor:pointer}
+.requirement-counts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:14px 0;margin:8px 0 18px;background:#eff8f6;border-radius:14px;text-align:center}
+.requirement-counts div{display:flex;flex-direction:column-reverse;gap:4px}
+.requirement-counts div+div{border-left:1px solid #d6e7e4}
+.requirement-counts dt,.course-fact p,.import-context p{font-size:14px;color:var(--color-text-secondary)}
+.requirement-counts dd{font-size:24px;font-weight:650;color:var(--color-primary-strong);margin:0;line-height:1.15;font-variant-numeric:tabular-nums}
+.requirement-counts .waiting dd{color:#925711}
+.course-fact{align-items:flex-start;gap:10px;margin-top:14px;overflow-wrap:anywhere}
+.course-fact svg{color:var(--color-primary);flex:none;margin-top:2px}
+.course-fact p{margin:4px 0}
+.course-overview>.source:last-child{border-top:1px solid var(--color-border);padding-top:12px;margin:12px 0 0}
+.import-context .button{margin-top:4px;gap:6px}
 </style>
