@@ -15,8 +15,15 @@ import java.util.Locale;
 @CapacitorPlugin(name="FormDownload")
 public class FormDownloadPlugin extends Plugin {
   @PluginMethod
+  public void getSdkVersion(PluginCall call) {
+    JSObject result = new JSObject();
+    result.put("sdkInt", Build.VERSION.SDK_INT);
+    call.resolve(result);
+  }
+
+  @PluginMethod
   public void save(PluginCall call) {
-    if (Build.VERSION.SDK_INT < 29) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
       call.reject("保存至下载目录需要 Android 10 或更高版本。");
       return;
     }

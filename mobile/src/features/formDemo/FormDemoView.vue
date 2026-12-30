@@ -790,8 +790,9 @@ async function deliver(destination:'download'|'vault') {
       }
       return
     }
-    if (await saveAndroidForm(result)) {
-      if (!stillConfirmed()) return
+    const savedOnAndroid = await saveAndroidForm(result)
+    if (!stillConfirmed()) return
+    if (savedOnAndroid) {
       if (selection) attachmentProgress.value[selection.progressId ?? selection.id] = 'exported'
       message.value = '已保存到系统下载目录，文件回读校验通过。'
       return
