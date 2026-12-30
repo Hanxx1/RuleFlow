@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {saveAndroidForm} from './androidDownload'
 import {computed,onBeforeUnmount,onMounted,ref,shallowRef,watch} from 'vue'
 import {useRoute} from 'vue-router'
 import {useAccountStore} from '../../stores/account'
@@ -789,6 +790,12 @@ async function deliver(destination:'download'|'vault') {
       }
       return
     }
+    if (await saveAndroidForm(result)) {
+      if (!stillConfirmed()) return
+      if (selection) attachmentProgress.value[selection.progressId ?? selection.id] = 'exported'
+      message.value = '已保存到系统下载目录，文件回读校验通过。'
+      return
+    }
     const url = URL.createObjectURL(result.blob)
     const link = document.createElement('a')
     link.href = url
@@ -1212,6 +1219,7 @@ function displayed(value: string, sensitive?: boolean) {
           </details>
         </section>
         <section class="b02-export-confirm" aria-label="确认导出">
+        <p v-if="scenarioFields(scenario).some(f=>f.export===false)">副本中以下项目留空，请核对原表后补填。{{ scenarioFields(scenario).filter(f=>f.export===false).map(f=>f.label).join('、') }}</p>
         <label class="b02-choice"><input type="checkbox" :checked="Boolean(confirmation)" :disabled="Boolean(count || filenameError || intake?.exportBlocked) || !ready || saving || exporting" @change="confirmOutput"> <span>我确认这份文件的填写值和文件名<template v-if="scenario.id==='leave'">，并已核对起止节次及总节数</template></span></label>
         <button type="button" class="button button--primary button--block" :disabled="!confirmation || Boolean(count || filenameError || intake?.exportBlocked) || !ready || saving || exporting" @click="deliver('download')">确认并下载 {{ scenario.format==='xlsx' ? 'Excel' : 'Word' }}</button>
         <p v-if="verifiedFile" role="status">文件校验通过 · {{ verifiedFile.filename }} · {{ verifiedFile.bytes }} 字节</p>

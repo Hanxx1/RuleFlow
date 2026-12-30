@@ -16,7 +16,7 @@ type Package = Record<string,Uint8Array>
 type Mode = 'paragraph' | 'wordText' | 'cell'
 type Slot = {
   part: string; path: number[]; where: string; mode: Mode
-  prefix?: string; suffix?: string; checks?: string
+  prefix?: string; suffix?: string; checks?: string; capacity?:number
 }
 type FormSection = {id:string; label:string}
 type Candidate = {field:Field; label:string; where:string; context?:string; slot?:Slot; section?:FormSection}
@@ -117,6 +117,17 @@ function canExpand(row: Element | undefined) {
     .some(height=>height.getAttributeNS(word,'hRule')==='exact')
 }
 
+// Estimate conservatively in twips, reserving padding and line spacing.
+function fixedCapacity(row:Element,cell:Element|undefined) {
+  const width=first(first(cell,word,'tcPr'),word,'tcW')
+  const heights=children(first(row,word,'trPr'),word,'trHeight')
+  if (width?.getAttributeNS(word,'type')!=='dxa' || heights.length!==1) return 0
+  const w=Number(width.getAttributeNS(word,'w'))
+  const h=Number(heights[0].getAttributeNS(word,'val'))
+  if (!Number.isSafeInteger(w) || !Number.isSafeInteger(h) || w<3000 || h<1200) return 0
+  return Math.min(500,Math.floor((w-600)/320)*Math.floor((h-320)/480))
+}
+
 function openField(label:string, where:string):Field | undefined {
   const clean = label.trim()
   if (!clean || clean.length>240 || reservedLabel(clean) || !/\p{L}/u.test(clean) ||
@@ -153,6 +164,11 @@ function wordLayout(parts: Package): Layout {
       const text = wordText(element)
       if (startsProtectedSection(text)) protectedSection = true
       if (reservedLabel(text) || /打印|佐证材料/.test(text)) pushManual(layout,'正文',text)
+      if (!protectedSection && /^[（(]\s+[—-]\s+学年[）)]$/.test(text) && plainParagraph(element)) {
+        layout.fields.push({field:{id:'academicYear',label:'申请学年',max:9},label:'申请学年',where:'正文',
+          slot:{...location(mainWord,element,'paragraph','正文 · 学年'),prefix:text[0],suffix:'学年'+text.slice(-1)}})
+        continue
+      }
       const inline = !protectedSection && inlineField(text)
       const runs = nodes(element,word,'t')
       if (inline) layout.fields.push({field:inline.field,label:text,where:'正文',
@@ -186,7 +202,8 @@ function wordLayout(parts: Package): Layout {
           (wordInput(nextCell,true) ? openField(text,where) : undefined)
         if (field) {
           const long = field.type==='long'
-          let target = (!long || canExpand(row)) ? wordInput(nextCell,long) : undefined
+          const capacity = long && !canExpand(row) ? fixedCapacity(row,nextCell) : 0
+          let target = (!long || canExpand(row) || capacity) ? wordInput(nextCell,long) : undefined
           let targetWhere = rowWhere+' · 第 '+(index+2)+' 格'
           if (long && cells.length===1 && !target) {
             const labelRow = wordFullRow(row)
@@ -198,8 +215,9 @@ function wordLayout(parts: Package): Layout {
               targetWhere = '表 '+tableNumber+' · 第 '+(rowIndex+2)+' 行 · 第 1 格'
             }
           }
+          if (capacity && target) field.max=Math.min(field.max ?? capacity,capacity)
           layout.fields.push({field,label:text,where,context:labels.join(' · ').slice(0,500),slot:target
-            ? location(mainWord,target,'paragraph',targetWhere) : undefined})
+            ? {...location(mainWord,target,'paragraph',targetWhere),capacity} : undefined})
           continue
         }
         const inline = inlineField(text)
@@ -322,6 +340,34 @@ function sheetLayout(parts: Package): Layout {
       const nextNumbered = cells.get(rowIndex+2)
       const dataSequence = example && nextNumbered?.find(cell=>
         cell.position.column===example.position.column && /^[1-9]\d*$/.test(cell.text.trim()) && !first(cell.element,sheet,'f'))
+      // A vertically merged sequence header plus a second tier of column labels.
+      const tiered = header && sequence && merged(sequence)?.end.row===rowIndex+1 &&
+        rowAfter?.some(c=>c.text.trim()) && row.some(c=>{
+          const area=merged(c)
+          return area && area.start.row===rowIndex && area.end.row===rowIndex &&
+            area.end.column>area.start.column && rowAfter.filter(x=>x.text.trim() &&
+              x.position.column>=area.start.column && x.position.column<=area.end.column).length>=2
+        })
+      if (tiered && sequence && !protectedSection) {
+        for (let n=rowIndex+2;n<=rowIndex+101;n++) {
+          const record=cells.get(n)
+          const index=record?.find(c=>c.position.column===sequence.position.column)
+          if (!record || !index || !/^[1-9]\d*$/.test(index.text.trim())) break
+          if (record.some(c=>first(c.element,sheet,'f') || (c!==index && !emptyPlaceholder(c.text)))) continue
+          const section={id:part+':'+n,label:name+' · 第 '+n+' 行（序号 '+index.text.trim()+'）'}
+          for (const col of row) {
+            const area=merged(col)
+            if (col===sequence || !area || area.start.row!==rowIndex || area.end.row!==rowIndex+1 ||
+                area.start.column!==area.end.column || reservedLabel(col.text)) continue
+            const target=record.find(c=>c.position.column===col.position.column)
+            const field=detectField(col.text,true)
+            if (!field || !writable(target) || merged(target)) continue
+            layout.fields.push({field,label:col.text,where:name+' · '+col.address,section,
+              slot:location(part,target.element,'cell',name+' · '+target.address)})
+          }
+        }
+        continue
+      }
       const dataRow = dataSequence && nextNumbered?.every(cell=>cell===dataSequence ||
         emptyPlaceholder(cell.text) && !first(cell.element,sheet,'f')) ? nextNumbered : undefined
       const heading = dataRow && cells.get(rowIndex-1)?.filter(cell=>cell.text.trim())
@@ -329,6 +375,11 @@ function sheetLayout(parts: Package): Layout {
       const section = dataRow ? {id:part+':'+(rowIndex+2),label:[name,title,'第 '+(rowIndex+2)+' 行'].filter(Boolean).join(' · ')} : undefined
       for (const cell of row) {
         const where = name+' · '+cell.address
+        if (/^(联系电话|电话|手机)/.test(normalizedLabel(cell.text)) &&
+            row.some(c=>/经办人|负责人|联系人|辅导员/.test(c.text))) {
+          pushManual(layout,where,cell.text)
+          continue
+        }
         if (protectedSection || reservedLabel(cell.text)) {
           if (reservedLabel(cell.text)) pushManual(layout,where,cell.text)
           continue
@@ -436,8 +487,8 @@ export function genericScenario(mapping: GenericMapping, physicalPhoto: boolean)
   return {
     id:'imported-template',title:mapping.form.name.replace(/\.(docx|xlsx)$/i,''),school:mapping.school?.trim() || '',source:'',asset:'',
     format:mapping.form.format,provenance:'依据本次导入的原表',
-    groups:[{title:'原表字段',fields:mappedFields(mapping).map(item=>({...item.field,export:item.slot ? undefined : false,
-      hint:item.where+' · '+(item.slot ? '填入 '+item.slot.where : '位置待核对，列入填写清单'),
+    groups:[{title:'原表字段',fields:mappedFields(mapping).map(item=>({...item.field,optional:item.slot ? item.field.optional : true,export:item.slot ? undefined : false,
+      hint:item.where+' · '+(item.slot ? '填入 '+item.slot.where+(item.slot.capacity ? ' · 固定行高，限单行输入 '+item.slot.capacity+' 字，导出后核对排版' : '') : '位置待核对，列入填写清单'),
     }))}],
     manual:'请核对原表的未识别区域、签字、审核和提交要求。',
     photo:(physicalPhoto || pastePhoto) && mapping.form.photoSlot ? 'physical' : undefined,
@@ -447,7 +498,7 @@ export function genericScenario(mapping: GenericMapping, physicalPhoto: boolean)
 export function canWriteMapping(mapping: GenericMapping) {
   const items = mappedFields(mapping)
   const positions = items.flatMap(({slot})=>slot ? [slot.part+':'+slot.path.join('/')] : [])
-  return items.length>0 && positions.length===items.length && new Set(positions).size===positions.length
+  return positions.length>0 && items.every(item=>item.slot || (item.choice==='manual' && mapping.choices[item.field.id]==='manual')) && new Set(positions).size===positions.length
 }
 
 function setText(element: Element, value: string) {
@@ -513,7 +564,10 @@ export function exportGenericForm(mapping: GenericMapping, scenario: Scenario, v
   for (const item of mappedFields({...mapping,form:fresh})) {
     const slot = item.slot
     const value = values[item.field.id]?.trim().replace(/\r\n?/g,'\n')
+    if (item.choice==='manual' && mapping.choices[item.field.id]==='manual') continue
     if (!value && item.field.optional) continue
+    if (slot?.capacity && (/[\r\n\t]/.test(value) || [...value].length>slot.capacity))
+      throw Error('固定行高区域内容过长或含换行，请缩短后重试。')
     if (!slot || !value || value.length>2000 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/.test(value)) {
       throw Error('字段位置失效或内容无法写入，请核对原表。')
     }
@@ -524,6 +578,7 @@ export function exportGenericForm(mapping: GenericMapping, scenario: Scenario, v
     items.push({slot,value:filledValue(slot,value)})
     updates.set(slot.part,items)
   }
+  if (!updates.size) throw Error('请至少填写一个已确认写入位置的字段。')
   const serialize = new XMLSerializer()
   const ns = format==='docx' ? word : sheet
   const root = format==='docx' ? 'document' : 'worksheet'
