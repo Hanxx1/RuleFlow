@@ -175,6 +175,8 @@ export function reviewForm(scenario: Scenario, values: FormValues, hasPhoto: boo
       const parsed = new Date(value)
       if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0,10) !== value) errors[field.id] = '请填写有效日期'
     }
+    if (scenario.id==='imported-template' && field.id==='academicYear' && (!/^\d{4}[-—]\d{4}$/.test(value) || Number(value.slice(5))!==Number(value.slice(0,4))+1))
+      errors[field.id]='请填写连续两个年份，如 2025-2026'
     if (field.id === 'identity' && !/^\d{17}[\dX]$/.test(value)) errors[field.id] = '请填写 18 位证件号码，末位 X 使用大写'
     if ((field.id === 'phone' || field.id === 'guardianPhone') && !/^\d{11}$/.test(value)) errors[field.id] = '请填写 11 位号码'
     if (['birthMonth','enrollment'].includes(field.id) || field.id.startsWith('awardDate')) {
